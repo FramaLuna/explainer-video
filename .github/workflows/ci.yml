@@ -47,12 +47,12 @@ jobs:
           path-type: inherit
           cache: true
           install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-ffmpeg unzip zip
-      # Vulkan por software para el 3D, y LaTeX solo en uno: los demás usan las fórmulas ya compiladas
+      # Use software Vulkan. Only one runner rebuilds the cached formulas from LaTeX.
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg nasm pkg-config libvulkan1 mesa-vulkan-drivers unzip ${{ matrix.sistema == 'linux-x86_64' && 'texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-extra-utils dvisvgm cm-super-minimal' || '' }} > /dev/null
       - if: matrix.sistema == 'macos-arm64'
         run: brew install --quiet ffmpeg
-      # Homebrew ya no trae ffmpeg compilado para Intel, y armarlo lleva más de media hora
+      # Use prebuilt inspection tools on Intel Macs to avoid compiling FFmpeg.
       - if: matrix.sistema == 'macos-x86_64'
         run: |
           mkdir -p "$RUNNER_TEMP/ffmpeg" && cd "$RUNNER_TEMP/ffmpeg"
@@ -63,7 +63,7 @@ jobs:
           done
           echo "$PWD" >> "$GITHUB_PATH"
 
-      - name: El compilador de Flag
+      - name: Download the Flag compiler
         run: |
           n=flag-$FLAG-${{ matrix.sistema }}
           curl -fsSL --retry 3 -o flag.tar.gz https://github.com/FramaLuna/flag-lang/releases/download/v$FLAG/$n.tar.gz
@@ -76,24 +76,33 @@ jobs:
           path: |
             salida/bajado
             voz
-          key: librerias-${{ matrix.sistema }}-${{ hashFiles('librerias.sh', 'src/recorder-linux.sh') }}
-      - run: ./librerias.sh ${{ matrix.sistema }}
+          key: libraries-${{ matrix.sistema }}-${{ hashFiles('libraries.sh', 'src/recorder-linux.sh') }}
+      - run: ./libraries.sh ${{ matrix.sistema }}
         env:
           BUILD_RECORDER: '1'
           JOBS: '4'
-      - run: src/compila.sh
+      - run: src/build.sh
       - name: Record without FFmpeg on PATH
         if: runner.os != 'Windows'
         run: |
           mkdir -p salida/prueba
-          PATH=/nonexistent ./video ejemplos/luz/luz.guion salida/prueba/native.mp4 -escena entrada -sin-voz -alto 270 -fps 10 2>&1 | tee salida/record.log
+          PATH=/nonexistent ./video examples/light/luz.guion salida/prueba/native.mp4 -escena entrada -sin-voz -alto 270 -fps 10 2>&1 | tee salida/record.log
           if grep -i ffmpeg salida/record.log; then exit 1; fi
           ffprobe -v error -select_streams v -show_entries stream=codec_name,color_range,color_space,color_transfer,color_primaries -of csv=p=0 salida/prueba/native.mp4 | grep 'h264,tv,bt709,bt709,bt709'
       - if: matrix.sistema == 'linux-x86_64'
-        run: find ejemplos src/prueba -path '*cache/tex*' -type f -delete
-      - run: ./prueba.sh rapida
-      - run: ./prueba.sh video
-      - run: ./prueba.sh voz
+        run: find examples src/prueba -path '*cache/tex*' -type f -delete
+      - name: Check the guides and run every example in both languages
+        if: matrix.sistema == 'linux-x86_64'
+        run: python3 guide/check.py ./video
+      - run: ./test.sh quick
+      - name: Compare bilingual scripts and drawings
+        if: matrix.sistema == 'linux-x86_64'
+        run: |
+          (cd src && "$FLAGC" test *.flg prueba/dictionary.flg -- bilingual)
+          python3 src/prueba/bilingual.py ./video
+          python3 src/prueba/drawing_languages.py ./video
+      - run: ./test.sh video
+      - run: ./test.sh voice
       - if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -103,7 +112,7 @@ jobs:
             salida/prueba/*.mp4
           retention-days: 7
 
-      - run: ./paquete.sh ${{ matrix.sistema }}
+      - run: ./package.sh ${{ matrix.sistema }}
       - uses: actions/upload-artifact@v7
         with:
           name: paquete-${{ matrix.sistema }}
@@ -122,7 +131,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: La etiqueta es la versión del programa
+      - name: Verify the tag matches the executable version
         run: grep -qx "VERSION = \"${GITHUB_REF_NAME#v}\"" src/main.flg
       - uses: actions/download-artifact@v8
         with:
@@ -130,12 +139,12 @@ jobs:
           path: paquetes
           merge-multiple: true
       - run: |
-          git archive --format=tar.gz --prefix=video-explicativo-${GITHUB_REF_NAME#v}/ -o paquetes/video-explicativo-${GITHUB_REF_NAME#v}-fuente.tar.gz HEAD
+          git archive --format=tar.gz --prefix=explainer-video-${GITHUB_REF_NAME#v}/ -o paquetes/explainer-video-${GITHUB_REF_NAME#v}-source.tar.gz HEAD
           (cd paquetes && sha256sum * > SHA256SUMS && cat SHA256SUMS)
-          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p = $2 == v; next} p' NOVEDADES.md > notas.md
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p = $2 == v; next} p' CHANGELOG.md > notes.md
       - uses: actions/attest-build-provenance@v4
         with:
           subject-path: paquetes/*
-      - run: gh release create "$GITHUB_REF_NAME" paquetes/* --title "Video explicativo ${GITHUB_REF_NAME#v}" --notes-file notas.md
+      - run: gh release create "$GITHUB_REF_NAME" paquetes/* --title "Explainer Video ${GITHUB_REF_NAME#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
