@@ -8,6 +8,12 @@ where not @macos():
         unused: bool
 
 where @macos():
+    type TrackQueue:
+        input: *byte
+        samples: &list[*byte] = heap([])
+        first: i64
+        finished: bool
+
     priv type MediaTime:
         value: i64
         scale: i32
@@ -32,8 +38,8 @@ where @macos():
 
     type AppleWriter:
         pool: *byte
-        video: *byte
-        audio: *byte
+        video: TrackQueue
+        audio: TrackQueue
         pcm: *byte
         width: i64
         height: i64
@@ -137,11 +143,11 @@ where @macos():
         av_set(a, AVNumberOfChannelsKey, av_number(1))
         av_set(a, AVEncoderBitRateKey, av_number(96000))
         state := AppleWriter{pool = pool, width = w, height = h}
-        state.video = av_input(writer, AVMediaTypeVideo.*, v)
-        state.audio = av_input(writer, AVMediaTypeAudio.*, a)
+        state.video.input = av_input(writer, AVMediaTypeVideo.*, v)
+        state.audio.input = av_input(writer, AVMediaTypeAudio.*, a)
         pcm := PCMFormat{rate = f64(hz)}
         code := CMAudioFormatDescriptionCreate((0 as *byte), ptr(pcm), 0, (0 as *byte), 0, (0 as *byte), (0 as *byte), ptr(state.pcm))
-        if code != 0 or state.video == (0 as *byte) or state.audio == (0 as *byte) or not (objc_msgSend as extern func(*byte, SEL) -> bool)(writer, sel_registerName("startWriting")):
+        if code != 0 or state.video.input == (0 as *byte) or state.audio.input == (0 as *byte) or not (objc_msgSend as extern func(*byte, SEL) -> bool)(writer, sel_registerName("startWriting")):
             if state.pcm != (0 as *byte):
                 CFRelease(state.pcm)
             av_call(pool, "drain")
@@ -149,15 +155,48 @@ where @macos():
         av_time(writer, "startSessionAtSourceTime:", MediaTime{scale = 1})
         return Mp4{escritor = writer, apple = state, fps = fps, hz = hz}
 
-    priv func av_append(writer: *byte, input: *byte, sample: *byte) -> bool:
-        defer CFRelease(sample)
-        for i in 0..30000:
-            if (objc_msgSend as extern func(*byte, SEL) -> bool)(input, sel_registerName("isReadyForMoreMediaData")):
-                return (objc_msgSend as extern func(*byte, SEL, *byte) -> bool)(input, sel_registerName("appendSampleBuffer:"), sample)
-            if (objc_msgSend as extern func(*byte, SEL) -> i64)(writer, sel_registerName("status")) != 1:
+    # Either track may stall until the other catches up. Keep accepting the
+    # other track, and finish each independently once its queue is empty.
+    priv func av_drain(q: *TrackQueue, closing: bool) -> bool:
+        while q.first < q.samples.len:
+            if not (objc_msgSend as extern func(*byte, SEL) -> bool)(q.input, sel_registerName("isReadyForMoreMediaData")):
+                return true
+            sample := q.samples[q.first]
+            ok := (objc_msgSend as extern func(*byte, SEL, *byte) -> bool)(q.input, sel_registerName("appendSampleBuffer:"), sample)
+            CFRelease(sample)
+            q.first += 1
+            if not ok:
+                return false
+        clear(q.samples)
+        q.first = 0
+        if closing and not q.finished:
+            av_call(q.input, "markAsFinished")
+            q.finished = true
+        return true
+
+    priv func av_pump(m: *Mp4, closing: bool) -> bool:
+        v := ptr(m.apple.video)
+        a := ptr(m.apple.audio)
+        deadline := clock() + 15.0
+        while true:
+            before := v.samples.len - v.first + a.samples.len - a.first
+            if (objc_msgSend as extern func(*byte, SEL) -> i64)(m.escritor, sel_registerName("status")) != 1:
+                return false
+            if not av_drain(v, closing) or not av_drain(a, closing):
+                return false
+            left := v.samples.len - v.first + a.samples.len - a.first
+            if left == 0 or (not closing and left < max(m.fps, 30)):
+                return true
+            if left < before:
+                deadline = clock() + 15.0
+            if clock() > deadline:
+                print("AVAssetWriter: ", v.samples.len - v.first, " video, ", a.samples.len - a.first, " audio")
                 return false
             sleep(0.001)
-        return false
+
+    priv func av_append(m: *Mp4, q: *TrackQueue, sample: *byte) -> bool:
+        append(q.samples, sample)
+        return av_pump(m, false)
 
     priv func frame_time(t: f64, fps: i64) -> MediaTime:
         return MediaTime{value = i64(t * f64(fps) + 0.5), scale = i32(fps)}
@@ -194,7 +233,7 @@ where @macos():
         timing := Timing{duration = frame_time(duration, m.fps), presentation = frame_time(start, m.fps)}
         sample: *byte = (0 as *byte)
         code = CMSampleBufferCreateReadyWithImageBuffer((0 as *byte), image, format, ptr(timing), ptr(sample))
-        if code != 0 or not av_append(m.escritor, m.apple.video, sample):
+        if code != 0 or not av_append(m, ptr(m.apple.video), sample):
             return ErrorDeVideo{failure, code}
         m.hasta = start + duration
         return null
@@ -217,7 +256,7 @@ where @macos():
         timing := Timing{duration = MediaTime{value = 1, scale = i32(m.hz)}, presentation = MediaTime{value = start, scale = i32(m.hz)}}
         sample: *byte = (0 as *byte)
         code = CMSampleBufferCreateReady((0 as *byte), block, m.apple.pcm, samples.len, 1, ptr(timing), 1, ptr(size), ptr(sample))
-        if code != 0 or not av_append(m.escritor, m.apple.audio, sample):
+        if code != 0 or not av_append(m, ptr(m.apple.audio), sample):
             return ErrorDeVideo{failure, code}
         m.apple.audio_failed = false
         return null
@@ -225,9 +264,10 @@ where @macos():
     func apple_finish(m: *Mp4) -> ErrorDeVideo?:
         defer av_call(m.apple.pool, "drain")
         defer CFRelease(m.apple.pcm)
+        if not av_pump(m, true):
+            av_call(m.escritor, "cancelWriting")
+            return ErrorDeVideo{tr("Cannot flush MP4 tracks", "No se pudieron completar las pistas del MP4"), 0}
         av_time(m.escritor, "endSessionAtSourceTime:", frame_time(m.hasta, m.fps))
-        av_call(m.apple.video, "markAsFinished")
-        av_call(m.apple.audio, "markAsFinished")
         if not (objc_msgSend as extern func(*byte, SEL) -> bool)(m.escritor, sel_registerName("finishWriting")) or m.apple.audio_failed:
             return ErrorDeVideo{tr("Cannot finish MP4", "No se pudo cerrar el MP4"), 0}
         return null
