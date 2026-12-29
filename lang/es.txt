@@ -246,6 +246,7 @@ bevel = bisel
 round = redonda
 
 [options]
+-lang = -lang
 -check = -revisa
 -sheet = -hoja
 -sheets = -hojas
