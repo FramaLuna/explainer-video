@@ -1,6 +1,6 @@
 ---
 name: explainer-video
-description: Create or revise narrated educational videos with custom 2D and 3D animation, including requests for a visual explanation, a Manim-style lesson, or a video in the style of 3Blue1Brown. Use for Spanish requests too, such as "haceme un video que explique…", "explicame esto con un video" or "corregí esta animación narrada". For any subject, from history to mathematics. Excludes live action, character animation and clip editing.
+description: Use when someone wants to understand something and would rather watch a short narrated video than read a long answer. Explain their question with custom graphics and 2D or 3D animation, using their code, data or project when relevant. Use for requests to make or revise a video explanation, including "show me in a video why this code is slow", "haceme un video que explique…", "explicame esto con un video" and "mostrame cómo funciona esta parte de mi proyecto".
 ---
 
 Read just one guide, relative to this file, and follow its five steps.

@@ -1,6 +1,8 @@
 # Video explicativo
 
-Escribís un `.guion` (lo que se dice y qué se ve) y el programa `video`, que está en la raíz de la skill (`video.exe` en Windows), hace la voz, las fórmulas, el dibujo y los subtítulos. Hay dos formas de mostrar algo:
+Usá esta skill cuando alguien prefiera ver una explicación breve y narrada a leer una respuesta larga. Empezá por su pregunta. ¿Qué sabe ya y qué paso le cuesta imaginar? Usá su código, sus datos o su proyecto cuando ayuden. Hacé que los gráficos y el movimiento muestren ese paso con claridad.
+
+Escribís un `.guion` (lo que se dice y qué se ve) y el programa `video`, que está en la raíz de la skill (`video.exe` en Windows), hace la voz, las fórmulas, el dibujo y los subtítulos. Usá la ruta completa al ejecutable donde los comandos de esta guía dicen `video`. Hay dos formas de mostrar algo:
 
 - **`dibujo`**: un programita corto, escrito como Python, que dibuja lo que quieras en 2D o 3D. El guion mueve sus parámetros al ritmo de la voz. Es lo que hace bueno al video: usalo para todo lo que tenga forma, lugar o movimiento.
 - **Las piezas hechas** (texto, fórmula, tabla, barras, código, gráfico, diagrama…): un renglón, se ubican solas. Para datos, cuentas y rótulos.
@@ -9,27 +11,29 @@ No uses Manim ni generes imágenes con otro programa: una serie de fotos no es u
 
 ## Rápido: cinco pasos
 
-1. **Entendé el tema.** Verificá los datos: corré el código, medí, leé la fuente. Lo que no se pudo comprobar se dice así en el video. Si el pedido no aclara el largo: 3 a 5 minutos, o más si piden detalle (unas 150 palabras por minuto).
+1. **Entendé la pregunta.** Identificá qué quiere entender la persona y elegí un ejemplo que conozca. Comprobá los datos con el código, con mediciones o con la fuente original. Lo que no se pudo comprobar se dice así en el video. Si el pedido no aclara el largo: 3 a 5 minutos, o más si piden detalle (unas 150 palabras por minuto).
 2. **Escribí todo de una vez** en `~/Videos/<tema>/<tema>.guion`, salvo que pidan otra carpeta. Los dibujos y el código que se muestra van en `codigo/` ahí mismo. Para cada idea preguntate qué se movería si la tuvieras adelante, y dibujá eso.
 3. **Revisá**, es instantáneo: `video tema.guion -revisa`. Arreglá juntos todos los errores, los avisos `!` y las palabras `?`, hasta que no quede ninguno.
 4. **Hacelo:** `video tema.guion tema.mp4 -hoja hoja.png`. Con la voz de verdad los tiempos cambian un poco: si aparece un aviso nuevo, arreglalo.
 5. **Mirá `hoja.png`**: es el video entero en una imagen, con la pantalla al final de cada página y de cada párrafo, y en el medio de las animaciones largas (si es largo sigue en `hoja-2.png`). Para ver un movimiento de cerca: `video tema.guion -revisa -cuadros escena 3 9 6 fila.png` (6 cuadros entre los segundos 3 y 9). Buscá pantallas vacías, cosas apretadas o que no coinciden con lo que se dice. Corregí y repetí el paso 4: la voz ya hecha no se vuelve a grabar.
 
-Entregá el video incrustado, el enlace al `.mp4` y en Windows, la ruta para pegar. Borrá las hojas. No mires cuadro por cuadro ni hagas una escena por vez: eso es lo que lo hace lento. `-escena nombre` hace una sola, por si hay que afinar algo.
+Entregá el video incrustado, el enlace al `.mp4` y, en Windows, la ruta para pegar. Borrá las hojas. No mires cuadro por cuadro ni hagas una escena por vez: eso es lo que lo hace lento. `-escena nombre` hace una sola, por si hay que afinar algo.
 
 ## Qué hace bueno a un video
 
 - Empezá con un resultado a la vista o una contradicción, y volvé a eso al final. Que la persona pueda predecir qué pasa antes de verlo.
-- Un caso chico y concreto primero; la regla general después. Una idea por párrafo, y una sola cosa que cambia por vez.
+- Empezá con un caso chico y concreto. Después pasá a la regla general. Una idea por párrafo, y una sola cosa que cambia por vez.
 - Que se vea mientras se dice: una marca cada 2 o 3 segundos. Primero aparece la cosa, después se la señala.
 - Mostrá el mecanismo (la memoria, los pasos, la curva que se mueve), no texto que repite la voz. En pantalla, frases de menos de ocho palabras.
 - Dibujá la cosa, no una cajita con su nombre: si hablás de un puerto, que haya grúa, barco y cajas. En cada dibujo, primero los fondos, después los objetos y al final los rótulos. Que lo principal ocupe la pantalla y no sobre nada.
-- Un color por concepto en todo el video. Decí también cuándo la idea falla.
+- Mantené un color por concepto en todo el video. Decí también cuándo la idea falla.
 - Para comparar programas, el código real de los dos, con `foco` en la línea de la que se habla.
 
 ## Cómo se escribe un guion
 
 Empezá con el idioma de la narración y, si querés, la voz. Elegí una voz de `F1` a `F5` o de `M1` a `M5` (por defecto `M3`). Para portugués, por ejemplo, poné `idioma: pt` y escribí la narración y los rótulos en portugués. Podés mezclar las palabras del motor en español e inglés. Con `-lang es` pedís los mensajes en español.
+
+Los 31 códigos de idioma admitidos son `ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi`. Salvo en inglés y español, escribí en letras los números ambiguos de la narración.
 
 ```text
 idioma: es
@@ -69,7 +73,7 @@ idioma: es
 
 # luz | Luz en movimiento
 
-La luz entra {entra}por la ventana y avanza columna por columna, hasta pasar por debajo de {lamp}la lámpara y cambiar de dirección.
+La luz entra {entra}por la ventana y avanza columna por columna, hasta pasar por debajo de {lamp}la lámpara y hacer que gire.
     @ dibujo s = sala avance 0
     @entra s.avance -> 24 durante 4 lineal
     @lamp señala s.lampara, mientras s.giro -> 40 durante 3
@@ -135,7 +139,7 @@ El color también puede ser `"#rrggbb"`.
 
 ## Lo demás
 
-- Opciones: `-alto 1080 -fps 60 -escena nombre -sin-voz -hilos 4`, y `-hojas carpeta` (una imagen por escena, con la pantalla después de cada acción). Los `.srt` salen solos.
+- Opciones: `-alto 1080 -fps 60 -escena nombre -sin-voz -hilos 4`, y `-hojas carpeta` (una imagen por escena, con la pantalla después de cada acción). `-sin-voz` usa silencio para las grabaciones que faltan y conserva las existentes. Los `.srt` salen solos.
 - Si necesitás un ejemplo, abrí el `.guion` de `examples/neuron/` (biología, de la neurona entera a la membrana en 3D, con un gráfico que se traza a la par), `examples/gears/` (máquinas, de 3D a 2D), `examples/containers/` (historia, puerto, mapa y contenedor en 3D), `examples/pixels/` (triángulos que se vuelven pixeles), `examples/circles/` (demostración matemática), `examples/light/` (una simulación de luz en una sala) o, casi todo con piezas hechas, `examples/binary_search/` (comparación de dos programas con su código) y `examples/network/` (fórmulas y gráficos). Los dibujos compartidos están en `code/`.
 - El [motor](https://github.com/FramaLuna/explainer-video) es de código abierto, escrito en Flag. Si un dibujo necesita una función nueva, agregala ahí. En el repositorio, `DESIGN.md` explica el diseño, `src/build.sh` compila, `test.sh` prueba e `install.sh` actualiza la skill. Guardá los dibujos reutilizables en `library/`, con la descripción en inglés en el primer renglón, `# es:` en el segundo y `# sample:` en el tercero.
-- La voz Supertonic 3 se baja sola la primera vez (400 MB, `video -baja-voz`) y queda en `~/.cache/supertonic3`. Las fórmulas necesitan LaTeX (MiKTeX, MacTeX o TeX Live). Windows y macOS graban con el sistema. En Linux el paquete incluye FFmpeg. Con `-ffmpeg` podés elegir un FFmpeg instalado. Si falta algo, el programa dice qué instalar.
+- La voz Supertonic 3 se baja sola la primera vez (400 MB, `video -baja-voz`) y queda en `~/.cache/supertonic3`. Las fórmulas necesitan LaTeX (MiKTeX, MacTeX o TeX Live). Windows graba con Media Foundation y macOS 11 o posterior con AVFoundation. En Linux el paquete incluye un FFmpeg mínimo con su código fuente. No hace falta instalar un grabador. Con `-ffmpeg` podés elegir un FFmpeg instalado. Si falta algo, el programa dice qué instalar.

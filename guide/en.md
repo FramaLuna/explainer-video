@@ -1,6 +1,8 @@
 # Explainer video
 
-Write a `.script` file describing what viewers hear and see. Run `video` in the skill root (`video.exe` on Windows) to produce narration, formulas, animation and subtitles. You have two ways to put things on screen.
+Use this skill when someone would rather watch a short narrated explanation than read a long answer. Start with their question. What do they already understand, and which step is hard to picture? Use their code, data or project when it helps. Make the graphics and motion show that step clearly.
+
+Write a `.script` file describing what they hear and see. Run `video` in the skill root (`video.exe` on Windows) to draw the animation, render formulas and add narration and subtitles. Use the full path to that executable wherever the commands below say `video`. You have two ways to put things on screen.
 
 - **`drawing`** runs a short Python-like program that draws anything in 2D or 3D. The script animates its parameters in time with the voice. Use this for anything with a shape, position or motion.
 - **Built-in pieces** (text, formulas, tables, bars, code, charts, diagrams…) take one line and arrange themselves. Use them for data, calculations and labels.
@@ -9,7 +11,7 @@ Use the engine for all animation. Skip Manim and external image generators. The 
 
 ## Five steps
 
-1. **Understand the subject.** Check the facts by running the code, taking measurements or consulting the source. Say what you couldn't verify in the video. Aim for 3 to 5 minutes unless the user specifies a length or wants more detail. Allow about 150 words per minute.
+1. **Pin down the question.** Identify what the person wants to understand and choose an example they know. Check the facts by running the code, taking measurements or consulting the source. Say what you couldn't verify in the video. Aim for 3 to 5 minutes unless the user specifies a length or wants more detail. Allow about 150 words per minute.
 2. **Write the whole script** in `~/Videos/<topic>/<topic>.script` unless asked to use another folder. Put drawings and code to display in `code/` beside it. For each idea, imagine the real thing in front of you. Draw what would move.
 3. **Check it** with `video topic.script -check`. It takes a moment. Fix all errors, `!` warnings and `?` pronunciations in one pass, then check again until clean.
 4. **Render** with `video topic.script topic.mp4 -sheet sheet.png`. The recorded voice shifts timings slightly. Resolve any new warnings.
@@ -30,6 +32,8 @@ Embed the video, link the `.mp4` and, on Windows, include a path the user can pa
 ## Writing a script
 
 Start with the narration language and optionally a voice. Choose from `F1` through `F5` and `M1` through `M5` (default `M3`). For Portuguese, for example, set `language: pt` and write the narration and labels in Portuguese. You can mix English and Spanish engine keywords. Use `-lang en` for English messages.
+
+The 31 supported language codes are `ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi`. For languages other than English and Spanish, spell out ambiguous numbers in the narration.
 
 ```text
 language: en
@@ -69,7 +73,7 @@ language: en
 
 # light | Light in motion
 
-Light enters {through}through the window and spreads across the room, one column at a time, until it passes under the {lamp}lamp and changes direction.
+Light enters {through}through the window and spreads across the room, one column at a time, until it passes under the {lamp}lamp and the lamp turns.
     @ drawing s = room progress 0
     @through s.progress -> 24 for 4 linear
     @lamp flash s.lamp, meanwhile s.turn -> 40 for 3
@@ -135,7 +139,7 @@ Use `one-by-one` on tables, bars or diagrams to reveal parts with `next`. Initia
 
 ## Further reference
 
-- Options include `-height 1080 -fps 60 -scene name -no-voice -threads 4` and `-sheets folder` (one image per scene showing the screen after each action). The engine writes `.srt` subtitles automatically.
+- Options include `-height 1080 -fps 60 -scene name -no-voice -threads 4` and `-sheets folder` (one image per scene showing the screen after each action). `-no-voice` fills missing recordings with silence and keeps cached speech. The engine writes `.srt` subtitles automatically.
 - For examples, open the `.script` file in `examples/neuron/` (biology, from the whole neuron to a 3D membrane alongside a growing chart), `examples/gears/` (machines, 3D to 2D), `examples/containers/` (history, port, map and 3D container), `examples/pixels/` (triangles turning into pixels), `examples/circles/` (mathematical proof), `examples/light/` (light simulation in a room) or, mostly using built-in pieces, `examples/binary_search/` (two programs compared with code) and `examples/network/` (formulas and charts). Shared drawings are in `code/`.
 - The open-source [engine](https://github.com/FramaLuna/explainer-video) is written in Flag. If a drawing needs a new feature, add it there. In the repository, `DESIGN.md` explains the design, `src/build.sh` builds, `test.sh` tests and `install.sh` updates the skill. Put reusable drawings in `library/` with an English description on line one, `# es:` on line two and `# sample:` on line three.
-- Supertonic 3 downloads automatically on first use (400 MB, `video -get-voice`) and stays in `~/.cache/supertonic3`. Formulas require LaTeX (MiKTeX, MacTeX or TeX Live). Windows and macOS record with system codecs. Linux releases include FFmpeg. Use `-ffmpeg` to select an installed FFmpeg. The engine explains what to install if anything is missing.
+- Supertonic 3 downloads automatically on first use (400 MB, `video -get-voice`) and stays in `~/.cache/supertonic3`. Formulas require LaTeX (MiKTeX, MacTeX or TeX Live). Windows records with Media Foundation and macOS 11 or newer with AVFoundation. Linux releases include a minimal FFmpeg build and its source. No separate encoder installation is required. Use `-ffmpeg` to select an installed FFmpeg. The engine explains what to install if anything is missing.

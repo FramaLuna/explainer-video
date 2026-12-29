@@ -67,18 +67,26 @@ def compare(en, es):
             if pair[0] in {"int", "range", "exp", "cos", "sin", "type"} and section == "drawing":
                 assert pair[0] == pair[1]
                 continue
-            if pair == ("type", "clase"):
+            if section == "pieces" and pair == ("type", "clase"):
                 continue
-            assert pair in names[section] or pair in names["library"], pair
+            assert pair in names[section] or (section == "drawing" and pair in names["library"]), pair
 
 
 def read(lang):
     doc = (ROOT / f"guide/{lang}.md").read_text(encoding="utf8")
     blocks = FENCE.findall(doc)
+    # The getting-started example in the README should run exactly as tested here.
+    readme = ROOT / ("README.md" if lang == "en" else "README.es.md")
+    demo = FENCE.findall(readme.read_text(encoding="utf8"))
+    assert demo[:2] == [blocks[2], blocks[1]], f"{readme.name} no longer matches the guide"
     plain = FENCE.sub("", doc)
     headings = re.findall(r"^(#+) (.+)", plain, re.M)
     assert re.findall(r"^(\d)\. ", plain, re.M) == list("12345")
-    return headings, re.findall(r"`([^`\n]+)`", plain), blocks
+    # The action list starts with each verb and its example arguments.
+    # Validate these as verbs even if the same name is a drawing function.
+    action_list = next(line for line in plain.splitlines() if line.startswith(("`flash x`", "`señala x`")))
+    verbs = re.findall(r"`(\w+)[^`]*`", action_list)
+    return headings, verbs, re.findall(r"`([^`\n]+)`", plain), blocks
 
 
 def run(engine, lang, blocks):
@@ -103,9 +111,11 @@ def run(engine, lang, blocks):
 
 
 pairs, names = dictionary()
-headings, snippets, blocks = read("en")
-titles, examples, translated = read("es")
+headings, verbs, snippets, blocks = read("en")
+titles, actions, examples, translated = read("es")
 assert [h[0] for h in headings] == [h[0] for h in titles]
+for pair in zip(verbs, actions, strict=True):
+    assert pair in names['verbs'], pair
 sections = [
     ("Explainer video", "Video explicativo"),
     ("Five steps", "Rápido: cinco pasos"),
@@ -122,9 +132,10 @@ assert [(a.split("`")[0].strip(), b.split("`")[0].strip())
 for en, es in zip(snippets, examples, strict=True):
     if en in {"cube", "sphere", "torus", "cone"}:
         assert (en, es) in names["pieces"]
-    if en in {"line3", "plane3", "view", "group", "move3", "scale3"}:
+    if en in {"line3", "plane3", "view", "group", "move3", "scale3", "heatmap"}:
         assert (en, es) in names["drawing"]
     if en.startswith(("# name", "<x", "Kubernetes=")):
+        assert es.startswith(("# nombre", "<x", "Kubernetes="))
         continue
     try:
         compare(en.replace("-lang en", "-lang es").replace("/en.txt", "/es.txt"), es)

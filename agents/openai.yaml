@@ -1,4 +1,4 @@
 interface:
   display_name: "Explainer Video"
-  short_description: "Make narrated videos with custom 2D and 3D animation"
-  default_prompt: "Use $explainer-video to explain this with an animated video."
+  short_description: "See your question explained in a short narrated video"
+  default_prompt: "Use $explainer-video to show me how this works in a short narrated video."
