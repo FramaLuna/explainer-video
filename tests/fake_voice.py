@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import struct
 import sys
+import time
 
 
 def tone(fmt="pcm16", rate=22050, channels=1, extent=None):
@@ -44,8 +45,9 @@ def main(mode, *args):
         else:
             text = sys.stdin.buffer.read().decode()
         jobs = [dict(output=output, language=language, text=text)]
-    with open("calls", "a", encoding="utf8") as log:
-        print(json.dumps(jobs), file=log)
+    # Parallel calls would overwrite each other in a shared file on Windows.
+    Path("calls").mkdir(exist_ok=True)
+    Path(f"calls/{time.time_ns():020}-{os.getpid()}").write_text(json.dumps(jobs), encoding="utf8")
     for job in jobs:
         text = job["text"]
         path = Path(job["output"])

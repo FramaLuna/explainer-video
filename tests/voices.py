@@ -37,7 +37,7 @@ def define(name, mode, languages="en es cy"):
 
 
 def calls():
-    return [json.loads(x) for x in log.read_text(encoding="utf8").splitlines()]
+    return [json.loads(x.read_text(encoding="utf8")) for x in sorted(log.iterdir())]
 
 
 def check_wave():
