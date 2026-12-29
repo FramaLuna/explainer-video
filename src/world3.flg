@@ -721,7 +721,7 @@ where @windows():
 
     priv func shader3(d: *byte,identifier: cstr,vertex_main: bool) -> *byte:
         shader_source := @embed("world3.hlsl")
-        directory := (env("LOCALAPPDATA") ifnull ".")+"/video-explicativo/shaders"
+        directory := (env("LOCALAPPDATA") ifnull ".")+"/explainer-video/shaders"
         filename := directory+"/"+hex(hash(view(shader_source)),16)+"-"+identifier+".cso"
         create_shader := com3(d,12 if vertex_main else 15) as extern func(*byte,*byte,i64,*byte,**byte) -> i32
         s := 0 as *byte

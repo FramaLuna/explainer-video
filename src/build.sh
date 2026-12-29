@@ -6,4 +6,4 @@ F="$FLAGC"
 [ -n "$F" ] || F=$(ls "$LOCALAPPDATA"/Programs/flag/flag-0.9.0-*/bin/flagc.exe 2>/dev/null | tail -1)
 [ -n "$F" ] || F=$(command -v flagc) || { echo "Download flagc 0.9.0 from https://github.com/FramaLuna/flag-lang/releases and set FLAGC to its path"; exit 1; }
 set -o pipefail
-"$F" "$@" *.flg -o "${OUTPUT:-${SALIDA:-../video$X}}" 2>&1 | head -14
+"$F" "$@" *.flg -o "${OUTPUT:-../video$X}" 2>&1 | head -14

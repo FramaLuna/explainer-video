@@ -2,7 +2,7 @@
 
 ## 1.1.0
 
-- The skill is now `explainer-video`. Move the old `video-explicativo` folder out of your skills directory before installing the new [release](https://github.com/FramaLuna/explainer-video/releases/latest). The source installer backs it up automatically.
+- Renamed the skill to `explainer-video`.
 - Write scripts and drawings in English, Spanish or a mix of both. Both guides, the examples, library listings and diagnostics now work in either language.
 - Choose from 31 narration languages and ten voice profiles with `language: en` and `voice: F2`. The default voice is M3. English and Spanish have their own pronunciation dictionaries and number reading.
 - The checker warns when a drawing parameter hides the built-in clock and the script leaves it fixed.
@@ -10,7 +10,7 @@
 
 **Español**
 
-La skill ahora se llama `explainer-video`. Antes de instalar, mové la carpeta anterior `video-explicativo` fuera de las skills. El instalador del repositorio la guarda automáticamente. Podés mezclar español e inglés en guiones y dibujos. Las guías, los ejemplos, la biblioteca y los avisos están en los dos idiomas. Elegí entre 31 idiomas y diez perfiles de voz con `idioma: es` y `voz: F2`. El revisor avisa si un parámetro oculta el reloj del dibujo y queda fijo. Mac graba con el sistema y Linux trae FFmpeg incluido. En ninguno de los dos hace falta instalar un grabador aparte.
+La skill ahora se llama `explainer-video`. Podés mezclar español e inglés en guiones y dibujos. Las guías, los ejemplos, la biblioteca y los avisos están en los dos idiomas. Elegí entre 31 idiomas y diez perfiles de voz con `idioma: es` y `voz: F2`. El revisor avisa si un parámetro oculta el reloj del dibujo y queda fijo. Mac graba con el sistema y Linux trae FFmpeg incluido. En ninguno de los dos hace falta instalar un grabador aparte.
 
 ## 1.0.0
 

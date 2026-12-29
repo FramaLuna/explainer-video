@@ -709,7 +709,7 @@ priv func draw_tex(m: *VM,d: *DrawingFrame,x: f32,y: f32,content: &strview,size_
         elif template_data is *Equation2:
             f = template_data
         else:
-            directory := (env("TEMP") ifnull ".")+"/video-explicativo-tex2"
+            directory := (env("TEMP") ifnull ".")+"/explainer-video-tex2"
             items: &list[&strview] = arena(m.mem,[])
             # Extract literal formula arguments from the program.
             for r in m.p.functions:
@@ -743,7 +743,7 @@ priv func draw_tex(m: *VM,d: *DrawingFrame,x: f32,y: f32,content: &strview,size_
                     resources2.formulas[heap(u)] = read_tex(u,directory)
             f = resources2.formulas[model] ifnull panic(tr("formula was not prepared","fórmula sin preparar"))
         if model != content and (f.digit_values != 10 or f.zero+SAMPLE2.len > f.pieces.len):
-            directory := (env("TEMP") ifnull ".")+"/video-explicativo-tex2"
+            directory := (env("TEMP") ifnull ".")+"/explainer-video-tex2"
             err := typeset([content][:],directory)
             if err is TexError:
                 _ = fail_py(m,err.message+" "+err.formula)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build, test and install into a skills directory. Preserve both previous names.
+# Build, test and install into a skills directory. Back up an existing installation.
 set -eo pipefail
 skills=${1:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills}
 mkdir -p "$skills"
@@ -15,13 +15,11 @@ mkdir "$stage/explainer-video"
 git ls-files -z SKILL.md LICENSE agents guide/*.md lang lexicon library examples |
     tar cf - --null -T - | tar xf - -C "$stage/explainer-video"
 cp -R lib "video$X" "$stage/explainer-video/"
-backup=$(mktemp -d "$PWD/salida/previous-XXXXXXXX")
-for name in explainer-video video-explicativo; do
-    old=$skills/$name
-    if [ -d "$old" ] || [ -L "$old" ]; then
-        echo "Saving $old in $backup"
-        mv "$old" "$backup/"
-    fi
-done
+old=$skills/explainer-video
+if [ -d "$old" ] || [ -L "$old" ]; then
+    backup=$(mktemp -d "$PWD/salida/previous-XXXXXXXX")
+    echo "Saving $old in $backup"
+    mv "$old" "$backup/"
+fi
 mv "$stage/explainer-video" "$skills/"
 echo "Installed $skills/explainer-video"

@@ -47,7 +47,7 @@ Use the skills folder of the agent you are running in:
 - Codex: `~/.codex/skills/`, or `skills/` inside `$CODEX_HOME` if that variable is set.
 - Another agent: the folder it reads skills from.
 
-If that folder already has `explainer-video` or `video-explicativo` (the name in version 1.0), move the old one out of the skills folder first and tell the person where you left it. Two copies would compete for the same requests. Then move the new `explainer-video` folder in.
+If `explainer-video` is already installed, move the old copy outside the skills folder before replacing it with the new one.
 
 ## 3. Test it and download the voice
 
