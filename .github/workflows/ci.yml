@@ -88,7 +88,19 @@ jobs:
           mkdir -p salida/prueba
           PATH=/nonexistent ./video examples/light/luz.guion salida/prueba/native.mp4 -escena entrada -sin-voz -alto 270 -fps 10 2>&1 | tee salida/record.log
           if grep -i ffmpeg salida/record.log; then exit 1; fi
-          ffprobe -v error -select_streams v -show_entries stream=codec_name,color_range,color_space,color_transfer,color_primaries -of csv=p=0 salida/prueba/native.mp4 | grep 'h264,tv,bt709,bt709,bt709'
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          path = pathlib.Path('salida/prueba/native.mp4')
+          raw = path.read_bytes()
+          assert 0 < raw.find(b'moov') < raw.find(b'mdat'), 'MP4 is not ready for progressive playback'
+          tracks = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_streams', '-of', 'json', path]))['streams']
+          video, audio = sorted(tracks, key=lambda t: t['codec_type'], reverse=True)
+          assert video['codec_name'] == 'h264' and audio['codec_name'] == 'aac'
+          assert video['color_range'] == 'tv'
+          assert all(video[k] == 'bt709' for k in ('color_space', 'color_transfer', 'color_primaries'))
+          assert abs(float(video['duration']) - float(audio['duration'])) < 0.03
+          assert int(video['nb_frames']) < 10 * float(video['duration']), 'Expected variable frame durations'
+          PY
       - if: matrix.sistema == 'linux-x86_64'
         run: find examples src/prueba -path '*cache/tex*' -type f -delete
       - name: Check the guides and run every example in both languages
