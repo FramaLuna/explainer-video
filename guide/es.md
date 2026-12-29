@@ -33,7 +33,7 @@ Entregá el video incrustado, el enlace al `.mp4` y, en Windows, la ruta para pe
 
 Empezá con el idioma de la narración y, si querés, la voz. Elegí una voz de `F1` a `F5` o de `M1` a `M5` (por defecto `M3`). Para portugués, por ejemplo, poné `idioma: pt` y escribí la narración y los rótulos en portugués. Podés mezclar las palabras del motor en español e inglés. Con `-lang es` pedís los mensajes en español.
 
-Usá `video -voces` para ver las voces instaladas o `video -proba-voz F2 sample.wav` para escuchar una. Para otros modelos e idiomas, consultá [Cómo agregar una voz](voces.md).
+Usá `video -voces` para ver las voces instaladas o `video -proba-voz F2 muestra.wav` para escuchar una. Para otros modelos e idiomas, consultá [Cómo agregar una voz](voces.md).
 
 Los 31 códigos de idioma de las voces incluidas son `ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi`. Salvo en inglés y español, escribí en letras los números ambiguos de la narración.
 

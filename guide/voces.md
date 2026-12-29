@@ -24,7 +24,7 @@ Para cambiar la carpeta de voces del usuario, asignale una ruta absoluta a `VIDE
 
 Escribí un par `clave: valor` por renglón. Se ignoran los renglones vacíos y los que empiezan con `#` o `//`. Son obligatorios `languages` (códigos separados por espacios, como `en es cy pt-BR`) y `command`. El código tiene que coincidir con el del guion. Valen los mismos caracteres que en el nombre de la voz. Son opcionales `about` (descripción), `parallel` (de 1 a 32 procesos, por defecto 1) y `secrets` (**nombres** de variables de entorno separados por espacios cuyos valores hay que ocultar en los mensajes de error).
 
-El programa se ejecuta directamente desde la carpeta de la definición. Usá una ruta absoluta, una relativa que empiece con `./` o un nombre que esté en PATH. Las comillas simples o dobles agrupan argumentos. Las barras invertidas se conservan. No interviene un intérprete de comandos ni se expanden variables, caños o redirecciones. El nombre del programa es fijo. El motor primero separa los argumentos y después reemplaza estas marcas dentro de cada uno.
+El programa se ejecuta directamente desde la carpeta de la definición. Usá una ruta absoluta, una relativa que empiece con `./` o un nombre que esté en PATH. Las comillas simples o dobles agrupan argumentos. Las barras invertidas se conservan. No interviene un intérprete de comandos ni se expanden variables, tuberías ni redirecciones. El nombre del programa es fijo. El motor primero separa los argumentos y después reemplaza estas marcas dentro de cada uno.
 
 | Marca | Valor |
 |---|---|

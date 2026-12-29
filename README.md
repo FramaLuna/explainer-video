@@ -25,7 +25,9 @@ Or install it by hand: download the package for your operating system and CPU fr
 
 ### Voice and platforms
 
-On first use, the engine downloads the voice model (about 400 MB), which supports 31 languages and ten voices. Speech synthesis uses a DirectX 12 GPU on compatible Windows systems and the CPU elsewhere. Release packages include everything needed to record MP4 files.
+The built-in voice (Supertonic 3) is the default and needs no setup. On first use it downloads about 400 MB and supports 31 languages and ten voices, using a DirectX 12 GPU on compatible Windows systems and the CPU elsewhere. Release packages include everything needed to record MP4 files.
+
+You can also use any other text-to-speech program or service, including for languages the built-in voice lacks. A small text file tells the engine which program to run without recompiling, and using only custom voices skips the 400 MB download. Ask your agent to set one up (for example, *"Use Piper for the narration"*) or follow [guide/voices.md](guide/voices.md); [voices/](voices/) has examples for Piper (free, runs on your computer), servers compatible with the OpenAI speech API and ElevenLabs.
 
 | Feature | Windows | macOS | Linux |
 |---|---|---|---|
@@ -76,7 +78,7 @@ To try an example yourself, run the executable from the skill folder with the pa
 ./video -library
 ```
 
-Set `language: en` (or another supported code such as `pt`) and `voice: F2` (`F1`–`F5` or `M1`–`M5`, default `M3`) to pick a language or voice. Pass `-ffmpeg` to prefer an installed FFmpeg. See the [English guide](guide/en.md) for the full language and workflow, and [examples](examples/) for English `.script` and Spanish `.guion` files.
+Set `language: en` (or another supported code such as `pt`) and `voice: F2` (or a custom voice such as `voice: piper`; built-in voices are `F1`–`F5` and `M1`–`M5`, default `M3`) to pick a language or voice. Pass `-ffmpeg` to prefer an installed FFmpeg. See the [English guide](guide/en.md) for the full language and workflow, and [examples](examples/) for English `.script` and Spanish `.guion` files.
 
 ## Drawing library
 
