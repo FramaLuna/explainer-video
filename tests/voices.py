@@ -133,7 +133,7 @@ def piper_batch():
         "            wav.setparams(source.getparams())\n"
         "            wav.writeframes(source.readframes(source.getnframes()))\n", encoding="utf8")
     shutil.copy(ROOT / "voices/piper_batch.py", voices)
-    env["PYTHONPATH"] = str(ROOT / "tests")
+    env.update(PYTHONPATH=str(ROOT / "tests"), PYTHONDONTWRITEBYTECODE="1")
     (voices / "batch.txt").write_text(
         f'languages: en\ncommand: "{sys.executable}" piper_batch.py demo.onnx {{jobs}}\n', encoding="utf8")
     script.write_text("language: en\n# one\nFirst one. Second one. Third one.\n    @ wait 1\n", encoding="utf8")
