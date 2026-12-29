@@ -63,11 +63,11 @@ priv func lee2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool)
     ruta := ruta_py(m,cadena_py(m,a[0]))
     datos := read_file(ruta)
     if datos is FsError:
-        return falla_py(m,"no pude leer "+ruta)
+        return falla_py(m, tr("could not read " + ruta, "no pude leer "+ruta))
     defer free(datos)
     doc := parse_json(sin_bom(view(datos)))
     if doc is NotJson:
-        return falla_py(m,"JSON inválido en "+ruta+" en la línea "+doc.line)
+        return falla_py(m, tr("invalid JSON in " + ruta + " on line " + doc.line, "JSON inválido en "+ruta+" en la línea "+doc.line))
     defer free(ptr(doc))
     return valor_json2(m,Value(doc))
 
@@ -122,7 +122,7 @@ priv func pintura2_py(m: *Maquina,v: ValorPy,defecto: u32) -> Pintura2:
         for c in v.obj.v:
             append(colores,color_py(m,c))
     if colores.len < 2:
-        _ = falla_py(m,"un degradado necesita al menos dos colores")
+        _ = falla_py(m, tr("a gradient needs at least two colors", "un degradado necesita al menos dos colores"))
     return Pintura2{colores=colores,grados=angular,radial=r,local=true}
 
 priv func estilo2_py(m: *Maquina,d: *CuadroPy,b: &listview[ValorPy],linea: bool,flecha: bool) -> Estilo2:
@@ -153,7 +153,7 @@ priv func estilo2_py(m: *Maquina,d: *CuadroPy,b: &listview[ValorPy],linea: bool,
         joinStyle := canonical("choices",b[11].obj.s)
         e.union = 0 if joinStyle == "straight" or joinStyle == "miter" else 2 if joinStyle == "bevel" else 1
     if e.ancho < 0 or e.ancho > 10000 or e.brillo < 0 or e.sombra < 0:
-        _ = falla_py(m,"usá ancho entre 0 y 10000, brillo y sombra no negativos")
+        _ = falla_py(m, tr("use width from 0 to 10000 and nonnegative glow and shadow", "usá ancho entre 0 y 10000, brillo y sombra no negativos"))
     return e
 
 
@@ -175,21 +175,21 @@ priv func asegura2(m: *Maquina,d: *CuadroPy):
 priv func fuente2_py(m: *Maquina,v: ValorPy) -> i64:
     s := canonical("choices",cadena_py(m,v)) if v.tipo != SinPy else "sans"
     if s != "mono" and s != "bold" and s != "sans":
-        _ = falla_py(m,"fuente debe ser 'sans', 'mono' o 'negrita'")
+        _ = falla_py(m, tr("font must be 'sans', 'mono' or 'bold'", "fuente debe ser 'sans', 'mono' o 'negrita'"))
     return 1 if s == "mono" else 2 if s == "bold" else 0
 
 priv func medida2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool) -> ValorPy:
     if m.prepara:
-        return falla_py(m,"medí el texto dentro de dibuja")
+        return falla_py(m, tr("measure text inside draw", "medí el texto dentro de dibuja"))
     d := m.datos as *CuadroPy
     f := fuente2_py(m,a[2])
     if f >= d.escena.fuentes.len:
-        return falla_py(m,"faltan las fuentes de la escena")
+        return falla_py(m, tr("missing scene fonts", "faltan las fuentes de la escena"))
     return numero_py(f64(mide2(d.escena,cadena_py(m,a[0]),dato_py(m,a[1]),f)))
 
 priv func punto2_py(m: *Maquina,v: ValorPy) -> Punto:
     if not es_lista_py(v) or v.obj.v.len != 2:
-        _ = falla_py(m,"se esperaba un punto (x, y)")
+        _ = falla_py(m, tr("expected a point (x, y)", "se esperaba un punto (x, y)"))
         return Punto{}
     return Punto{dato_py(m,v.obj.v[0]),dato_py(m,v.obj.v[1])}
 
@@ -198,20 +198,20 @@ priv func senda2_py(m: *Maquina,mat: Afin2) -> *Senda:
 
 priv func forma2_py(m: *Maquina,d: *CuadroPy,s: *Senda,v: ValorPy,cerrado: bool,suave: bool,nivel: i64 = 0):
     if nivel > 16 or not reserva_py(m,1):
-        _ = falla_py(m,"demasiados contornos anidados")
+        _ = falla_py(m, tr("too many nested contours", "demasiados contornos anidados"))
         return
     if v.tipo == CadPy:
         if not svg2(s,v.obj.s):
-            _ = falla_py(m,"camino SVG inválido, empezá con M x y")
+            _ = falla_py(m, tr("invalid SVG path, start with M x y", "camino SVG inválido, empezá con M x y"))
         return
     if not es_lista_py(v) or v.obj.v.len == 0:
-        _ = falla_py(m,"la forma debe ser una lista de puntos o un camino SVG")
+        _ = falla_py(m, tr("shape must be a list of points or an SVG path", "la forma debe ser una lista de puntos o un camino SVG"))
         return
     a := v.obj.v
     if v.obj.s == "text_shape":
         f := fuente2_py(m,a[2])
         if f >= d.escena.fuentes.len:
-            _ = falla_py(m,"faltan las fuentes")
+            _ = falla_py(m, tr("missing fonts", "faltan las fuentes"))
             return
         _ = texto2(d.pluma,d.escena,0,0,cadena_py(m,a[0]),dato_py(m,a[1]),f,0.5,Estilo2{},null,s)
     elif v.obj.s == "morph":
@@ -244,7 +244,7 @@ priv func forma2_py(m: *Maquina,d: *CuadroPy,s: *Senda,v: ValorPy,cerrado: bool,
 
 priv func transforma2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool) -> ValorPy:
     if m.prepara:
-        return falla_py(m,"usá with "+nombre+" dentro de dibuja")
+        return falla_py(m, tr("use with " + nombre + " inside draw", "usá with "+local_word("drawing",nombre)+" dentro de dibuja"))
     d := m.datos as *CuadroPy
     asegura2(m,d)
     p := d.pluma
@@ -271,7 +271,7 @@ priv func transforma2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale
 
 priv func capa2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool) -> ValorPy:
     if m.prepara:
-        return falla_py(m,"usá with "+nombre+" dentro de dibuja")
+        return falla_py(m, tr("use with " + nombre + " inside draw", "usá with "+local_word("drawing",nombre)+" dentro de dibuja"))
     d := m.datos as *CuadroPy
     p := d.pluma
     vuelca3_py(m)
@@ -302,7 +302,7 @@ priv func capa2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool
     else:
         x := dato_py(m,a[0])
         if x < 0 or nombre == "opacity" and x > 1:
-            return falla_py(m,"usá opacidad de 0 a 1 y radio no negativo")
+            return falla_py(m, tr("use opacity from 0 to 1 and a nonnegative radius", "usá opacidad de 0 a 1 y radio no negativo"))
         if m.error == "":
             if nombre == "opacity":
                 guarda2(p,x)
@@ -314,7 +314,7 @@ priv func capa2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool
 priv func mapa2_py(m: *Maquina,d: *CuadroPy,a: &listview[ValorPy],e: Estilo2) -> Caja:
     matriz := a[4]
     if not es_lista_py(matriz) or matriz.obj.v.len == 0:
-        _ = falla_py(m,"mapa necesita una matriz de números")
+        _ = falla_py(m, tr("heatmap requires a matrix of numbers", "mapa necesita una matriz de números"))
         return Caja{}
     datos: &list[f32] = arena(m.mem,[])
     colores: &list[u32] = arena(m.mem,[])
@@ -322,7 +322,7 @@ priv func mapa2_py(m: *Maquina,d: *CuadroPy,a: &listview[ValorPy],e: Estilo2) ->
         for v in a[5].obj.v:
             append(colores,color_py(m,v))
     elif a[5].tipo != SinPy and a[5].tipo != NadaPy:
-        _ = falla_py(m,"colores debe ser una lista")
+        _ = falla_py(m, tr("colors must be a list", "colores debe ser una lista"))
         return Caja{}
     if colores.len == 0:
         for c in e.fondo.colores:
@@ -330,7 +330,7 @@ priv func mapa2_py(m: *Maquina,d: *CuadroPy,a: &listview[ValorPy],e: Estilo2) ->
     nx := 0
     for i,fila in matriz.obj.v:
         if not es_lista_py(fila) or fila.obj.v.len == 0 or i > 0 and fila.obj.v.len != nx:
-            _ = falla_py(m,"las filas de mapa deben tener el mismo largo")
+            _ = falla_py(m, tr("heatmap rows must have equal length", "las filas de mapa deben tener el mismo largo"))
             return Caja{}
         nx = fila.obj.v.len
         if i == 0:
@@ -363,7 +363,7 @@ priv func rotulo2_py(m: *Maquina,d: *CuadroPy,nombre: &strview,a: &listview[Valo
     texto := cadena_py(m,a[i])
     tam := opc2(m,a[i+1],36)
     if tam <= 0 or tam > 4096:
-        _ = falla_py(m,"usá tam positivo de hasta 4096 píxeles")
+        _ = falla_py(m, tr("use a positive size up to 4096 pixels", "usá tam positivo de hasta 4096 píxeles"))
         return Caja{}
     c := Caja{}
     if nombre == "formula":
@@ -379,11 +379,11 @@ priv func rotulo2_py(m: *Maquina,d: *CuadroPy,nombre: &strview,a: &listview[Valo
             elif alignment == "right":
                 alineacion = 1
             elif alignment != "center":
-                _ = falla_py(m,"alinea admite 'izquierda', 'centro' o 'derecha'")
+                _ = falla_py(m, tr("align must be 'left', 'center' or 'right'", "alinea admite 'izquierda', 'centro' o 'derecha'"))
         elif al.tipo != SinPy:
             alineacion = dato_py(m,al)
         if f >= d.escena.fuentes.len:
-            _ = falla_py(m,"faltan las fuentes de la escena")
+            _ = falla_py(m, tr("missing scene fonts", "faltan las fuentes de la escena"))
         if m.error == "":
             c = texto2(p,d.escena,x,y,texto,tam,f,alineacion,e,ruta)
     alto := tam*p.pintor.k*hypot(p.m.c,p.m.d)/max(p.unidad,1e-8)
@@ -393,7 +393,7 @@ priv func rotulo2_py(m: *Maquina,d: *CuadroPy,nombre: &strview,a: &listview[Valo
 
 priv func lote2_py(m: *Maquina,d: *CuadroPy,nombre: &strview,a: &listview[ValorPy],e: Estilo2) -> Caja:
     if not es_lista_py(a[0]):
-        _ = falla_py(m,"usá una lista de puntos o segmentos")
+        _ = falla_py(m, tr("use a list of points or segments", "usá una lista de puntos o segmentos"))
         return Caja{}
     v := a[0].obj.v
     if not reserva_py(m,v.len):
@@ -406,7 +406,7 @@ priv func lote2_py(m: *Maquina,d: *CuadroPy,nombre: &strview,a: &listview[ValorP
     lados: &list[Lado] = arena(m.mem,[])
     for u in v:
         if not es_lista_py(u) or u.obj.v.len != 2 and u.obj.v.len != 4:
-            _ = falla_py(m,"cada segmento lleva dos puntos o cuatro números")
+            _ = falla_py(m, tr("each segment needs two points or four numbers", "cada segmento lleva dos puntos o cuatro números"))
             return Caja{}
         w := u.obj.v
         if w.len == 2:
@@ -422,7 +422,7 @@ priv func geometria2_py(m: *Maquina,d: *CuadroPy,nombre: &strview,a: &listview[V
         if nombre == "polygon" and es_lista_py(a[0]) and a[0].obj.s == "":
             puntos := a[0].obj.v
             if puntos.len < 3 and puntos.len > 0 and es_lista_py(puntos[0]) and puntos[0].obj.v.len == 2:
-                _ = falla_py(m,"poligono necesita al menos tres puntos")
+                _ = falla_py(m, tr("polygon requires at least three points", "poligono necesita al menos tres puntos"))
         forma2_py(m,d,s,a[0],nombre == "polygon" or opc2(m,a[1]) != 0,nombre == "path" and opc2(m,a[2]) != 0)
     elif nombre == "morph":
         forma2_py(m,d,s,descriptor2_py(m,nombre,a,false),true,false)
@@ -482,7 +482,7 @@ priv func figura2_py(m: *Maquina,nombre: &strview,args: &listview[ValorPy],sale:
         if not pintar:
             return descriptor2_py(m,nombre,args[:3],false)
     if m.prepara:
-        return falla_py(m,"poné "+nombre+" dentro de dibuja")
+        return falla_py(m, tr("use " + nombre + " inside draw", "poné "+local_word("drawing",nombre)+" dentro de dibuja"))
     d := m.datos as *CuadroPy
     p := d.pluma
     vuelca3_py(m)
@@ -541,12 +541,12 @@ priv func foto2_py(m: *Maquina,d: *CuadroPy,x: f32,y: f32,w: f32,h: f32,nombre: 
         else:
             datos := read_file(ruta)
             if datos is FsError:
-                _ = falla_py(m,"no pude leer la imagen "+ruta)
+                _ = falla_py(m, tr("could not read image " + ruta, "no pude leer la imagen "+ruta))
                 return Caja{}
             defer free(datos)
             foto := decode_png(datos) if ends_with(lower(ruta),".png") else decode_jpg(datos)
             if foto is ImageError:
-                _ = falla_py(m,"imagen inválida: "+ruta+", usá un PNG o JPG")
+                _ = falla_py(m, tr("invalid image: " + ruta + ", use a PNG or JPG file", "imagen inválida: "+ruta+", usá un PNG o JPG"))
                 return Caja{}
             t = heap(textura2(foto))
             free(foto.pixels)
@@ -735,7 +735,7 @@ priv func tex2_py(m: *Maquina,d: *CuadroPy,x: f32,y: f32,texto: &strview,tam: f3
             else:
                 append(lista,texto)
                 if (recursos2.vistas[clave] ifnull false) == false:
-                    eprint("! ",clave," la fórmula cambia o se calcula en ejecución. Compilar textos distintos puede demorar el video.")
+                    eprint("! ",clave,tr(" the formula changes at runtime. Compiling different strings may slow down the video."," la fórmula cambia o se calcula en ejecución. Compilar textos distintos puede demorar el video."))
                     recursos2.vistas[heap(clave)] = true
             err := compone(lista,carpeta)
             if err is ErrorDeTex:
@@ -744,7 +744,7 @@ priv func tex2_py(m: *Maquina,d: *CuadroPy,x: f32,y: f32,texto: &strview,tam: f3
             for u in lista:
                 if recursos2.formulas[u] is null:
                     recursos2.formulas[heap(u)] = lee_tex2(u,carpeta)
-            f = recursos2.formulas[modelo] ifnull panic("fórmula sin preparar")
+            f = recursos2.formulas[modelo] ifnull panic(tr("formula was not prepared","fórmula sin preparar"))
         if modelo != texto and (f.digitos != 10 or f.cero+MUESTRA2.len > f.piezas.len):
             carpeta := (env("TEMP") ifnull ".")+"/video-explicativo-tex2"
             err := compone([texto][:],carpeta)
@@ -757,7 +757,7 @@ priv func tex2_py(m: *Maquina,d: *CuadroPy,x: f32,y: f32,texto: &strview,tam: f3
     if modelo != texto:
         f = sustituye2(m,f,texto[inicio:fin])
     if f.piezas.len == 0:
-        _ = falla_py(m,"no se encontraron símbolos en la fórmula "+texto)
+        _ = falla_py(m, tr("no symbols found in formula " + texto, "no se encontraron símbolos en la fórmula "+texto))
         return Caja{}
     p := d.pluma
     q := proyecta2(p.m,x,y)

@@ -48,6 +48,7 @@ priv func debe_fallar(codigo: &strview, pista: &strview):
     print(error)
 
 func main():
+    lang.ui = "es"
     comun: Arena
     defer free(comun)
     p := programa_py(comun)
@@ -78,7 +79,13 @@ func main():
         debe_fallar("def dibuja(): return dibuja()","recursión")
         debe_fallar("class X(Base): pass","esperaba")
         debe_fallar("def dibuja()\n    pass","esperaba")
-        print("OK dos hilos, 2000 cuadros y errores")
+        lang.ui = "en"
+        debe_fallar("def draw(): return sin()","missing 'x'")
+        debe_fallar("def draw(): return 1/0","division by zero")
+        debe_fallar("def draw(): return range(1,2,step=0)","nonzero step")
+        debe_fallar("def draw(): return azar(seed=1,semilla=2)","accepts 1")
+        debe_fallar("def draw(): return sqrrt(4)","did you mean sqrt")
+        print("OK two threads, 2000 frames and bilingual errors")
         return
     for j,n in [5, 100, 100, 100]:
         referencia := j == 1

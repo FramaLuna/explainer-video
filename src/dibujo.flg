@@ -79,7 +79,7 @@ priv func vista_py(m: *Maquina, d: *CuadroPy, x0: f32, x1: f32, y0: f32, y1: f32
     p := d.pluma.pintor
     h := d.hueco
     if x1 <= x0 or y1 <= y0 or vacia(h):
-        _ = falla_py(m,"vista necesita mínimos menores que los máximos")
+        _ = falla_py(m, tr("view requires x0 < x1 and y0 < y1", "vista necesita mínimos menores que los máximos"))
         return
     k := min(f32(h.x1-h.x0)/(x1-x0),f32(h.y1-h.y0)/(y1-y0))*p.k
     x := px(p,f32(h.x0+h.x1)*0.5)-k*(x1+x0)*0.5
@@ -98,13 +98,13 @@ func toca_py(d: *CuadroPy, c: Caja):
 func dato_py(m: *Maquina, v: ValorPy) -> f32:
     x := real_py(m,v)
     if not (abs(x) <= 1e12):
-        _ = falla_py(m,"coordenada fuera de rango")
+        _ = falla_py(m, tr("coordinate out of range", "coordenada fuera de rango"))
         return 0
     return f32(x)
 
 priv func contexto_py(m: *Maquina, s: &strview, a: &listview[ValorPy], sale: bool) -> ValorPy:
     if m.prepara:
-        return falla_py(m,"usá " + s + " dentro de dibuja")
+        return falla_py(m, tr("use " + s + " inside draw", "usá " + local_word("drawing",s) + " dentro de dibuja"))
     d := m.datos as *CuadroPy
     p := d.pluma
     if sale:
@@ -131,21 +131,17 @@ func color_py(m: *Maquina, x: ValorPy) -> u32:
         return u32(x.n)
     if x.tipo == NadaPy:
         return 0
-    s := canonical("colors",cadena_py(m,x))
-    if s == "night":
-        return FONDO
+    s := cadena_py(m,x)
     c := color_llamado(s)
-    if c is null:
-        c = color_llamado(translated("es","colors",s))
     if c is u32:
         return c
-    _ = falla_py(m,"color desconocido '" + s + "'; usá naranja, verde, azul o #rrggbb")
+    _ = falla_py(m, tr("unknown color '" + s + "', use orange, green, blue or #rrggbb", "color desconocido '" + s + "'; usá naranja, verde, azul o #rrggbb"))
     return TINTA
 
 priv func entre_py(m: *Maquina, a: ValorPy, b: ValorPy, t: f64, nivel: i64 = 0) -> ValorPy:
     if es_lista_py(a) and es_lista_py(b):
         if a.obj.v.len != b.obj.v.len or nivel > 32 or not reserva_py(m,a.obj.v.len):
-            return falla_py(m,"entre necesita dos listas de igual largo y sin ciclos")
+            return falla_py(m, tr("lerp requires two lists of equal length without cycles", "entre necesita dos listas de igual largo y sin ciclos"))
         v := lista_py(m.mem,m.prepara,a.tipo)
         for i,x in a.obj.v:
             if m.error != "":
@@ -168,7 +164,7 @@ priv func anima_py(m: *Maquina, s: &strview, a: &listview[ValorPy], sale: bool) 
     t := clamp(x,0.0,1.0)
     if s == "ramp":
         if not es_lista_py(a[1]) or a[1].obj.v.len == 0:
-            return falla_py(m,"rampa necesita una lista de colores")
+            return falla_py(m, tr("ramp requires a list of colors", "rampa necesita una lista de colores"))
         v := a[1].obj.v
         u := t*f64(v.len-1)
         i := i64(u)
@@ -190,7 +186,7 @@ priv func anima_py(m: *Maquina, s: &strview, a: &listview[ValorPy], sale: bool) 
 
 priv func figura_py(m: *Maquina, nombre: &strview, a: &listview[ValorPy], sale: bool) -> ValorPy:
     if m.prepara:
-        return falla_py(m,"poné " + nombre + " dentro de dibuja")
+        return falla_py(m, tr("use " + nombre + " inside draw", "poné " + local_word("drawing",nombre) + " dentro de dibuja"))
     d := m.datos as *CuadroPy
     p := d.pluma
     if nombre == "view":
