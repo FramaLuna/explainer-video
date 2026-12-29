@@ -42,6 +42,10 @@ A script selects an installed voice by name. Keep executable commands in trusted
 
 Split paragraphs into sentences with separate written and spoken forms. Deduplicate missing recordings by provider, definition, voice, settings, language and spoken text. A provider receives those sentences and returns audio through the shared trimmer and normalizer. Supertonic batches by length and seeds synthesis independently of cache storage. A command can process one sentence or an entire JSON Lines file. Import its WAVs through a band-limited resampler.
 
+Use the CPU for one or two missing sentences to avoid GPU startup costs. Otherwise run the four Supertonic models in an isolated worker. Windows uses DirectML on a hardware adapter, preferring dedicated video memory. Linux and Apple silicon use the ONNX Runtime WebGPU plugin with a high-performance preference. On Linux, verify that Vulkan sees a hardware adapter because the runtime can enumerate PCI hardware even when only a software driver is usable. Intel Macs use the CPU.
+
+The plugin and its runtime require glibc 2.28 on Linux and macOS 14 on Apple silicon. Keep the macOS 13.4 CPU runtime separate. If the accelerator fails, produces invalid audio or goes two minutes without progress, the parent synthesizes the missing clips on the CPU. Keep the same eight-sentence batches across devices. Changing padding can affect predicted durations.
+
 Publish completed mono 44.1 kHz signed 16-bit recordings atomically in `cache/voice/`. Recover word timings from the recorded length and pauses. Use the same timings for animation cues and subtitles. A check without a cached recording estimates its duration from the text.
 
 ## Engineering priorities

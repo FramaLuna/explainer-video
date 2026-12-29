@@ -22,7 +22,7 @@ Ese comando vuelve a cargar el modelo en cada oración. Para algo más largo que
 command: python3 piper_batch.py en_US-lessac-medium.onnx {jobs}
 ```
 
-Tiene prioridad la voz que pasás por línea de comandos. Le siguen la del guion, la variable `VIDEO_VOICE` y por último `M3`. Usá letras sin tildes del alfabeto inglés, dígitos, guiones y guiones bajos. El nombre no puede empezar con un guion. F1–F5 y M1–M5 siempre corresponden a Supertonic 3. Solo esas voces requieren bajar Supertonic (`video -baja-voz`). Con `VIDEO_VOICE_DIR` cambiás la carpeta del modelo y con `VIDEO_VOICE_CPU` desactivás DirectML.
+Tiene prioridad la voz que pasás por línea de comandos. Le siguen la del guion, la variable `VIDEO_VOICE` y por último `M3`. Usá letras sin tildes del alfabeto inglés, dígitos, guiones y guiones bajos. El nombre no puede empezar con un guion. F1–F5 y M1–M5 siempre corresponden a Supertonic 3. Solo esas voces requieren bajar Supertonic (`video -baja-voz`). Con `VIDEO_VOICE_DIR` cambiás la carpeta del modelo y con `VIDEO_VOICE_CPU=1` forzás el uso de la CPU. Cuando faltan tres o más oraciones, el motor prueba DirectML en Windows, Metal en Mac con chip de Apple (macOS 14 o posterior) o Vulkan en Linux. Te indica qué dispositivo usó y, si falla la GPU, sigue con la CPU. En Mac la voz incluida requiere macOS 13.4 o posterior.
 
 Para cambiar la carpeta de voces del usuario, asignale una ruta absoluta a `VIDEO_VOICES_DIR`. El motor busca primero ahí y después en `voices/` junto al ejecutable. Nunca busca junto al guion. Al listar voces o revisar un guion lee las definiciones sin ejecutar sus comandos.
 

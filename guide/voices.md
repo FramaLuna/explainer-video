@@ -22,7 +22,7 @@ That command loads the model again for every sentence. For anything longer than 
 command: python3 piper_batch.py en_US-lessac-medium.onnx {jobs}
 ```
 
-The command line wins over the script, then the default in `VIDEO_VOICE`, then `M3`. Names may contain ASCII letters, digits, underscores and hyphens and cannot begin with a hyphen. F1–F5 and M1–M5 always select Supertonic 3. Only Supertonic needs its download (`video -get-voice`). Set `VIDEO_VOICE_DIR` to change the model folder and `VIDEO_VOICE_CPU` to disable DirectML.
+The command line wins over the script, then the default in `VIDEO_VOICE`, then `M3`. Names may contain ASCII letters, digits, underscores and hyphens and cannot begin with a hyphen. F1–F5 and M1–M5 always select Supertonic 3. Only Supertonic needs its download (`video -get-voice`). Set `VIDEO_VOICE_DIR` to change the model folder and `VIDEO_VOICE_CPU=1` to force CPU speech. For three or more missing sentences the engine tries DirectML on Windows, Metal on Apple silicon (macOS 14+) or Vulkan on Linux and reports the device. It falls back to the CPU automatically. The built-in voice requires macOS 13.4 or later on Macs.
 
 Set `VIDEO_VOICES_DIR` to an absolute path to replace the user definitions folder. The engine searches that folder first, then `voices/` beside the executable. It never searches beside the script. Listing and checking read definitions without launching commands.
 

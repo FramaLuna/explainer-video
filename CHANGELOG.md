@@ -6,6 +6,7 @@
 - Write scripts and drawings in English, Spanish or a mix of both. Both guides, the examples, library listings and diagnostics now work in either language.
 - Choose from 31 narration languages and ten voice profiles with `language: en` and `voice: F2`. The default voice is M3. English and Spanish have their own pronunciation dictionaries and number reading.
 - Use any text-to-speech program or service as the narrator. A small text file says which command to run, and `voice: name` selects it. `voices/` has examples for Piper, OpenAI-compatible servers and ElevenLabs. See [guide/voices.md](https://github.com/FramaLuna/explainer-video/blob/main/guide/voices.md).
+- Built-in narration now uses compatible GPUs on Linux and Apple silicon as well as Windows, with automatic CPU fallback.
 - Ask for any length, from a minute to an hour.
 - The checker warns when a drawing parameter hides the built-in clock and the script leaves it fixed.
 - macOS records with AVFoundation. Linux packages include a standalone FFmpeg encoder and its source. No separate FFmpeg installation is needed to record.
@@ -13,6 +14,8 @@
 **Español**
 
 La skill ahora se llama `explainer-video`. Podés mezclar español e inglés en guiones y dibujos. Las guías, los ejemplos, la biblioteca y los avisos están en los dos idiomas. Elegí entre 31 idiomas y diez perfiles de voz con `idioma: es` y `voz: F2`. También podés narrar con cualquier otro programa o servicio de voz: lo definís en un archivo de texto y lo elegís con `voz: nombre` (ver [guide/voces.md](https://github.com/FramaLuna/explainer-video/blob/main/guide/voces.md)). Los videos pueden durar lo que pidas, de un minuto a una hora. El revisor avisa si un parámetro oculta el reloj del dibujo y queda fijo. Mac graba con el sistema y Linux trae FFmpeg incluido. En ninguno de los dos hace falta instalar un grabador aparte.
+
+La voz incluida ahora aprovecha las GPU compatibles de Linux y las Mac con chip de Apple, además de Windows. Si falla la GPU, sigue con la CPU.
 
 ## 1.0.0
 
