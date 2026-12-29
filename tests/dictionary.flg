@@ -45,13 +45,14 @@ func test_bilingual_voice():
     assert pronunciation("32nd",l) == "thirty second"
     assert pronunciation("13th",l) == "thirteenth"
     assert format_number(12345.25,2) == "12,345.25"
+    select_voice("M3",false)
     a := sentences("A.",l)[0].lookup_key
-    lang.voice = "F2"
+    select_voice("F2",false)
     assert a != sentences("A.",l)[0].lookup_key
-    lang.voice = "M3"
     lang.speech = "pt"
     assert pronunciation("1,25",l) == "1,25"
     lang.speech = "es"
+    select_voice("M3",false)
     assert a != sentences("A.",l)[0].lookup_key
     assert format_number(12345.25,2) == "12.345,25"
     assert pronunciation("2.048",l) == "dos mil cuarenta y ocho"
