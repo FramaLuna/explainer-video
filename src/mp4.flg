@@ -66,8 +66,13 @@ func escribe_cuadro(m: *Mp4, p: Pedazo, desde: f64, dura: f64) -> ErrorDeVideo?:
     manda(m, 1, desde, p.datos, p.largo)
     if m.ultimo.largo > 0:
         free(m.ultimo.datos)
-    m.ultimo = p
-    m.hasta = desde + dura
+    # Only extend a held frame. Duplicate timestamps add an extra frame in FFmpeg.
+    if dura * f64(m.fps) > 1.5:
+        m.ultimo = p
+        m.hasta = desde + dura
+    else:
+        free(p.datos)
+        m.ultimo = Pedazo{}
     return fallo_del_tubo(m)
 
 func escribe_sonido(m: *Mp4, muestras: &listview[i16], desde: i64) -> ErrorDeVideo?: # desde: en muestras
