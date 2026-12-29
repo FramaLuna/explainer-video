@@ -107,6 +107,9 @@ values = valores
 file = archivo
 brightness = brillo
 
+[table]
+row = fila
+
 [network]
 layer = capa
 between = entre
