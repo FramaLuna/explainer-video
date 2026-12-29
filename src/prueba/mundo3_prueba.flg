@@ -81,23 +81,23 @@ func mide3(g: *Placa3,m: *Mundo3,n: i64,pasos: i64):
     for i in 0..pasos:
         libera3(ptr(copias[i]))
 
-func banco3():
-    where not @windows():
-        g := abre3()
-        defer cierra3(g)
-        m := mundo3()
-        defer libera3(m)
-        for nombre in ["formas","sala","cubos"]:
-            limpia3(m)
-            if nombre == "formas":
-                formas(m)
-            elif nombre == "sala":
-                sala(m)
-            else:
-                cubitos(m,32)
-            print(nombre," muestras ",g.muestras)
-            mide3(g,m,3,1)
-        return
+func banco3() where not @windows():
+    g := abre3()
+    defer cierra3(g)
+    m := mundo3()
+    defer libera3(m)
+    for nombre in ["formas","sala","cubos"]:
+        limpia3(m)
+        if nombre == "formas":
+            formas(m)
+        elif nombre == "sala":
+            sala(m)
+        else:
+            cubitos(m,32)
+        print(nombre," muestras ",g.muestras)
+        mide3(g,m,3,1)
+
+func banco3() where @windows():
     for warp in [false,true]:
         g := abre3(warp)
         defer cierra3(g)
