@@ -51,16 +51,16 @@ Build with Flag 0.9.0 and a C compiler. `./libraries.sh` prepares the runtime li
 |---|---|
 | `main.flg` | Command line, orchestration, preview sheets and parallel rendering |
 | `lang.flg` | Dictionaries, language detection and translations |
-| `guion.flg` | Script parsing, page layout, scene construction and checks |
-| `piezas.flg` | Piece measurement, creation and actions |
-| `escena.flg` | Shapes, animation and one painter per worker |
-| `lienzo.flg` | Exact coverage for 2D fills and conversion to NV12 |
-| `espacio.flg` | CPU renderer for built-in 3D chart pieces |
-| `letras.flg`, `tex.flg`, `cuentas.flg` | Text, formulas and expressions |
-| `voz.flg`, `ort.flg` | Speech synthesis with ONNX Runtime |
+| `script.flg` | Script parsing, page layout, scene construction and checks |
+| `pieces.flg` | Piece measurement, creation and actions |
+| `scene.flg` | Shapes, animation and one painter per worker |
+| `canvas.flg` | Exact coverage for 2D fills and conversion to NV12 |
+| `space.flg` | CPU renderer for built-in 3D chart pieces |
+| `typeface.flg`, `tex.flg`, `expressions.flg` | Text, formulas and expressions |
+| `voice.flg`, `ort.flg` | Speech synthesis with ONNX Runtime |
 | `mp4.flg`, `mp4_windows.flg`, `mp4_macos.flg` | Recording with Media Foundation on Windows, AVFoundation on macOS or a separate FFmpeg process |
 | `recorder-linux.sh` | Build the standalone Linux encoder from the distributed sources |
-| `maquina.flg` | Drawing language parser, compiler and virtual machine |
-| `dibujo.flg`, `dibujo2.flg`, `dibujo3.flg` | Drawing piece and callable functions |
-| `trazos.flg` | 2D drawing renderer |
-| `mundo3.flg`, `wgpu.flg` | Direct3D 11 on Windows and wgpu with Vulkan or Metal on Linux and macOS |
+| `vm.flg` | Drawing language parser, compiler and virtual machine |
+| `drawing.flg`, `drawing2.flg`, `drawing3.flg` | Drawing piece and callable functions |
+| `painter.flg` | 2D drawing renderer |
+| `world3.flg`, `wgpu.flg` | Direct3D 11 on Windows and wgpu with Vulkan or Metal on Linux and macOS |

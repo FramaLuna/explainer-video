@@ -1,0 +1,175 @@
+# Build in place of main.flg.
+use fs
+use os
+use image
+use typeface
+
+func abort_with_error(s: &strview) -> never:
+    panic(s)
+
+func series_name(e: *SceneGraph,pl: *Brush,identifier: &strview,benchmark: bool):
+    shared_mem: Arena
+    a: Arena
+    defer free(shared_mem)
+    defer free(a)
+    p,err := load_drawing(shared_mem,"examples/light/code/sala3.py" if identifier == "sala" else "tests/es/"+identifier+"3.py")
+    if err != "":
+        panic(err)
+    n := 24 if benchmark else 3
+    l := pl.painter.canvas
+    t := clock()
+    for k in -2..n:
+        with scratch():
+            if k == 0:
+                t = clock()
+            clear(a)
+            val := f64(max(0,k))/f64(n-1)
+            if identifier == "motor" or identifier == "orbita":
+                val *= 245
+            args := [number_py(val*24 if identifier == "sala" else val)]
+            if not benchmark:
+                rev := check_drawing(p,a,e,0,[],args[:])
+                if rev.error != "":
+                    panic(rev.error)
+                clear(a)
+            clear_canvas(l)
+            r := draw_frame(p,a,pl,e,0,[],args[:])
+            if r.error != "":
+                panic(r.error)
+            if not benchmark and k >= 0:
+                pix := filled(l.w*l.h*4,u8(255))
+                defer free(pix)
+                for i,c in l.surface_pixels:
+                    pix[i*4] = u8((c>>16) and 255)
+                    pix[i*4+1] = u8((c>>8) and 255)
+                    pix[i*4+2] = u8(c and 255)
+                png := encode_png(Image{i32(l.w),i32(l.h),pix})
+                defer free(png)
+                _ = write_file("salida/world3/"+identifier+k+".png",png)
+    if benchmark:
+        print(identifier," ",fixed((clock()-t)*1000.0/f64(n),2)," ms/frame")
+
+func main():
+    benchmark := args().len > 1
+    _ = make_dir("salida/world3")
+    e := SceneGraph{}
+    for identifier in ["SourceSansPro-Regular.ttf","CascadiaMono.ttf","SourceSansPro-SemiBold.ttf"]:
+        data_buf := read_file("src/fonts/"+identifier)
+        if data_buf is FsError:
+            panic(identifier)
+        append(e.fonts,trust decode_font(data_buf))
+    pl := brush2(painter(1080 if benchmark else 540,BACKGROUND))
+    for identifier in ["motor","orbita","helice","descenso","casa","ventana"]:
+        series_name(ptr(e),pl,identifier,benchmark)
+    if not benchmark:
+        for identifier in ["sala","materiales","corte","coordenadas"]:
+            series_name(ptr(e),pl,identifier,false)
+        checked_boxes3()
+        layers3()
+        edges3(ptr(e),pl)
+
+# Exercise incremental restoration with glow and zoom.
+func edges3(e: *SceneGraph,pl: *Brush):
+    shared_mem: Arena
+    a: Arena
+    defer free(shared_mem)
+    defer free(a)
+    prog,err := load_drawing(shared_mem,"library/layers3.py")
+    if err != "":
+        panic(err)
+    p := pl.painter
+    l := p.canvas
+    clear_canvas(l)
+    commit_base(l)
+    for viewport_box in [Box{80,140,1840,1000},Box{80,140,920,1000}]:
+        for i in 0..4:
+            clear(a)
+            p.k = p.base*(1+0.17*f32(i))
+            p.cx = f32(viewport_box.x0+viewport_box.x1)*0.5 if i>0 else 960
+            r := draw_frame(prog,a,pl,e,0,[],[number_py(1)][:],viewport_box)
+            if r.error != "":
+                panic(r.error)
+            c := r.box
+            if empty(c) or c.x0 < 0 or c.y0 < 0 or c.x1 > l.w or c.y1 > l.h:
+                panic("3D region outside the canvas")
+            touch(l,c)
+            restore_base(l)
+            for k,v in l.surface_pixels:
+                if v != l.base[k]:
+                    panic("3D residue at "+k%l.w+","+k/l.w)
+    p.k = p.base
+    p.cx = 960
+
+# Two half-transparent layers should yield half red and a quarter blue at the center
+# regardless of submission order. Also check the center without a camera.
+func layers3():
+    g := open_gpu()
+    defer close_gpu(g)
+    m := world3()
+    defer free3(m)
+    s := Readback3{}
+    defer free3(ptr(s))
+    pix: &list[u32] = heap([])
+    defer free(pix)
+    red := 0
+    blue := 0
+    for iteration in 0..3:
+        clear3(m)
+        for i in 0..2:
+            large := i == iteration%2
+            side_len: f32 = 3 if large else 1
+            m.appearance = Appearance3{color=0xffff0000 if large != (iteration == 2) else 0xff0000ff,opacity=0.5,polish=0}
+            box3(m,P3{},P3{side_len,side_len,side_len})
+        image3(g,m,320,180,ptr(s),ptr(pix))
+        c := pix[90*320+160]
+        r := i64((c>>16) and 255)
+        b := i64(c and 255)
+        print("layers ",iteration," ",r," ",b," ",c>>24)
+        if iteration == 0:
+            red = r
+            blue = b
+        if abs(i64(c>>24)-191)>1 or (iteration == 1 and (r != red or b != blue)) or (iteration == 2 and (abs(red-2*r)>4 or abs(b-2*blue)>4)):
+            panic("Incorrect box order "+r+" "+b)
+    clear3(m)
+    plane3(m,P3{},8,8)
+    sphere3(m,P3{0,0,1},1)
+    for i in 0..4:
+        lamp3(m,P3{2.0 if i%2==0 else -2.0,2.0 if i<2 else -2.0,4},0xffefbb88,3)
+    image3(g,m,320,180,ptr(s),ptr(pix))
+    if pix[90*320+160] == 0:
+        panic("Empty scene with four lights")
+
+# Compare the validation path against the full mesh vertices.
+# Translucency disables instancing without changing bounds.
+func checked_boxes3():
+    m := world3()
+    defer free3(m)
+    for piece in 0..5:
+        for rotation in [0,27,73]:
+            for radius in [0.08,0.16,0.42]:
+                original := Box{}
+                for mode_id in 0..3:
+                    clear3(m)
+                    m.camera = Camera3{far_clip=11}
+                    m.transform = rotate3(scale3(Matrix3{},P3{1,1.2,0.8}),f32(rotation),P3{1,2,3})
+                    m.validate = mode_id == 1
+                    m.appearance.opacity = 0.9 if mode_id == 0 else 1
+                    p := P3{-1,0,0.4}
+                    q := P3{1,0.7,-0.5}
+                    if piece == 0:
+                        sphere3(m,p,f32(radius))
+                    elif piece == 1:
+                        torus3(m,p,f32(radius),f32(radius)*0.4)
+                    elif piece == 2:
+                        cylinder3(m,p,q,f32(radius))
+                    elif piece == 3:
+                        tube3(m,[p,P3{0,0,1},q][:],f32(radius))
+                    else:
+                        cone3(m,p,q,f32(radius))
+                    c := bounds3(m,m.smaller,m.larger,1920,1080)
+                    if mode_id == 0:
+                        original = c
+                    elif abs(c.x0-original.x0)>2 or abs(c.x1-original.x1)>2 or abs(c.y0-original.y0)>2 or abs(c.y1-original.y1)>2:
+                        panic("Bounds differ for piece "+piece+" rotation "+rotation)
+                    if m.validate and m.opaque_vertices.len+m.translucent_vertices.len > 0:
+                        panic("Validation generated triangles")

@@ -1,4 +1,4 @@
-"""Run from the repository root with python src/prueba/bilingual.py ./video."""
+"""Run from the repository root with python tests/bilingual.py ./video."""
 from pathlib import Path
 import re
 import subprocess
@@ -33,7 +33,7 @@ def pixels(folder):
     images = []
     for lang in ("en", "es"):
         sheet = folder / lang
-        subprocess.run([VIDEO, HERE / ("all-" + lang + ".guion"), "-sheets", sheet, "-threads", "1"],
+        subprocess.run([VIDEO, HERE / "es" / ("all-en.script" if lang == "en" else "all-es.guion"), "-sheets", sheet, "-threads", "1"],
                        check=True, timeout=45, stdout=subprocess.DEVNULL)
         images.append([p.read_bytes() for p in sorted(sheet.glob("*.png"))])
     assert images[0] and images[0] == images[1], "The preview sheets differ"
@@ -50,7 +50,7 @@ def still_frame(folder):
 
 with tempfile.TemporaryDirectory() as temp:
     folder = Path(temp)
-    cases(folder, "es", "casos.txt", "caso")
+    cases(folder, "es", "es/cases.txt", "caso")
     cases(folder, "en", "cases.txt", "case")
     print("Both sets of diagnostics passed")
     if "--cases" not in sys.argv:

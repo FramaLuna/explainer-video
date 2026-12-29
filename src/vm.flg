@@ -1,0 +1,2333 @@
+# Immutable program, one arena per frame. Instructions address variables
+# by slot. Only setup can write to the shared arena.
+use math
+use fs
+use os
+
+type enum PyKind = Missing|PyNone|PyNumber|PyBool|PyString|PyList|PyTuple|PyDict|PyFunction|PyColor|PySet|PyType|PyInstance|PyMethod
+
+type PyValue:
+    value_type: PyKind
+    n: f64
+    obj: *PyObject @n
+
+type PyObject:
+    s: &strview = ""
+    v: &list[PyValue] = heap([])
+    keys: &list[PyValue] = heap([])
+    frozen: bool
+    id: i64
+    environment: *PyFrame
+
+type Native = func(*VM, &strview, &listview[PyValue], bool) -> PyValue
+
+priv type enum Opcode = Literal|LoadSlot|StoreSlot|Discard|DupPair|BinaryOp|PyAdd|PySubtract|PyMultiply|PyDivide|Negative|Invert|Jump|JumpIfFalse|ShortAnd|ShortOr|Build|Subscript|Slice|SetItem|PyCall|ReturnValue|Define|EnterContext|ExitContext|Iterate|NextItem|Unpack|AppendItem|FormatValue|GetAttribute
+
+priv type Instruction:
+    op: Opcode
+    line_number: i64
+    a: i64
+    b: i64
+    s: &strview = ""
+    v: PyValue
+    expand: &listview[i64] = []
+    identifiers: &listview[&strview] = []
+
+priv type Routine:
+    identifier: &strview
+    filename: &strview
+    code_block: &list[Instruction]
+    locals: &list[&strview]
+    closure: &list[&strview]
+    is_class: bool
+    variadic: bool
+    globals: &list[&strview]
+    parent_frame: *Routine
+    id: i64
+    parameters: i64
+    native_fn: Native
+    is_context: bool
+    external: bool
+    signature: &strview = ""
+    qualifier: &strview = ""
+
+priv type PyFrame:
+    data_buf: &list[PyValue]
+    frozen: bool
+    parent_frame: *PyFrame
+
+type Program:
+    mem: *Arena
+    functions: &list[*Routine]
+    identifiers: &list[&strview]
+    values: &list[PyValue]
+    modules: &list[&strview]
+    library_name: &strview = ""
+    library_dir: &strview
+    uses_time: bool
+    entry_value: PyValue
+
+type VM:
+    p: *Program
+    mem: *Arena
+    data_buf: *byte
+    prepare: bool
+    time_s: f64
+    random_seed: u32 = 42
+    error: &strview = ""
+    filename: &strview = ""
+    line_number: i64 = 1
+    budget: i64 = 20_000_000
+    space: i64 = 2_000_000
+    level: i64
+
+inline func number_py(x: f64) -> PyValue:
+    return PyValue{PyNumber, x}
+
+inline func none_py() -> PyValue:
+    return PyValue{value_type = PyNone}
+
+priv func bool_py(x: bool) -> PyValue:
+    return PyValue{PyBool, 1.0 if x else 0.0}
+
+func string_value(a: *Arena, s: &strview) -> PyValue:
+    return PyValue{value_type = PyString, obj = arena(a, PyObject{s = arena(a, s)})}
+
+func list_py(a: *Arena, frozen: bool = true, value_type: PyKind = PyList) -> PyValue:
+    return PyValue{value_type = value_type, obj = arena(a, PyObject{v = arena(a, []), keys = arena(a, []), frozen = frozen})}
+
+func fail_py(m: *VM, s: &strview) -> PyValue:
+    if m.error == "":
+        m.error = arena(m.mem, m.filename + ":" + m.line_number + ": " + s)
+    return none_py()
+
+func reserve_py(m: *VM, n: i64) -> bool:
+    if n < 0 or n > m.space:
+        _ = fail_py(m, tr("too much data, shorten the lists or loops", "demasiados datos; acortá las listas o los bucles"))
+        return false
+    m.space -= n
+    return true
+
+inline func is_list_py(v: PyValue) -> bool:
+    return v.value_type == PyList or v.value_type == PyTuple
+
+func real_py(m: *VM, v: PyValue) -> f64:
+    if v.value_type == PyNumber or v.value_type == PyBool:
+        return v.n
+    _ = fail_py(m, tr("expected a number", "se esperaba un número"))
+    return 0.0
+
+func string_py(m: *VM, v: PyValue) -> &strview:
+    if v.value_type == PyString:
+        return v.obj.s
+    _ = fail_py(m, tr("expected a quoted string", "se esperaba un texto entre comillas"))
+    return ""
+
+priv func slot_index(p: *Program, s: &strview) -> i64:
+    k := find(p.identifiers, s)
+    if k is i64:
+        return k
+    append(p.identifiers, arena(p.mem,s))
+    append(p.values, PyValue{})
+    return p.identifiers.len - 1
+
+priv func routine(p: *Program, identifier: &strview, filename: &strview) -> *Routine:
+    a := p.mem
+    r := arena(a, Routine{identifier = identifier, filename = filename, code_block = arena(a, []), locals = arena(a, []), closure = arena(a, []), globals = arena(a, []), id = p.functions.len})
+    append(p.functions, r)
+    return r
+
+func new_program(a: *Arena, library_dir: &strview = "") -> *Program:
+    p := arena(a, Program{mem = a, functions = arena(a, []), identifiers = arena(a, []), values = arena(a, []), modules = arena(a, []), library_dir = arena(a,library_dir)})
+    _ = routine(p, "<setup>", "")
+    # Slot zero is the clock. A declared time or tiempo gets a regular slot.
+    k := slot_index(p, "$clock")
+    p.values[k] = number_py(0.0)
+    k = slot_index(p,"language")
+    p.values[k] = string_value(a,lang.speech)
+    return p
+
+# Space-separated signature with defaults for trailing parameters.
+func register_native(p: *Program, sig: &strview, fn: Native, is_context: bool = false, ..defaults: PyValue):
+    t := words(arena(p.mem,sig))
+    r := routine(p, t[0], "")
+    r.external = true
+    r.is_context = is_context
+    r.native_fn = fn
+    for s in t[1:]:
+        append(r.locals, s)
+    r.parameters = r.locals.len
+    v := list_py(p.mem, true, PyFunction)
+    v.obj.id = r.id
+    for d in defaults:
+        append(v.obj.v, d)
+    k := slot_index(p, r.identifier)
+    p.values[k] = v
+
+priv type PyToken:
+    s: &strview
+    line_number: i64
+    token_kind: i64 = 0 # 1 name, 2 number, 3 string, 4 f-string.
+
+priv type Loop:
+    initial: i64
+    outputs: &list[i64]
+    levels: i64
+    iterator: bool
+
+priv type PyParser:
+    m: *VM
+    r: *Routine
+    t: &list[PyToken]
+    pos: i64
+    loops: &list[Loop]
+    levels: i64
+    depth_pass: i64
+    alias: &list[&strview]
+    prefixes: &list[&strview]
+    anonymous: i64
+
+priv func letter_py(c: byte) -> bool:
+    return c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c == '_' or c >= 128
+
+priv func dig_py(c: byte) -> bool:
+    return c >= '0' and c <= '9'
+
+priv func tokenize(m: *VM, s: &strview, line_number: i64 = 1) -> &list[PyToken]:
+    t: &list[PyToken] = arena(m.mem, [])
+    indent := arena(m.mem, [0])
+    i := 0
+    level := 0
+    initial := true
+    while i < s.len and m.error == "":
+        m.line_number = line_number
+        j := i
+        while i < s.len and (s[i] == ' ' or s[i] == '\t' or s[i] == '\r'):
+            i += 1
+        if i == s.len:
+            break
+        c := s[i]
+        if c == '#':
+            while i < s.len and s[i] != '\n':
+                i += 1
+            continue
+        if c == '\n':
+            if not initial and level == 0:
+                append(t, PyToken{"\n", line_number, 0})
+            initial = level == 0
+            line_number += 1
+            i += 1
+            continue
+        if initial:
+            n := i - j
+            if n > indent[indent.len - 1]:
+                append(indent, n)
+                append(t, PyToken{"<indent>", line_number, 0})
+            while n < indent[indent.len - 1]:
+                _ = pop(indent)
+                append(t, PyToken{"<dedent>", line_number, 0})
+            if n != indent[indent.len - 1]:
+                _ = fail_py(m, tr("inconsistent indentation, use four spaces per level", "sangría desigual; usá cuatro espacios por nivel"))
+            initial = false
+        j = i
+        i += 1
+        fmt := c == 'f' and i < s.len and (s[i] == '"' or s[i] == '\'')
+        if fmt or c == '"' or c == '\'':
+            if fmt:
+                c = s[i]
+                i += 1
+            triple := i + 1 < s.len and s[i] == c and s[i+1] == c
+            if triple:
+                i += 2
+            b := arena(m.mem, "")
+            source_pos := line_number
+            while i < s.len:
+                if s[i] == c and (not triple or i + 2 < s.len and s[i+1] == c and s[i+2] == c):
+                    break
+                if s[i] == '\n':
+                    if not triple:
+                        break
+                    line_number += 1
+                if s[i] == '\\' and i + 1 < s.len:
+                    i += 1
+                    if s[i] == 'n':
+                        b += "\n"
+                    elif s[i] == 't':
+                        b += "\t"
+                    else:
+                        b += s[i:i+1]
+                else:
+                    b += s[i:i+1]
+                i += 1
+            if i >= s.len or s[i] != c:
+                _ = fail_py(m, tr("missing closing quote", "faltan las comillas de cierre"))
+                break
+            i += 3 if triple else 1
+            append(t, PyToken{b, source_pos, 4 if fmt else 3})
+        elif letter_py(c):
+            while i < s.len and (letter_py(s[i]) or dig_py(s[i])):
+                i += 1
+            append(t, PyToken{s[j:i], line_number, 1})
+        elif dig_py(c) or c == '.' and i < s.len and dig_py(s[i]):
+            while i < s.len and (dig_py(s[i]) or s[i] == '.' or s[i] == '_'):
+                i += 1
+            if i < s.len and (s[i] == 'e' or s[i] == 'E'):
+                i += 1
+                if i < s.len and (s[i] == '+' or s[i] == '-'):
+                    i += 1
+                while i < s.len and dig_py(s[i]):
+                    i += 1
+            append(t, PyToken{s[j:i], line_number, 2})
+        else:
+            if c == '(' or c == '[' or c == '{':
+                level += 1
+            if c == ')' or c == ']' or c == '}':
+                level -= 1
+            if i < s.len and (s[i] == '=' and contains("<>=!+-*/%",s[j:j+1]) or c == '*' and s[i] == '*' or c == '/' and s[i] == '/'):
+                i += 1
+            append(t, PyToken{s[j:i], line_number, 0})
+    if not initial:
+        append(t, PyToken{"\n", line_number, 0})
+    for k in 1..indent.len:
+        append(t, PyToken{"<dedent>", line_number, 0})
+    append(t, PyToken{"", line_number, 0})
+    return t
+
+priv func peek_py(l: *PyParser, d: i64 = 0) -> &strview:
+    if l.m.error != "" or l.pos + d >= l.t.len:
+        return ""
+    t := l.t[l.pos+d]
+    return tr("<text>","<texto>") if t.token_kind >= 3 else t.s
+
+priv func take_py(l: *PyParser) -> PyToken:
+    f := l.t[min(l.pos, l.t.len-1)]
+    l.m.line_number = f.line_number
+    if l.pos < l.t.len-1:
+        l.pos += 1
+    return f
+
+priv func accept_py(l: *PyParser, s: &strview) -> bool:
+    if peek_py(l) != s:
+        return false
+    _ = take_py(l)
+    return true
+
+priv func token_label_py(s: &strview) -> &strview:
+    if s == "\n" or s == "":
+        return tr("end of line","fin de línea")
+    if s == "<indent>":
+        return tr("indentation","sangría")
+    if s == "<dedent>":
+        return tr("end of block","fin de bloque")
+    return "'"+s+"'"
+
+priv func require_py(l: *PyParser, s: &strview):
+    if not accept_py(l,s):
+        l.m.line_number = l.t[l.pos].line_number
+        _ = fail_py(l.m,tr("expected ","se esperaba ")+token_label_py(s)+tr(", found ",", encontré ")+token_label_py(peek_py(l)))
+
+priv func name_py(l: *PyParser) -> &strview:
+    f := take_py(l)
+    if f.token_kind != 1:
+        _ = fail_py(l.m, tr("expected an identifier", "se esperaba un nombre"))
+    return f.s
+
+priv func emit_value(l: *PyParser, op: Opcode, a: i64 = 0, s: &strview = "", v: PyValue = PyValue{}) -> i64:
+    k := l.r.code_block.len
+    fast := op
+    if op == BinaryOp:
+        fast = PyAdd if s == "+" else PySubtract if s == "-" else PyMultiply if s == "*" else PyDivide if s == "/" else BinaryOp
+    append(l.r.code_block, Instruction{op = fast, line_number = l.m.line_number, a = a, s = s, v = v})
+    return k
+
+priv func destination(l: *PyParser, k: i64):
+    l.r.code_block[k].a = l.r.code_block.len
+
+priv func local_py(l: *PyParser, s: &strview):
+    if find(l.r.closure,s) is i64:
+        return
+    if l.r.id != 0 and l.r.identifier != "<module>" and find(l.r.globals, s) is null and find(l.r.locals, s) is null:
+        append(l.r.locals, s)
+    if l.r.id == 0 or l.r.identifier == "<module>" or find(l.r.globals, s) is i64:
+        _ = slot_index(l.m.p, l.r.qualifier + s)
+
+priv func store_py(l: *PyParser, s: &strview):
+    local_py(l, s)
+    _ = emit_value(l, StoreSlot, 0, s)
+
+priv func precedence(s: &strview) -> i64:
+    if s == "or":
+        return 2
+    if s == "and":
+        return 3
+    if s == "<" or s == ">" or s == "==" or s == "!=" or s == "<=" or s == ">=" or s == "in" or s == "is":
+        return 4
+    if s == "+" or s == "-" or s == "|" or s == "&" or s == "^":
+        return 5
+    if s == "*" or s == "/" or s == "//" or s == "%":
+        return 6
+    return 8 if s == "**" else 0
+
+priv func parse_format(l: *PyParser, f: PyToken):
+    _ = emit_value(l, Literal, 0, "", string_value(l.m.mem, ""))
+    i := 0
+    while i < f.s.len and l.m.error == "":
+        if i+1 < f.s.len and f.s[i] == '{' and f.s[i+1] == '{':
+            _ = emit_value(l,Literal,0,"",string_value(l.m.mem,"{"))
+            _ = emit_value(l,BinaryOp,0,"+")
+            i += 2
+            continue
+        j := i
+        while i < f.s.len and f.s[i] != '{':
+            i += 1
+        if i > j:
+            _ = emit_value(l, Literal, 0, "", string_value(l.m.mem, replace(f.s[j:i],"}}","}")))
+            _ = emit_value(l, BinaryOp, 0, "+")
+        if i == f.s.len:
+            break
+        if i+1 < f.s.len and f.s[i+1] == '{':
+            continue
+        i += 1
+        j = i
+        while i < f.s.len and f.s[i] != '}' and f.s[i] != ':':
+            i += 1
+        prior_value := l.t
+        pos := l.pos
+        l.t = tokenize(l.m, f.s[j:i], f.line_number)
+        l.pos = 0
+        expr_py(l)
+        require_py(l, "\n")
+        l.t = prior_value
+        l.pos = pos
+        spec: &strview = ""
+        if i < f.s.len and f.s[i] == ':':
+            j = i+1
+            while i < f.s.len and f.s[i] != '}':
+                i += 1
+            spec = f.s[j:i]
+        if i >= f.s.len:
+            _ = fail_py(l.m, tr("missing } in string", "falta } en el texto"))
+        i += 1
+        _ = emit_value(l,FormatValue,0,spec)
+        _ = emit_value(l, BinaryOp, 0, "+")
+
+priv func variables_py(l: *PyParser) -> &list[&strview]:
+    identifiers: &list[&strview] = arena(l.m.mem,[])
+    if l.depth_pass > 64:
+        _ = fail_py(l.m, tr("too many nested tuples", "demasiados niveles de tuplas"))
+        return identifiers
+    while l.m.error == "":
+        if accept_py(l,"("):
+            l.depth_pass += 1
+            append(identifiers,"(")
+            for s in variables_py(l):
+                append(identifiers,s)
+            append(identifiers,")")
+            l.depth_pass -= 1
+            require_py(l,")")
+        else:
+            append(identifiers,name_py(l))
+        if not accept_py(l,","):
+            break
+    return identifiers
+
+priv func unpack_py(l: *PyParser, identifiers: &listview[&strview]):
+    level := 0
+    n := 0
+    for s in identifiers:
+        if level == 0:
+            n += 1
+        if s == "(":
+            level += 1
+        elif s == ")":
+            level -= 1
+    if n > 1:
+        _ = emit_value(l,Unpack,n)
+    initial := 0
+    for j,s in identifiers:
+        if s == "(":
+            if level == 0:
+                initial = j+1
+            level += 1
+        elif s == ")":
+            level -= 1
+            if level == 0:
+                unpack_py(l,identifiers[initial:j])
+        elif level == 0:
+            store_py(l,s)
+
+priv func anonymous_py(l: *PyParser) -> &strview:
+    l.anonymous += 1
+    return arena(l.m.mem,"$" + l.anonymous)
+
+priv func comprehension_py(l: *PyParser,initial: i64,value_type: i64):
+    copy_data: &list[Instruction] = arena(l.m.mem,l.r.code_block[initial:])
+    l.r.code_block.len = initial
+    items := emit_value(l,Build)
+    l.r.code_block[items].b = value_type
+    iterations: &list[i64] = arena(l.m.mem,[])
+    identifiers: &list[&strview] = arena(l.m.mem,[])
+    internal: &list[&strview] = arena(l.m.mem,[])
+    start_value: &list[i64] = arena(l.m.mem,[])
+    while l.m.error == "":
+        vars := variables_py(l)
+        require_py(l,"in")
+        expr_py(l,2)
+        _ = emit_value(l,Iterate)
+        restore_base := emit_value(l,NextItem)
+        append(iterations,restore_base)
+        base := internal.len
+        for s in vars:
+            append(identifiers,s)
+            append(internal,s if s == "(" or s == ")" else anonymous_py(l))
+            append(start_value,l.r.code_block.len)
+        unpack_py(l,internal[base:])
+        while accept_py(l,"if"):
+            expr_py(l,2)
+            _ = emit_value(l,JumpIfFalse,restore_base)
+        if not accept_py(l,"for"):
+            break
+    delta := l.r.code_block.len-initial
+    for o in copy_data:
+        q := o
+        if q.op == Jump or q.op == JumpIfFalse or q.op == ShortAnd or q.op == ShortOr or q.op == NextItem:
+            q.a += delta
+        append(l.r.code_block,q)
+    for i in initial..l.r.code_block.len:
+        q := ptr(l.r.code_block[i])
+        if q.op == LoadSlot:
+            for j,s in identifiers:
+                if i >= start_value[j] and s == q.s:
+                    q.s = internal[j]
+    k := emit_value(l,AppendItem,value_type)
+    l.r.code_block[k].b = 2*(iterations.len-1)
+    while iterations.len > 0:
+        restore_base := pop(iterations) ifnull 0
+        _ = emit_value(l,Jump,restore_base)
+        destination(l,restore_base)
+
+priv func collection_py(l: *PyParser, open_at: &strview):
+    final_state := ")" if open_at == "(" else "]" if open_at == "[" else "}"
+    value_type := 1 if open_at == "(" else 2 if open_at == "{" else 0
+    n := 0
+    while peek_py(l) != final_state and l.m.error == "":
+        initial := l.r.code_block.len
+        expr_py(l)
+        if value_type == 2:
+            if n == 0 and peek_py(l) != ":":
+                value_type = 3
+            else:
+                require_py(l, ":")
+                expr_py(l)
+        if n == 0 and accept_py(l,"for"):
+            comprehension_py(l,initial,0 if value_type == 1 else value_type)
+            require_py(l, final_state)
+            return
+        n += 1
+        if not accept_py(l, ","):
+            if n == 1 and value_type == 1:
+                require_py(l, final_state)
+                return
+            break
+    require_py(l, final_state)
+    k := emit_value(l, Build, n)
+    l.r.code_block[k].b = value_type
+
+priv func parse_call(l: *PyParser, is_context: bool, extra: i64 = 0):
+    identifiers: &list[&strview] = arena(l.m.mem, [])
+    expand: &list[i64] = arena(l.m.mem,[])
+    n := extra
+    line_number := l.m.line_number
+    while peek_py(l) != ")" and l.m.error == "":
+        if accept_py(l,"**"):
+            append(identifiers,"**")
+            append(expand,n)
+        elif peek_py(l, 1) == "=":
+            append(identifiers, name_py(l))
+            require_py(l, "=")
+        elif identifiers.len > 0:
+            _ = fail_py(l.m, tr("put keyword arguments after positional arguments", "los argumentos con nombre van al final"))
+        elif accept_py(l,"*"):
+            append(expand,n)
+        initial := l.r.code_block.len
+        expr_py(l)
+        if accept_py(l,"for"):
+            comprehension_py(l,initial,0)
+            n += 1
+            break
+        n += 1
+        if not accept_py(l, ","):
+            break
+    require_py(l, ")")
+    k := emit_value(l, EnterContext if is_context else PyCall, n)
+    l.r.code_block[k].line_number = line_number
+    l.r.code_block[k].expand = expand
+    l.r.code_block[k].identifiers = identifiers
+
+priv func function_py(l: *PyParser, identifier: &strview, lambda_py: bool, is_class: bool = false):
+    parent_frame := l.r
+    r := routine(l.m.p, identifier, parent_frame.filename)
+    r.parent_frame = parent_frame
+    r.qualifier = parent_frame.qualifier
+    r.is_class = is_class
+    if parent_frame.id == 0 or parent_frame.identifier == "<module>":
+        module := library_module_py(r.filename)
+        if module != "":
+            r.signature = module if canonical("drawing",identifier) == "draw" else arena(l.m.mem,module+"."+member_py(module,identifier))
+    if is_class:
+        if accept_py(l,"("):
+            require_py(l,")")
+    elif not lambda_py:
+        require_py(l, "(")
+    n := 0
+    while not is_class and peek_py(l) != (":" if lambda_py else ")") and l.m.error == "":
+        r.variadic = accept_py(l,"*")
+        s := name_py(l)
+        if find(r.locals, s) is i64:
+            _ = fail_py(l.m, tr("duplicate parameter: " + s, "parámetro repetido: " + s))
+        append(r.locals, s)
+        if r.variadic:
+            break
+        if accept_py(l, "="):
+            expr_py(l)
+            n += 1
+        elif n > 0:
+            _ = fail_py(l.m, tr("missing default value for " + s, "faltó el valor por defecto de " + s))
+        if not accept_py(l, ","):
+            break
+    r.parameters = r.locals.len - (1 if r.variadic else 0)
+    l.r = r
+    if lambda_py:
+        require_py(l, ":")
+        expr_py(l)
+        _ = emit_value(l, ReturnValue)
+    else:
+        if not is_class:
+            require_py(l, ")")
+        loops := l.loops
+        levels := l.levels
+        l.loops = arena(l.m.mem, [])
+        l.levels = 0
+        block_py(l)
+        l.loops = loops
+        l.levels = levels
+    l.r = parent_frame
+    k := emit_value(l, Define, n)
+    l.r.code_block[k].b = r.id
+    if is_class:
+        _ = emit_value(l,PyCall)
+    if not lambda_py:
+        store_py(l, identifier)
+
+priv func expr_py(l: *PyParser, minimum: i64 = 1):
+    if l.m.error != "":
+        return
+    if l.depth_pass > 80:
+        _ = fail_py(l.m, tr("expression nested too deeply", "expresión demasiado anidada"))
+        return
+    l.depth_pass += 1
+    beginning := l.r.code_block.len
+    f := take_py(l)
+    s := f.s
+    if f.token_kind == 3:
+        _ = emit_value(l, Literal, 0, "", string_value(l.m.mem, s))
+    elif f.token_kind == 4:
+        parse_format(l, f)
+    elif f.token_kind == 2:
+        x := parse_float(replace(s, "_", ""))
+        if x is f64:
+            _ = emit_value(l, Literal, 0, "", number_py(x))
+        else:
+            _ = fail_py(l.m, tr("invalid number: " + s, "número mal escrito: " + s))
+    elif s == "True" or s == "False" or s == "None":
+        _ = emit_value(l, Literal, 0, "", none_py() if s == "None" else bool_py(s == "True"))
+    elif s == "-" or s == "+" or s == "not":
+        expr_py(l, 4 if s == "not" else 7)
+        if s != "+":
+            _ = emit_value(l, Negative if s == "-" else Invert)
+    elif s == "(" or s == "[" or s == "{":
+        collection_py(l, s)
+    elif s == "lambda":
+        function_py(l, "<lambda>", true)
+    elif f.token_kind == 1:
+        identifier := s
+        k := find(l.alias,s)
+        if peek_py(l) == "." and k is i64:
+            _ = take_py(l)
+            identifier = arena(l.m.mem,l.prefixes[k] + name_py(l))
+        _ = emit_value(l, LoadSlot, 0, identifier)
+    else:
+        _ = fail_py(l.m, tr("expected an expression, found ", "se esperaba una expresión, encontré ")+token_label_py(s))
+    comparisons: &list[i64] = arena(l.m.mem,[])
+    while l.m.error == "":
+        op := peek_py(l)
+        if accept_py(l, "("):
+            parse_call(l, false)
+        elif accept_py(l, "."):
+            method := name_py(l)
+            _ = emit_value(l,GetAttribute,0,method,string_value(l.m.mem,method))
+        elif accept_py(l, "["):
+            if peek_py(l) == ":":
+                _ = emit_value(l, Literal, 0, "", none_py())
+            else:
+                expr_py(l)
+            if accept_py(l, ":"):
+                for i in 0..2:
+                    if (i == 0 or accept_py(l, ":")) and peek_py(l) != "]" and peek_py(l) != ":":
+                        expr_py(l)
+                    else:
+                        _ = emit_value(l, Literal, 0, "", none_py())
+                _ = emit_value(l, Slice)
+            else:
+                _ = emit_value(l, Subscript)
+            require_py(l, "]")
+        elif minimum == 1 and accept_py(l, "if"):
+            # Evaluate the condition first and execute only the selected branch.
+            initial := l.r.code_block.len
+            # The true branch starts at the first instruction of this expression.
+            prior_value := emit_value(l, Jump)
+            expr_py(l, 2)
+            require_py(l, "else")
+            false_value := emit_value(l, JumpIfFalse)
+            _ = emit_value(l, Jump, beginning)
+            destination(l, false_value)
+            expr_py(l)
+            destination(l, prior_value)
+            insert_jump(l, beginning, initial + 1)
+        else:
+            not_in := op == "not" and peek_py(l,1) == "in"
+            pr := 4 if not_in else precedence(op)
+            if pr < 4:
+                for j in comparisons:
+                    destination(l,j)
+                clear(comparisons)
+            if pr < minimum:
+                break
+            _ = take_py(l)
+            if pr <= 3:
+                k := emit_value(l, ShortAnd if pr == 3 else ShortOr)
+                expr_py(l, pr + 1)
+                destination(l, k)
+            else:
+                if not_in:
+                    op = take_py(l).s
+                negate := not_in or op == "is" and accept_py(l, "not")
+                expr_py(l, pr if pr == 8 else pr + 1)
+                chain_next := pr == 4 and precedence(peek_py(l)) == 4
+                aux := ""
+                if chain_next:
+                    aux = anonymous_py(l)
+                    store_py(l,aux)
+                    _ = emit_value(l,LoadSlot,0,aux)
+                _ = emit_value(l, BinaryOp, 0, op)
+                if negate:
+                    _ = emit_value(l, Invert)
+                if chain_next:
+                    append(comparisons,emit_value(l,ShortAnd))
+                    _ = emit_value(l,LoadSlot,0,aux)
+    l.depth_pass -= 1
+
+priv func insert_jump(l: *PyParser, initial: i64, end_value: i64):
+    c := ptr(l.r.code_block)
+    _ = emit_value(l, Jump)
+    i := c.len-1
+    while i > initial:
+        q := c[i-1]
+        if q.op == Jump or q.op == JumpIfFalse or q.op == ShortAnd or q.op == ShortOr or q.op == NextItem:
+            q.a += 1
+        c[i] = q
+        i -= 1
+    c[initial] = Instruction{op = Jump, a = end_value+1, line_number = l.m.line_number}
+
+priv func multiple_py(l: *PyParser):
+    expr_py(l)
+    n := 1
+    while accept_py(l, ","):
+        expr_py(l)
+        n += 1
+    if n > 1:
+        k := emit_value(l, Build, n)
+        l.r.code_block[k].b = 1
+
+priv func import_py(l: *PyParser,s: &strview) -> &strview:
+    p := l.m.p
+    if s == "math" or s == "random":
+        return ""
+    path := path_py(l.m,s+".py")
+    module := library_module_py(path)
+    key := s if module == "" else "$library."+module
+    qualifier := arena(p.mem,key+".")
+    if find(p.modules,key) is null:
+        if p.modules.len >= 32:
+            _ = fail_py(l.m, tr("too many modules, import at most 32", "demasiados módulos"))
+            return qualifier
+        append(p.modules,key)
+        r := routine(p,"<module>",path)
+        r.parent_frame = p.functions[0]
+        r.qualifier = qualifier
+        compile_file(l.m,r)
+        prior_value := l.r
+        if module != "":
+            # Export only aliases of actual members, never groups or missing names.
+            # These assignments run once and also make star imports bilingual.
+            l.r = r
+            exported := module+"."
+            for pair in lang.translations:
+                if pair.key.1 == "library" and starts_with(pair.key.2,exported):
+                    dot := find(pair.value,".")
+                    if dot is i64:
+                        alias := pair.value[dot+1:]
+                        original := pair.key.2[exported.len:]
+                        if find(p.identifiers,qualifier+original) is i64 and find(p.identifiers,qualifier+alias) is null:
+                            _ = emit_value(l,LoadSlot,0,original)
+                            store_py(l,alias)
+            l.r = prior_value
+        l.m.filename = prior_value.filename
+        while l.r.id != 0 and l.r.identifier != "<module>":
+            l.r = l.r.parent_frame
+        k := emit_value(l,Define)
+        l.r.code_block[k].b = r.id
+        _ = emit_value(l,PyCall)
+        _ = emit_value(l,Discard,1)
+        l.r = prior_value
+    return qualifier
+
+priv func simple_py(l: *PyParser):
+    if accept_py(l, "return"):
+        if l.r.id == 0:
+            _ = fail_py(l.m, tr("use return inside a function", "return va dentro de una función"))
+        if peek_py(l) == "\n" or peek_py(l) == ";":
+            _ = emit_value(l, Literal, 0, "", none_py())
+        else:
+            multiple_py(l)
+        _ = emit_value(l, ReturnValue)
+    elif accept_py(l, "pass"):
+        pass
+    elif peek_py(l) == "break" or peek_py(l) == "continue":
+        leaving := take_py(l).s == "break"
+        if l.loops.len == 0:
+            _ = fail_py(l.m, tr("use break and continue inside a for or while loop", "break y continue van dentro de for o while"))
+            return
+        q := ptr(l.loops[l.loops.len-1])
+        for k in q.levels..l.levels:
+            _ = emit_value(l, ExitContext)
+        if leaving:
+            if q.iterator:
+                _ = emit_value(l, Discard, 2)
+            append(q.outputs, emit_value(l, Jump))
+        else:
+            _ = emit_value(l, Jump, q.initial)
+    elif accept_py(l, "global"):
+        for s in variables_py(l):
+            append(l.r.globals, s)
+    elif accept_py(l,"nonlocal"):
+        for s in variables_py(l):
+            append(l.r.closure,s)
+    elif accept_py(l,"from"):
+        qualifier := import_py(l,name_py(l))
+        require_py(l,"import")
+        if accept_py(l,"*"):
+            if qualifier != "":
+                total := l.m.p.identifiers.len
+                for i in 0..total:
+                    s := l.m.p.identifiers[i]
+                    if starts_with(s,qualifier) and s.len > qualifier.len and s[qualifier.len] != '_' and s[qualifier.len] != '$':
+                        _ = emit_value(l,LoadSlot,0,s)
+                        store_py(l,s[qualifier.len:])
+        else:
+            parentheses := accept_py(l,"(")
+            while l.m.error == "" and peek_py(l) != ")":
+                s := name_py(l)
+                _ = emit_value(l,LoadSlot,0,arena(l.m.mem,qualifier+s))
+                store_py(l,name_py(l) if accept_py(l,"as") else s)
+                if not accept_py(l,","):
+                    break
+            if parentheses:
+                require_py(l,")")
+    elif accept_py(l, "import"):
+        while l.m.error == "":
+            s := name_py(l)
+            qualifier := import_py(l,s)
+            append(l.alias,name_py(l) if accept_py(l,"as") else s)
+            append(l.prefixes,qualifier)
+            if not accept_py(l, ","):
+                break
+    elif peek_py(l) == "try" or peek_py(l) == "raise" or peek_py(l) == "yield" or peek_py(l) == "except":
+        _ = fail_py(l.m, tr("'" + peek_py(l) + "' is unsupported, use def, dictionaries, if or import module", "no hay '" + peek_py(l) + "'; usá def, diccionarios, if o import archivo"))
+    elif l.t[l.pos].token_kind == 1 and peek_py(l,1) == "[" and multi_index(l):
+        pass
+    elif peek_py(l, 1) == "," or peek_py(l) == "(" and peek_py(l, 2) == "," and is_target(l):
+        identifiers := variables_py(l)
+        require_py(l, "=")
+        multiple_py(l)
+        unpack_py(l, identifiers)
+    else:
+        initial := l.r.code_block.len
+        expr_py(l)
+        if l.m.error != "":
+            return
+        s := peek_py(l)
+        if s == "=" or s == "+=" or s == "-=" or s == "*=" or s == "/=" or s == "%=":
+            _ = take_py(l)
+            q := l.r.code_block[l.r.code_block.len-1]
+            if q.op == LoadSlot and initial+1 == l.r.code_block.len:
+                if s == "=":
+                    _ = pop(l.r.code_block)
+                multiple_py(l)
+                if s != "=":
+                    _ = emit_value(l, BinaryOp, 0, s[:1])
+                store_py(l, q.s)
+            elif q.op == Subscript or q.op == GetAttribute:
+                _ = pop(l.r.code_block)
+                if q.op == GetAttribute:
+                    _ = emit_value(l,Literal,0,"",q.v)
+                if s != "=":
+                    _ = emit_value(l, DupPair)
+                    _ = emit_value(l, Subscript)
+                multiple_py(l)
+                if s != "=":
+                    _ = emit_value(l, BinaryOp, 0, s[:1])
+                _ = emit_value(l, SetItem)
+            else:
+                _ = fail_py(l.m, tr("assign to a name or list[index]", "asigná a un nombre o a lista[índice]"))
+        else:
+            _ = emit_value(l, Discard, 1)
+
+priv func is_target(l: *PyParser) -> bool:
+    i := 1
+    while peek_py(l, i) != "" and peek_py(l, i) != "\n":
+        if peek_py(l, i) == ")":
+            return peek_py(l, i+1) == "="
+        i += 1
+    return false
+
+priv func block_py(l: *PyParser):
+    require_py(l, ":")
+    if accept_py(l, "\n"):
+        require_py(l, "<indent>")
+        instructions_py(l)
+        require_py(l, "<dedent>")
+    else:
+        line_py(l)
+
+priv func line_py(l: *PyParser):
+    simple_py(l)
+    while accept_py(l, ";") and peek_py(l) != "\n":
+        simple_py(l)
+    require_py(l, "\n")
+
+priv func instructions_py(l: *PyParser):
+    if l.depth_pass > 60:
+        _ = fail_py(l.m, tr("too many nested blocks", "demasiados bloques anidados"))
+        return
+    l.depth_pass += 1
+    while peek_py(l) != "" and peek_py(l) != "<dedent>":
+        l.m.line_number = l.t[l.pos].line_number
+        if accept_py(l, "def"):
+            function_py(l, name_py(l), false)
+        elif accept_py(l,"class"):
+            function_py(l,name_py(l),false,true)
+        elif accept_py(l, "if"):
+            endings: &list[i64] = arena(l.m.mem, [])
+            while l.m.error == "":
+                expr_py(l)
+                k := emit_value(l, JumpIfFalse)
+                block_py(l)
+                append(endings, emit_value(l, Jump))
+                destination(l, k)
+                if not accept_py(l, "elif"):
+                    break
+            if accept_py(l, "else"):
+                block_py(l)
+            for j in endings:
+                destination(l, j)
+        elif peek_py(l) == "while" or peek_py(l) == "for":
+            it := take_py(l).s == "for"
+            initial := l.r.code_block.len
+            final_state := initial
+            if it:
+                identifiers := variables_py(l)
+                require_py(l, "in")
+                expr_py(l)
+                _ = emit_value(l, Iterate)
+                initial = emit_value(l, NextItem)
+                final_state = initial
+                unpack_py(l, identifiers)
+            else:
+                expr_py(l)
+                final_state = emit_value(l, JumpIfFalse)
+            append(l.loops, Loop{initial, arena(l.m.mem, []), l.levels, it})
+            block_py(l)
+            _ = emit_value(l, Jump, initial)
+            destination(l, final_state)
+            q := l.loops[l.loops.len-1]
+            _ = pop(l.loops)
+            for j in q.outputs:
+                destination(l, j)
+        elif accept_py(l, "with"):
+            prior_value := l.levels
+            while l.m.error == "":
+                _ = emit_value(l, LoadSlot, 0, name_py(l))
+                require_py(l, "(")
+                parse_call(l, true)
+                l.levels += 1
+                if not accept_py(l, ","):
+                    break
+            block_py(l)
+            for i in prior_value..l.levels:
+                _ = emit_value(l, ExitContext)
+            l.levels = prior_value
+        else:
+            line_py(l)
+    l.depth_pass -= 1
+
+func path_py(m: *VM, identifier: &strview) -> &strview:
+    local := file_dir(m.filename)+identifier
+    if path_exists(local):
+        return arena(m.mem,local)
+    file := canonical("library",identifier[:-3])+".py" if ends_with(identifier,".py") else canonical("files",identifier)
+    library := m.p.library_dir
+    if library == "":
+        library = file_dir(program_path())+"library"
+    parent := file_dir(library)
+    legacy := translated("es","library",file[:-3])+".py" if ends_with(file,".py") else translated("es","files",file)
+    for folder in [library,parent+"library",parent+translated("es","files","library")]:
+        for item in [file,identifier,legacy]:
+            path := folder+item if ends_with(folder,"/") else folder+"/"+item
+            if path_exists(path):
+                return arena(m.mem,path)
+    return arena(m.mem,local)
+
+func strip_bom(s: &strview) -> &strview:
+    return s[3:] if s.len >= 3 and s[0] == 239 and s[1] == 187 and s[2] == 191 else s
+
+priv func compile_file(m: *VM, r: *Routine):
+    data_buf := read_file(r.filename)
+    if data_buf is FsError:
+        _ = fail_py(m, tr("could not read " + r.filename + ", use a local file instead of a Python package", "no pude leer " + r.filename + "; usá archivos locales, no la biblioteca de Python"))
+        return
+    defer free(data_buf)
+    m.filename = r.filename
+    s: &strview = arena(m.mem, strip_bom(view(data_buf)))
+    l := PyParser{alias = arena(m.mem,[]), prefixes = arena(m.mem,[]), m = m, r = r, t = tokenize(m, s), loops = arena(m.mem, [])}
+    instructions_py(l)
+    if peek_py(l) != "":
+        _ = fail_py(m, tr("unexpected indentation", "sangría inesperada"))
+
+priv func link_py(p: *Program, r: *Routine):
+    for i in 0..r.code_block.len:
+        q := ptr(r.code_block[i])
+        if q.op != LoadSlot and q.op != StoreSlot:
+            continue
+        parent_frame := r
+        while parent_frame.id != 0:
+            k := find(parent_frame.locals, q.s)
+            if k is i64:
+                q.a = k
+                break
+            if find(parent_frame.globals, q.s) is i64:
+                parent_frame = p.functions[0]
+                break
+            parent_frame = parent_frame.parent_frame
+            q.b += 1
+        if parent_frame.id == 0:
+            q.b = -1
+            identifier := r.qualifier + q.s
+            if find(q.s,".") is i64:
+                # A qualified load already names its module, including in nested imports.
+                q.a = slot_index(p,q.s)
+            elif find(p.identifiers,identifier) is i64:
+                q.a = slot_index(p,identifier)
+            elif canonical("drawing",q.s) == "time":
+                q.a = 0
+                p.uses_time = true
+            elif r.qualifier != "":
+                # A global in the caller must not replace an imported module's
+                # builtin. Bind the original value before running setup.
+                slot := find(p.identifiers,q.s)
+                q.a = slot_index(p,identifier)
+                if slot is i64:
+                    p.values[q.a] = p.values[slot]
+            else:
+                q.a = slot_index(p,q.s)
+
+priv func unknown_py(m: *VM, s: &strview) -> PyValue:
+    hint := ""
+    better := 3
+    for k,identifier in m.p.identifiers:
+        if starts_with(identifier,"$") or identifier == s or abs(identifier.len-s.len) > 2 or identifier.len > 100:
+            continue
+        d: array[i64, 101]
+        for j in 0..=identifier.len:
+            d[j] = j
+        for i in 0..s.len:
+            diag := d[0]
+            d[0] += 1
+            for j in 1..=identifier.len:
+                old_value := d[j]
+                d[j] = min(min(d[j-1], old_value)+1, diag + (0 if s[i] == identifier[j-1] else 1))
+                diag = old_value
+        if d[identifier.len] < better:
+            better = d[identifier.len]
+            v := m.p.values[k]
+            suggestion := display_py(m.p.functions[v.obj.id]) if v.value_type == PyFunction and m.p.functions[v.obj.id].external else identifier
+            hint = tr(", did you mean ", "; ¿quisiste decir ") + suggestion + "?"
+    name := s[9:] if starts_with(s,"$library.") else s
+    return fail_py(m,tr("unknown name '","no conozco '")+name+"'"+hint)
+
+priv func truthy(x: PyValue) -> bool:
+    switch x.value_type:
+    case PyString:
+        return x.obj.s.len > 0
+    case PyDict, PyTuple, PyList, PySet:
+        return x.obj.v.len > 0
+    case PyNumber, PyBool:
+        return x.n != 0.0
+    case:
+        return x.value_type != PyNone and x.value_type != Missing
+
+priv func equal_py(m: *VM, x: PyValue, y: PyValue, level: i64 = 0) -> bool:
+    if x.value_type != y.value_type:
+        return false
+    if x.value_type == PyString:
+        return x.obj.s == y.obj.s
+    if x.value_type == PySet or x.value_type == PyDict:
+        if x.obj.v.len != y.obj.v.len or level > 32:
+            return false
+        for i,z in sequence_py(m,x):
+            j := lookup_py(m,sequence_py(m,y),z)
+            if j < 0 or x.value_type == PyDict and not equal_py(m,x.obj.v[i],y.obj.v[j],level+1):
+                return false
+        return true
+    if is_list_py(x):
+        if x.obj == y.obj:
+            return true
+        if x.obj.v.len != y.obj.v.len or level > 32:
+            return false
+        m.budget -= x.obj.v.len
+        if m.budget < 0:
+            return false
+        for i, a in x.obj.v:
+            if not equal_py(m, a, y.obj.v[i], level+1):
+                return false
+        return true
+    if x.value_type == PyFunction:
+        return x.obj == y.obj
+    return x.n == y.n
+
+priv func show_py(m: *VM, x: PyValue, level: i64 = 0) -> &strview:
+    switch x.value_type:
+    case PyString:
+        return x.obj.s
+    case PyBool:
+        return "True" if x.n != 0.0 else "False"
+    case PyNumber:
+        return "" + i64(x.n) if abs(x.n) < 9e18 and floor(x.n) == x.n else "" + x.n
+    case PyList, PyTuple, PyDict, PySet:
+        if level > 12 or not reserve_py(m, x.obj.v.len):
+            return "…"
+        b := arena(m.mem, "{" if x.value_type == PyDict or x.value_type == PySet else "(" if x.value_type == PyTuple else "[")
+        for i, v in x.obj.v:
+            if i > 0:
+                b += ", "
+            if x.value_type == PyDict:
+                b += show_py(m, x.obj.keys[i], level+1) + ": "
+            b += show_py(m, v, level+1)
+            if b.len > 1000000 or m.error != "":
+                _ = fail_py(m, tr("string too long", "texto demasiado largo"))
+                break
+        b += "}" if x.value_type == PyDict or x.value_type == PySet else ")" if x.value_type == PyTuple else "]"
+        return b
+    case:
+        return "None"
+
+priv func sequence_py(m: *VM, v: PyValue) -> &listview[PyValue]:
+    if v.value_type == PyDict:
+        return v.obj.keys
+    if is_list_py(v) or v.value_type == PySet:
+        return v.obj.v
+    if v.value_type == PyString:
+        a: &list[PyValue] = arena(m.mem, [])
+        if reserve_py(m, v.obj.s.len):
+            for c in v.obj.s:
+                append(a, string_value(m.mem, c))
+        return a
+    _ = fail_py(m, tr("expected a list, tuple, string or dictionary", "se esperaba una lista, tupla, texto o diccionario"))
+    return []
+
+priv func lookup_py(m: *VM, a: &listview[PyValue], v: PyValue) -> i64:
+    for i, x in a:
+        m.budget -= 1
+        if m.budget < 0:
+            break
+        if equal_py(m, x, v):
+            return i
+    return -1
+
+priv func index_py(m: *VM, x: PyValue, y: PyValue, changes: PyValue = PyValue{}) -> PyValue:
+    write_text := changes.value_type != Missing
+    if write_text:
+        if x.value_type != PyList and x.value_type != PyDict and x.value_type != PyInstance and x.value_type != PyType:
+            return fail_py(m, tr("only lists and dictionaries support item assignment", "solo podés modificar listas o diccionarios"))
+        if x.obj.frozen and not m.prepare:
+            return fail_py(m, tr("setup data is frozen, use a local slice copy [:]", "los datos de preparación están congelados; usá una copia local con [:]"))
+    if x.value_type == PyDict or x.value_type == PyInstance or x.value_type == PyType:
+        i := lookup_py(m, x.obj.keys, y)
+        if i < 0:
+            if not write_text:
+                return fail_py(m, tr("missing key " + show_py(m, y), "no existe la clave " + show_py(m, y)))
+            append(x.obj.keys, y)
+            append(x.obj.v, changes)
+            return changes
+        if write_text:
+            x.obj.v[i] = changes
+        return x.obj.v[i]
+    a := sequence_py(m, x)
+    n := real_py(m, y)
+    i := i64(n)
+    if i < 0:
+        i += a.len
+    if i < 0 or i >= a.len or floor(n) != n:
+        return fail_py(m, tr("index " + n + " out of bounds for a sequence of length " + a.len, "índice " + n + " fuera de una secuencia de " + a.len + " elementos"))
+    if write_text:
+        x.obj.v[i] = changes
+    return a[i]
+
+priv func slice_py(m: *VM, x: PyValue, start_value: PyValue, end_value: PyValue, jump_offset: PyValue) -> PyValue:
+    a := sequence_py(m, x)
+    increment := 1 if jump_offset.value_type == PyNone else i64(real_py(m, jump_offset))
+    if increment == 0 or abs(f64(increment)) > 1e15:
+        return fail_py(m, tr("slice step must be a nonzero integer", "el paso de una rebanada debe ser entero y distinto de cero"))
+    i := 0 if increment > 0 else a.len-1
+    final_state := a.len if increment > 0 else -1
+    if start_value.value_type != PyNone:
+        i = i64(real_py(m, start_value))
+        i = clamp(i + (a.len if i < 0 else 0), 0 if increment > 0 else -1, a.len if increment > 0 else a.len-1)
+    if end_value.value_type != PyNone:
+        final_state = i64(real_py(m, end_value))
+        final_state = clamp(final_state + (a.len if final_state < 0 else 0), 0 if increment > 0 else -1, a.len if increment > 0 else a.len-1)
+    v := list_py(m.mem, m.prepare, x.value_type)
+    b := arena(m.mem, "")
+    while (i < final_state if increment > 0 else i > final_state) and reserve_py(m, 1):
+        if x.value_type == PyString:
+            b += a[i].obj.s
+        else:
+            append(v.obj.v, a[i])
+        i += increment
+    return string_value(m.mem, b) if x.value_type == PyString else v
+
+priv func operate_py(m: *VM, s: &strview, x: PyValue, y: PyValue) -> PyValue:
+    if s == "==" or s == "is" or s == "!=":
+        return bool_py(equal_py(m, x, y) != (s == "!="))
+    if x.value_type == PySet and y.value_type == PySet and (s == "|" or s == "&" or s == "-" or s == "^"):
+        return set_py(m,s,x,y)
+    if s == "in" and x.value_type == PyString and y.value_type == PyString:
+        return bool_py(find(y.obj.s,x.obj.s) is i64)
+    if (x.value_type == PyString or is_list_py(x)) and (s == "<" or s == ">" or s == "<=" or s == ">="):
+        prior_value := less_py(m,x,y) if s == "<" or s == ">=" else less_py(m,y,x)
+        return bool_py(prior_value if s.len == 1 else not prior_value)
+    if s == "in":
+        return bool_py(lookup_py(m, sequence_py(m, y), x) >= 0)
+    if s == "+" and x.value_type == PyString and y.value_type == PyString:
+        if not reserve_py(m, (x.obj.s.len+y.obj.s.len)/16+1):
+            return none_py()
+        return string_value(m.mem, x.obj.s + y.obj.s)
+    if s == "*" and y.value_type == PyList and x.value_type == PyNumber:
+        return operate_py(m, s, y, x)
+    if is_list_py(x) and (s == "+" or s == "*"):
+        v := list_py(m.mem, m.prepare, x.value_type)
+        n := 1 if s == "+" else max(0, i64(real_py(m, y)))
+        if n > 2000000 or not reserve_py(m, n*(1+x.obj.v.len)):
+            return fail_py(m, tr("list too long", "lista demasiado larga"))
+        for i in 0..n:
+            for z in x.obj.v:
+                append(v.obj.v, z)
+        if s == "+":
+            others := sequence_py(m, y)
+            if not reserve_py(m,others.len):
+                return none_py()
+            for z in others:
+                append(v.obj.v, z)
+        return v
+    a := real_py(m, x)
+    b := real_py(m, y)
+    if s == "+":
+        return number_py(a+b)
+    if s == "-":
+        return number_py(a-b)
+    if s == "*":
+        return number_py(a*b)
+    if s == "**":
+        return number_py(pow(a,b))
+    if s == "<":
+        return bool_py(a < b)
+    if s == ">":
+        return bool_py(a > b)
+    if s == "<=":
+        return bool_py(a <= b)
+    if s == ">=":
+        return bool_py(a >= b)
+    if b == 0.0:
+        return fail_py(m, tr("division by zero", "división por cero"))
+    return number_py(a/b if s == "/" else floor(a/b) if s == "//" else a-floor(a/b)*b)
+
+# Native functions may reenter the VM here.
+func call_py(m: *VM, f: PyValue, args: &listview[PyValue], identifiers: &listview[&strview] = [], enters: bool = false) -> PyValue:
+    if (f.value_type == PyType or f.value_type == PyMethod) and not enters:
+        if not reserve_py(m,args.len+6):
+            return none_py()
+        if f.value_type == PyMethod and f.obj.s != "":
+            return method_py(m,f.obj.s,f.obj.v[0],args,identifiers)
+        call: &list[PyValue] = arena(m.mem,[])
+        if f.value_type == PyType:
+            x := list_py(m.mem,m.prepare,PyInstance)
+            if not reserve_py(m,2*f.obj.v.len):
+                return none_py()
+            x.obj.v = arena(m.mem,f.obj.v)
+            x.obj.keys = arena(m.mem,f.obj.keys)
+            k := lookup_py(m,x.obj.keys,string_value(m.mem,"__init__"))
+            if k >= 0 and x.obj.v[k].value_type == PyFunction:
+                append(call,x)
+                for arg in args:
+                    append(call,arg)
+                _ = call_py(m,x.obj.v[k],call,identifiers)
+            elif args.len > 0:
+                return fail_py(m, tr("define __init__ to accept these arguments", "falta __init__ para estos argumentos"))
+            return x
+        append(call,f.obj.v[0])
+        for arg in args:
+            append(call,arg)
+        return call_py(m,f.obj.v[1],call,identifiers)
+    if f.value_type != PyFunction:
+        return fail_py(m, tr("expected a function", "se esperaba una función"))
+    r := m.p.functions[f.obj.id]
+    if r.external and (r.identifier == "min" or r.identifier == "max") and not enters:
+        if identifiers.len > 1 or identifiers.len == 1 and identifiers[0] != "key":
+            return fail_py(m, tr("use " + r.identifier + "(values,key=...)", "usá "+display_py(r)+"(valores,key=...)"))
+        item_count := args.len-identifiers.len
+        xs := sequence_py(m,args[0]) if item_count == 1 else args[:item_count]
+        if xs.len == 0:
+            return fail_py(m, tr(r.identifier + " needs values", display_py(r)+" necesita valores"))
+        winner := 0
+        better := none_py()
+        for i,x in xs:
+            lookup_key := call_py(m,args[item_count],[x][:]) if identifiers.len == 1 and args[item_count].value_type != PyNone else x
+            if i == 0 or (less_py(m,lookup_key,better) if r.identifier == "min" else less_py(m,better,lookup_key)):
+                winner = i
+                better = lookup_key
+            if m.error != "":
+                break
+        return xs[winner]
+    if r.is_context != enters:
+        return fail_py(m, tr("use with " + r.identifier + "(...):" if r.is_context else r.identifier + " cannot be used with 'with'", "usá with " + display_py(r) + "(...):" if r.is_context else display_py(r) + " no se usa con with"))
+    if m.level >= 64:
+        return fail_py(m, tr("too many calls, check for infinite recursion", "demasiadas llamadas; revisá la recursión"))
+    if args.len > r.parameters and not r.variadic or identifiers.len > args.len:
+        return fail_py(m, tr(r.identifier + " accepts " + r.parameters + (" argument" if r.parameters == 1 else " arguments"), display_py(r) + " acepta " + r.parameters + (" argumento" if r.parameters == 1 else " argumentos")))
+    if r.external and not reserve_py(m, 1):
+        return none_py()
+    if r.external and args.len == r.parameters and identifiers.len == 0:
+        return r.native_fn(m, r.identifier, args, false)
+    if not reserve_py(m, r.locals.len+(1 if r.external else 24)):
+        return none_py()
+    # Native arguments never escape a call. Keep their short-lived slots
+    # on the stack even when aliases, defaults or keyword arguments are used.
+    if r.external and r.parameters <= 32:
+        slots: array[PyValue,32]
+        if not bind_py(m,r,f,args,identifiers,slots[:r.parameters]):
+            return none_py()
+        return r.native_fn(m,r.identifier,slots[:r.parameters],false)
+    data_buf: &list[PyValue] = arena(m.mem, [])
+    reserve(data_buf, r.locals.len)
+    for j in 0..r.locals.len:
+        append(data_buf, PyValue{})
+    if not bind_py(m,r,f,args,identifiers,data_buf):
+        return none_py()
+    if r.external:
+        return r.native_fn(m, r.identifier, data_buf, false)
+    filename := m.filename
+    line_number := m.line_number
+    m.filename = r.filename
+    m.level += 1
+    output_data := run_py(m, r, arena(m.mem, PyFrame{data_buf, m.prepare, f.obj.environment}))
+    if r.is_class:
+        output_data = list_py(m.mem,m.prepare,PyType)
+        for i,s in r.locals:
+            _ = index_py(m,output_data,string_value(m.mem,s),data_buf[i])
+    m.level -= 1
+    m.filename = filename
+    m.line_number = line_number
+    return output_data
+
+priv func bind_py(m: *VM, r: *Routine, f: PyValue, args: &listview[PyValue], identifiers: &listview[&strview], data_buf: &listslice[PyValue]) -> bool:
+    pos := args.len - identifiers.len
+    if r.variadic:
+        extras := list_py(m.mem,m.prepare,PyTuple)
+        for x in args[min(pos,r.parameters):pos]:
+            append(extras.obj.v,x)
+        data_buf[r.parameters] = extras
+    for i in 0..min(pos,r.parameters):
+        data_buf[i] = args[i]
+    for i, identifier in identifiers:
+        k := find(r.locals[:r.parameters], identifier)
+        if k is null:
+            k = find(r.locals[:r.parameters],keyword_py(r,identifier))
+        if k is null:
+            _ = fail_py(m, tr(r.identifier + " does not accept the keyword '" + identifier + "'", display_py(r) + " no acepta el argumento '" + identifier + "'"))
+            return false
+        if data_buf[k].value_type != Missing:
+            _ = fail_py(m, tr("duplicate argument: " + identifier, "argumento repetido: " + identifier))
+            return false
+        data_buf[k] = args[pos+i]
+    required := r.parameters - f.obj.v.len
+    for i in min(pos,r.parameters)..r.parameters:
+        if data_buf[i].value_type == Missing:
+            if i < required:
+                _ = fail_py(m, tr(r.identifier + " is missing '" + r.locals[i] + "'", "a " + display_py(r) + " le falta '" + (local_word(r.identifier,r.locals[i]) if r.external else r.locals[i]) + "'"))
+                return false
+            data_buf[i] = f.obj.v[i-required]
+    return true
+
+priv func display_py(r: *Routine) -> &strview:
+    return local_word("drawing",r.identifier) if r.external else r.identifier
+
+priv func close_py(m: *VM, opened: *&list[*Routine]):
+    r := opened[opened.len-1]
+    _ = pop(opened)
+    _ = r.native_fn(m, r.identifier, [], true)
+
+priv func run_py(m: *VM, r: *Routine, frame_data: *PyFrame) -> PyValue:
+    stack: &list[PyValue] = arena(m.mem, [])
+    reserve(stack, 16)
+    opened: &list[*Routine] = arena(m.mem, [])
+    pc := 0
+    output_value := none_py()
+    while pc < r.code_block.len and m.error == "":
+        q := ptr(r.code_block[pc])
+        pc += 1
+        m.line_number = q.line_number
+        m.budget -= 1
+        if m.budget < 0:
+            _ = fail_py(m, tr("instruction limit reached, check the loops", "se agotó el límite de instrucciones; revisá los bucles"))
+            break
+        n := stack.len
+        switch q.op:
+        case Literal:
+            append(stack, q.v)
+        case LoadSlot, StoreSlot:
+            g := frame_data
+            j := q.b
+            while j > 0:
+                g = g.parent_frame
+                j -= 1
+            if q.op == StoreSlot:
+                if q.b < 0:
+                    if not m.prepare:
+                        _ = fail_py(m, tr("cannot change global '" + q.s + "' from draw, use a local variable", "no se puede cambiar la global '" + q.s + "' desde dibuja; usá una variable local"))
+                    else:
+                        m.p.values[q.a] = stack[n-1]
+                elif g.frozen and not m.prepare:
+                    _ = fail_py(m, tr("cannot modify setup data with nonlocal", "no podés cambiar datos de preparación con nonlocal"))
+                else:
+                    g.data_buf[q.a] = stack[n-1]
+                stack.len -= 1
+            else:
+                x := g.data_buf[q.a] if q.b >= 0 else number_py(m.time_s) if q.a == 0 else m.p.values[q.a]
+                if x.value_type == Missing:
+                    _ = unknown_py(m, q.s)
+                append(stack, x)
+        case Discard:
+            stack.len -= q.a
+        case DupPair:
+            x := stack[n-2]
+            y := stack[n-1]
+            if q.a == 1:
+                stack[n-2] = y
+                stack[n-1] = x
+            else:
+                append(stack, x)
+                append(stack, y)
+        case BinaryOp, PyAdd, PySubtract, PyMultiply, PyDivide:
+            x := stack[n-2]
+            y := stack[n-1]
+            if q.op != BinaryOp and x.value_type == PyNumber and y.value_type == PyNumber and (q.op != PyDivide or y.n != 0.0):
+                stack[n-2].n = x.n+y.n if q.op == PyAdd else x.n-y.n if q.op == PySubtract else x.n*y.n if q.op == PyMultiply else x.n/y.n
+            else:
+                stack[n-2] = operate_py(m, q.s, x, y)
+            stack.len -= 1
+        case Negative:
+            stack[n-1] = number_py(-real_py(m, stack[n-1]))
+        case Invert:
+            stack[n-1] = bool_py(not truthy(stack[n-1]))
+        case Jump:
+            pc = q.a
+        case JumpIfFalse, ShortAnd, ShortOr:
+            jump_offset := truthy(stack[n-1]) == (q.op == ShortOr)
+            if jump_offset:
+                pc = q.a
+            if not jump_offset or q.op == JumpIfFalse:
+                stack.len -= 1
+        case Build:
+            x := list_py(m.mem, m.prepare, PyTuple if q.b == 1 else PyDict if q.b == 2 else PySet if q.b == 3 else PyList)
+            base := n - (2*q.a if q.b == 2 else q.a)
+            if reserve_py(m, q.a+4):
+                for i in 0..q.a:
+                    if q.b == 2:
+                        _ = index_py(m, x, stack[base+2*i], stack[base+2*i+1])
+                    elif q.b != 3 or lookup_py(m,x.obj.v,stack[base+i]) < 0:
+                        append(x.obj.v, stack[base+i])
+            stack.len = base
+            append(stack, x)
+        case GetAttribute:
+            x := stack[n-1]
+            if x.value_type == PyInstance or x.value_type == PyType:
+                val := index_py(m,x,q.v)
+                if val.value_type != PyFunction or x.value_type == PyType:
+                    stack[n-1] = val
+                    continue
+                f := list_py(m.mem,m.prepare,PyMethod)
+                append(f.obj.v,x)
+                append(f.obj.v,val)
+                stack[n-1] = f
+            else:
+                f := list_py(m.mem,m.prepare,PyMethod)
+                f.obj.s = q.s
+                append(f.obj.v,x)
+                stack[n-1] = f
+        case Subscript:
+            stack[n-2] = index_py(m, stack[n-2], stack[n-1])
+            stack.len -= 1
+        case SetItem:
+            _ = index_py(m, stack[n-3], stack[n-2], stack[n-1])
+            stack.len -= 3
+        case Slice:
+            stack[n-4] = slice_py(m, stack[n-4], stack[n-3], stack[n-2], stack[n-1])
+            stack.len -= 3
+        case Define:
+            if not reserve_py(m,8+q.a):
+                break
+            x := list_py(m.mem, m.prepare, PyFunction)
+            x.obj.id = q.b
+            x.obj.environment = frame_data
+            for i in n-q.a..n:
+                append(x.obj.v, stack[i])
+            stack.len -= q.a
+            append(stack, x)
+        case PyCall, EnterContext:
+            base := n-q.a-1
+            f := stack[base]
+            args := stack[base+1:]
+            identifiers := q.identifiers
+            if q.expand.len > 0:
+                keys: &list[&strview] = arena(m.mem,[])
+                all_values: &list[PyValue] = arena(m.mem,[])
+                for i,arg in args:
+                    k := i-(args.len-q.identifiers.len)
+                    if k >= 0 and q.identifiers[k] == "**":
+                        if arg.value_type != PyDict:
+                            return fail_py(m, tr("** requires a dictionary", "** necesita un diccionario"))
+                        for j,identifier in arg.obj.keys:
+                            append(keys,string_py(m,identifier))
+                            append(all_values,arg.obj.v[j])
+                    elif find(q.expand,i) is i64:
+                        extra := sequence_py(m,arg)
+                        if reserve_py(m,extra.len):
+                            for z in extra:
+                                append(all_values,z)
+                    else:
+                        if k >= 0:
+                            append(keys,q.identifiers[k])
+                        append(all_values,arg)
+                args = all_values
+                identifiers = keys
+            x := call_py(m, f, args, identifiers, q.op == EnterContext)
+            stack.len = base
+            if q.op == PyCall:
+                append(stack, x)
+            elif m.error == "":
+                append(opened, m.p.functions[f.obj.id])
+        case ExitContext:
+            close_py(m, opened)
+        case ReturnValue:
+            output_value = stack[n-1]
+            pc = r.code_block.len
+        case Iterate:
+            if stack[n-1].value_type == PyString:
+                x := list_py(m.mem, m.prepare)
+                for z in sequence_py(m, stack[n-1]):
+                    append(x.obj.v, z)
+                stack[n-1] = x
+            append(stack, number_py(0.0))
+        case NextItem:
+            a := sequence_py(m, stack[n-2])
+            i := i64(stack[n-1].n)
+            if i >= a.len:
+                stack.len -= 2
+                pc = q.a
+            else:
+                stack[n-1].n += 1.0
+                append(stack, a[i])
+        case AppendItem:
+            if q.a == 2:
+                if reserve_py(m,2):
+                    _ = index_py(m,stack[n-5-q.b],stack[n-2],stack[n-1])
+                stack.len -= 2
+            else:
+                x := stack[n-4-q.b]
+                if reserve_py(m, 1) and (q.a != 3 or lookup_py(m,x.obj.v,stack[n-1]) < 0):
+                    append(x.obj.v, stack[n-1])
+                stack.len -= 1
+        case Unpack:
+            a := sequence_py(m, stack[n-1])
+            stack.len -= 1
+            if a.len != q.a:
+                _ = fail_py(m, tr("expected " + q.a + " values, got " + a.len, "se esperaban " + q.a + " valores y hay " + a.len))
+            for i in 0..a.len:
+                append(stack, a[a.len-1-i])
+        case FormatValue:
+            if not reserve_py(m, 8):
+                break
+            x := stack[n-1]
+            stack[n-1] = string_value(m.mem,format_py(m,x,q.s))
+    while opened.len > 0:
+        close_py(m, opened)
+    return output_value
+
+func prepare_py(p: *Program, filename: &strview) -> &strview:
+    m := VM{p = p, mem = p.mem, prepare = true, filename = filename}
+    r := p.functions[0]
+    r.filename = arena(p.mem, filename)
+    init_lang()
+    # Aliases occupy independent slots so assignments shadow only that spelling.
+    for pair in lang.names:
+        if pair.key.0 == "drawing" and pair.key.1 != pair.value:
+            slot := find(p.identifiers,pair.value)
+            if slot is i64:
+                alias := slot_index(p,pair.key.1)
+                p.values[alias] = p.values[slot]
+    p.library_name = library_module_py(r.filename)
+    compile_file(m, r)
+    if m.error == "":
+        for f in p.functions:
+            if not f.external:
+                link_py(p, f)
+        _ = run_py(m, r, arena(p.mem, PyFrame{data_buf = arena(p.mem, [])}))
+    for i,name in p.identifiers:
+        if canonical("drawing",name) == "draw" and p.values[i].value_type == PyFunction:
+            p.entry_value = p.values[i]
+            entry := p.functions[p.entry_value.obj.id]
+            if entry.filename == r.filename and entry.identifier == name:
+                break
+    if p.entry_value.value_type != PyFunction:
+        m.filename = r.filename
+        m.line_number = 1
+        _ = fail_py(m, tr("missing entry point, define def draw(...):", "falta definir def dibuja(...):"))
+    return m.error
+
+# Only library modules export translated members. Local files retain their
+# own names even when a file or function shares a name with the library.
+priv func library_module_py(path: &strview) -> &strview:
+    folder := file_dir(path)
+    if folder == "./" or not ends_with(path,".py"):
+        return ""
+    base := folder[:-1]
+    if canonical("files",file_name(base)) != "library":
+        return ""
+    return canonical("library",file_name(path)[:-3])
+
+priv func member_py(module: &strview, name: &strview) -> &strview:
+    if module == "":
+        return name
+    prefix := module+"."
+    for pair in lang.translations:
+        if pair.key.1 == "library" and starts_with(pair.key.2,prefix):
+            dot := find(pair.value,".")
+            if dot is i64 and pair.value[dot+1:] == name:
+                return pair.key.2[module.len+1:]
+    return name
+
+func group_py(p: *Program, name: &strview) -> &strview:
+    i := name.len
+    while i > 0 and dig_py(name[i-1]):
+        i -= 1
+    prefix := member_py(p.library_name,name[:i])
+    return name if prefix == name[:i] else prefix+name[i:]
+
+priv func keyword_py(r: *Routine, name: &strview) -> &strview:
+    if r.external:
+        return canonical("style",canonical(r.identifier,name))
+    if canonical("drawing",r.identifier) == "draw":
+        key := canonical("drawing",name)
+        if key == "enter" or key == "exit":
+            for param in r.locals[:r.parameters]:
+                if canonical("drawing",param) == key:
+                    return param
+    if r.signature != "":
+        key := canonical(r.signature,name)
+        for param in r.locals[:r.parameters]:
+            if canonical(r.signature,param) == key:
+                return param
+    return name
+
+func parameter_py(p: *Program, name: &strview) -> &strview:
+    r := p.functions[p.entry_value.obj.id]
+    return name if find(r.locals[:r.parameters],name) is i64 else keyword_py(r,name)
+
+func parameters_py(p: *Program) -> &listview[&strview]:
+    r := p.functions[p.entry_value.obj.id]
+    return r.locals[:r.parameters]
+
+func builtins_py(p: *Program):
+    for s in ["pi", "e", "tau"]:
+        k := slot_index(p, s)
+        p.values[k] = number_py(3.141592653589793 if s == "pi" else 2.718281828459045 if s == "e" else 6.283185307179586)
+    for s in words("sin cos tan asin acos atan exp sqrt log2 log10 floor ceil abs radians degrees tanh str int float bool len sum keys values items seed choice copy"):
+        register_native(p, s + " x", builtin_py)
+    for s in ["atan2 y x", "pow x y", "hypot x y", "append list value", "read file", "uniform a b", "randint a b"]:
+        register_native(p, s, builtin_py)
+    z := none_py()
+    for s in ["min x y", "max x y", "log x base", "round x ndigits", "enumerate x start", "zip x y z", "get d key default"]:
+        register_native(p, s, builtin_py, false, z)
+    for s in words("set list tuple dict"):
+        register_native(p,s+" x",other_py,false,z)
+    for s in ["any x","all x","divmod x y","reversed x"]:
+        register_native(p,s,other_py)
+    register_native(p,"sorted x key reverse",other_py,false,z,z)
+    register_native(p, "range start stop step", builtin_py, false, z, number_py(1.0))
+    register_native(p, "rand seed", builtin_py, false, z)
+    register_native(p, "random", builtin_py)
+    register_native(p, "noise x y z", builtin_py, false, number_py(0.0), number_py(0.0))
+
+priv func random_py(m: *VM) -> f64:
+    m.random_seed = m.random_seed * 1664525 + 1013904223
+    return f64(m.random_seed) / 4294967296.0
+
+priv func noise_py(x: f64, y: f64, z: f64) -> f64:
+    total := 0.0
+    for i in 0..8:
+        h: u32 = 2166136261
+        weight := 1.0
+        for j, v in [x,y,z]:
+            t := v-floor(v)
+            t = t*t*(3.0-2.0*t)
+            b := (i >> j) and 1
+            h = (h xor u32(i64(floor(v))+b)) * 16777619
+            weight *= t if b == 1 else 1.0-t
+        h = (h xor (h >> 16)) * 2246822519
+        total += weight * f64(h xor (h >> 13)) / 4294967296.0
+    return total
+
+priv func read_csv(m: *VM, identifier: &strview) -> PyValue:
+    if not m.prepare:
+        return fail_py(m, tr("call read outside draw to load the file once", "poné lee fuera de dibuja para leer una sola vez"))
+    filepath := path_py(m, identifier)
+    data_buf := read_file(filepath)
+    if data_buf is FsError:
+        return fail_py(m, tr("could not read " + filepath, "no pude leer " + filepath))
+    defer free(data_buf)
+    s := strip_bom(view(data_buf))
+    grid_table := list_py(m.mem)
+    row_index := list_py(m.mem)
+    field := arena(m.mem, "")
+    quotes := false
+    i := 0
+    while i <= s.len:
+        c := s[i] if i < s.len else '\n'
+        if c == '"':
+            if quotes and i+1 < s.len and s[i+1] == '"':
+                field += "\""
+                i += 1
+            else:
+                quotes = not quotes
+        elif not quotes and (c == ',' or c == '\n'):
+            if row_index.obj.v.len > 0 or field.len > 0 or c == ',':
+                if not reserve_py(m, 1):
+                    return none_py()
+                x := parse_float(trim(field))
+                append(row_index.obj.v, number_py(x) if x is f64 else string_value(m.mem, field))
+                field.len = 0
+                if c == '\n':
+                    append(grid_table.obj.v, row_index)
+                    row_index = list_py(m.mem)
+        elif c != '\r' and i < s.len:
+            field += s[i:i+1]
+        i += 1
+    if quotes:
+        return fail_py(m, tr("missing closing quote in " + filepath, "faltan comillas en " + filepath))
+    return grid_table
+
+priv func builtin_py(m: *VM, s: &strview, a: &listview[PyValue], leaving: bool) -> PyValue:
+    if s == "random" or s == "rand":
+        if a.len != 0 and a[0].value_type != PyNone:
+            m.random_seed = u32(i64(real_py(m,a[0])))
+        return number_py(random_py(m))
+    v := a[0]
+    if s == "read":
+        return read_csv(m, string_py(m,v))
+    if s == "str":
+        return string_value(m.mem, show_py(m,v))
+    if s == "bool":
+        return bool_py(truthy(v))
+    if s == "len":
+        return number_py(f64(sequence_py(m,v).len))
+    if s == "copy":
+        if v.value_type != PyDict and v.value_type != PyList and v.value_type != PySet:
+            return fail_py(m, tr("copy requires a list or dictionary", "copy necesita una lista o diccionario"))
+        copy_data := list_py(m.mem,m.prepare,v.value_type)
+        if reserve_py(m,v.obj.v.len+v.obj.keys.len):
+            copy_data.obj.v = arena(m.mem,v.obj.v)
+            copy_data.obj.keys = arena(m.mem,v.obj.keys)
+        return copy_data
+    if s == "append":
+        if v.value_type != PyList or v.obj.frozen and not m.prepare:
+            return fail_py(m, tr("append requires a local, unfrozen list", "append necesita una lista local, no congelada"))
+        if reserve_py(m, 1):
+            append(v.obj.v, a[1])
+        return none_py()
+    if s == "get" or s == "keys" or s == "values" or s == "items":
+        if v.value_type != PyDict:
+            return fail_py(m, tr(s + " requires a dictionary", s + " necesita un diccionario"))
+        if s == "get":
+            k := lookup_py(m, v.obj.keys, a[1])
+            return a[2] if k < 0 else v.obj.v[k]
+    if s == "list" or s == "enumerate" or s == "zip" or s == "keys" or s == "values" or s == "items":
+        xs := sequence_py(m,v)
+        ys := sequence_py(m,a[1]) if s == "zip" else xs
+        triple := s == "zip" and a[2].value_type != PyNone
+        zs := sequence_py(m,a[2]) if triple else xs
+        n := min(xs.len, min(ys.len, zs.len))
+        initial := real_py(m,a[1]) if s == "enumerate" and a[1].value_type != PyNone else 0.0
+        output_value := list_py(m.mem,m.prepare)
+        if reserve_py(m,n*4):
+            for i in 0..n:
+                x := xs[i]
+                if s == "values":
+                    x = v.obj.v[i]
+                elif s == "enumerate" or s == "zip" or s == "items":
+                    x = list_py(m.mem,m.prepare,PyTuple)
+                    append(x.obj.v, number_py(f64(i)+initial) if s == "enumerate" else xs[i])
+                    append(x.obj.v, v.obj.v[i] if s == "items" else ys[i])
+                    if triple:
+                        append(x.obj.v,zs[i])
+                append(output_value.obj.v,x)
+        return output_value
+    if s == "choice":
+        xs := sequence_py(m,v)
+        if xs.len == 0:
+            return fail_py(m, tr("choice requires a nonempty list", "choice necesita una lista no vacía"))
+        return xs[i64(random_py(m)*f64(xs.len))]
+    if s == "sum" or (s == "min" or s == "max") and a[1].value_type == PyNone:
+        xs := sequence_py(m,v)
+        if xs.len == 0 and s != "sum":
+            return fail_py(m, tr(s + " requires a nonempty list", s + " necesita una lista no vacía"))
+        t := 0.0
+        m.budget -= xs.len
+        for i, item in xs:
+            u := real_py(m,item)
+            t = t+u if s == "sum" else u if i == 0 else min(t,u) if s == "min" else max(t,u)
+        return number_py(t)
+    if (s == "int" or s == "float") and v.value_type == PyString:
+        val := parse_float(v.obj.s)
+        if val is null:
+            return fail_py(m, tr("invalid number: " + v.obj.s, "no es un número: " + v.obj.s))
+        return number_py(trunc(val) if s == "int" else val)
+    x := real_py(m,v)
+    y := real_py(m,a[1]) if a.len >= 2 and a[1].value_type != PyNone else 0.0
+    if s == "range":
+        i := 0.0 if a[1].value_type == PyNone else x
+        final_state := x if a[1].value_type == PyNone else y
+        increment := real_py(m,a[2])
+        if increment == 0.0 or floor(i) != i or floor(final_state) != final_state or floor(increment) != increment:
+            return fail_py(m, tr("range requires integers and a nonzero step", "range lleva enteros y paso distinto de cero"))
+        n := max(0,i64(ceil((final_state-i)/increment)))
+        r := list_py(m.mem,m.prepare,PyTuple)
+        if reserve_py(m,n):
+            reserve(r.obj.v,n)
+            for j in 0..n:
+                append(r.obj.v,number_py(i))
+                i += increment
+        return r
+    if s == "seed":
+        m.random_seed = u32(i64(x))
+        return none_py()
+    if s == "uniform" or s == "randint":
+        return number_py(x+(y-x)*random_py(m) if s == "uniform" else floor(x+(y-x+1.0)*random_py(m)))
+    if s == "noise":
+        return number_py(noise_py(x,y,real_py(m,a[2])))
+    if s == "round":
+        k := pow(10.0,y)
+        return number_py(round(x*k)/k)
+    if s == "sqrt" and x < 0.0 or (s == "log" or s == "log2" or s == "log10") and x <= 0.0:
+        return fail_py(m, tr("value outside the domain of " + s, "valor fuera del dominio de " + s))
+    switch s:
+    case "min":
+        return number_py(min(x,y))
+    case "max":
+        return number_py(max(x,y))
+    case "pow":
+        return number_py(pow(x,y))
+    case "atan2":
+        return number_py(atan2(x,y))
+    case "hypot":
+        return number_py(hypot(x,y))
+    case "abs":
+        return number_py(abs(x))
+    case "int":
+        return number_py(trunc(x))
+    case "float":
+        return number_py(x)
+    case "tanh":
+        return number_py(2.0/(1.0+exp(-2.0*x))-1.0)
+    case "degrees":
+        return number_py(x*57.29577951308232)
+    case "radians":
+        return number_py(x/57.29577951308232)
+    case "log":
+        return number_py(log(x) if a[1].value_type == PyNone else log(x)/log(y))
+    case "sin":
+        return number_py(sin(x))
+    case "cos":
+        return number_py(cos(x))
+    case "tan":
+        return number_py(tan(x))
+    case "atan":
+        return number_py(atan(x))
+    case "asin":
+        return number_py(asin(x))
+    case "acos":
+        return number_py(acos(x))
+    case "sqrt":
+        return number_py(sqrt(x))
+    case "exp":
+        return number_py(exp(x))
+    case "log10":
+        return number_py(log10(x))
+    case "log2":
+        return number_py(log2(x))
+    case "floor":
+        return number_py(floor(x))
+    case "ceil":
+        return number_py(ceil(x))
+    case:
+        return fail_py(m, tr("unknown function: " + s, "función desconocida: " + s))
+
+# Evaluate the entire right side before assigning, as in a[i], a[j] = a[j], a[i].
+priv func multi_index(l: *PyParser) -> bool:
+    initial := l.pos
+    i := 0
+    n := 1
+    level := 0
+    while peek_py(l,i) != "=":
+        s := peek_py(l,i)
+        if s == "" or s == "\n" or s == ";":
+            return false
+        if s == "[" or s == "(":
+            level += 1
+        elif s == "]" or s == ")":
+            level -= 1
+        elif level == 0 and s == ",":
+            n += 1
+        i += 1
+    if n == 1:
+        return false
+    l.pos += i+1
+    multiple_py(l)
+    final_state := l.pos
+    l.pos = initial
+    _ = emit_value(l,Unpack,n)
+    for j in 0..n:
+        if j > 0:
+            require_py(l,",")
+        if peek_py(l,1) == "[":
+            aux := anonymous_py(l)
+            store_py(l,aux)
+            expr_py(l)
+            if l.m.error != "":
+                return true
+            q := l.r.code_block[l.r.code_block.len-1]
+            if q.op != Subscript:
+                _ = fail_py(l.m, tr("expected list[index]", "se esperaba lista[índice]"))
+                return true
+            _ = pop(l.r.code_block)
+            _ = emit_value(l,LoadSlot,0,aux)
+            _ = emit_value(l,SetItem)
+        else:
+            store_py(l,name_py(l))
+    require_py(l,"=")
+    l.pos = final_state
+    return true
+
+priv func less_py(m: *VM,x: PyValue,y: PyValue,level: i64 = 0) -> bool:
+    if x.value_type == PyString and y.value_type == PyString:
+        return x.obj.s < y.obj.s
+    if is_list_py(x) and is_list_py(y) and level < 24:
+        for i in 0..min(x.obj.v.len,y.obj.v.len):
+            if not equal_py(m,x.obj.v[i],y.obj.v[i]):
+                return less_py(m,x.obj.v[i],y.obj.v[i],level+1)
+        return x.obj.v.len < y.obj.v.len
+    return real_py(m,x) < real_py(m,y)
+
+# Stable merge of indices with one key evaluation per item.
+priv func sort_py(m: *VM,x: PyValue,lookup_key: PyValue,inverse: bool) -> PyValue:
+    xs := sequence_py(m,x)
+    n := xs.len
+    if not reserve_py(m,4*n):
+        return none_py()
+    keys: &list[PyValue] = arena(m.mem,[])
+    sort_order: &list[i64] = arena(m.mem,[])
+    aux: &list[i64] = arena(m.mem,[])
+    for i,z in xs:
+        append(keys,z if lookup_key.value_type == PyNone else call_py(m,lookup_key,[z][:]))
+        if m.error != "":
+            return none_py()
+        append(sort_order,i)
+        append(aux,i)
+    width_px := 1
+    while width_px < n:
+        initial := 0
+        while initial < n:
+            i := initial
+            midpoint := min(n,initial+width_px)
+            j := midpoint
+            final_state := min(n,midpoint+width_px)
+            for k in initial..final_state:
+                right_side := i == midpoint
+                if not right_side and j < final_state:
+                    a := keys[sort_order[i]]
+                    b := keys[sort_order[j]]
+                    right_side = less_py(m,a,b) if inverse else less_py(m,b,a)
+                if right_side:
+                    aux[k] = sort_order[j]
+                    j += 1
+                else:
+                    aux[k] = sort_order[i]
+                    i += 1
+            initial = final_state
+        old_value := sort_order
+        sort_order = aux
+        aux = old_value
+        width_px *= 2
+    output_data := list_py(m.mem,m.prepare)
+    for i in sort_order:
+        append(output_data.obj.v,xs[i])
+    return output_data
+
+priv func set_py(m: *VM,s: &strview,x: PyValue,y: PyValue) -> PyValue:
+    r := list_py(m.mem,m.prepare,PySet)
+    a := sequence_py(m,x)
+    b := sequence_py(m,y)
+    if not reserve_py(m,a.len+b.len):
+        return none_py()
+    for z in a:
+        if s == "|" or (lookup_py(m,b,z) >= 0) == (s == "&"):
+            append(r.obj.v,z)
+    if s == "|" or s == "^":
+        for z in b:
+            if lookup_py(m,a,z) < 0:
+                append(r.obj.v,z)
+    return r
+
+priv func other_py(m: *VM,s: &strview,a: &listview[PyValue],leaving: bool) -> PyValue:
+    x := a[0]
+    if s == "sorted":
+        return sort_py(m,x,a[1],truthy(a[2]))
+    if s == "divmod":
+        r := list_py(m.mem,m.prepare,PyTuple)
+        append(r.obj.v,operate_py(m,"//",x,a[1]))
+        append(r.obj.v,operate_py(m,"%",x,a[1]))
+        return r
+    if s == "any" or s == "all":
+        for z in sequence_py(m,x):
+            if truthy(z) == (s == "any"):
+                return bool_py(s == "any")
+        return bool_py(s == "all")
+    if s == "dict" and x.value_type == PyDict:
+        return builtin_py(m,"copy",a,false)
+    r := list_py(m.mem,m.prepare,PySet if s == "set" else PyTuple if s == "tuple" else PyDict if s == "dict" else PyList)
+    if x.value_type != PyNone:
+        xs := sequence_py(m,x)
+        if reserve_py(m,xs.len*2):
+            for i,z in xs:
+                if s == "dict":
+                    pair_id := sequence_py(m,z)
+                    if pair_id.len != 2:
+                        return fail_py(m, tr("dict requires key-value pairs", "dict necesita pares"))
+                    _ = index_py(m,r,pair_id[0],pair_id[1])
+                elif s != "set" or lookup_py(m,r.obj.v,z) < 0:
+                    append(r.obj.v,xs[xs.len-1-i] if s == "reversed" else z)
+    return r
+
+priv func method_py(m: *VM,s: &strview,x: PyValue,a: &listview[PyValue],identifiers: &listview[&strview]) -> PyValue:
+    n := a.len
+    if s == "sort" and x.value_type == PyList:
+        if x.obj.frozen and not m.prepare:
+            return fail_py(m, tr("frozen list, use .copy()", "lista congelada"))
+        lookup_key := none_py()
+        inverse := false
+        if n != identifiers.len:
+            return fail_py(m, tr("use sort(key=...,reverse=True)", "usá sort(key=...,reverse=True)"))
+        for i,k in identifiers:
+            if k == "key":
+                lookup_key = a[i]
+            elif k == "reverse":
+                inverse = truthy(a[i])
+            else:
+                return fail_py(m, tr("sort does not accept " + k, "sort no acepta "+k))
+        r := sort_py(m,x,lookup_key,inverse)
+        if r.value_type == PyList:
+            x.obj.v = r.obj.v
+        return none_py()
+    if s == "format" and x.value_type == PyString:
+        return template_py(m,x.obj.s,a,identifiers)
+    if identifiers.len > 0:
+        return fail_py(m, tr("." + s + " requires positional arguments", "."+s+" necesita argumentos por posición"))
+    if x.value_type == PyString:
+        t := x.obj.s
+        if n == 0:
+            if s == "upper" or s == "lower":
+                return string_value(m.mem,upper(t) if s == "upper" else lower(t))
+            if s == "strip" or s == "lstrip" or s == "rstrip":
+                return string_value(m.mem,trim(t) if s == "strip" else trim_start(t) if s == "lstrip" else trim_end(t))
+        if s == "split" and n <= 1:
+            sep := string_py(m,a[0]) if n == 1 else " "
+            if sep == "":
+                return fail_py(m, tr("empty separator", "separador vacío"))
+            subparts := words(t) if n == 0 else split(t,sep)
+            r := list_py(m.mem,m.prepare)
+            if reserve_py(m,subparts.len):
+                for z in subparts:
+                    append(r.obj.v,string_value(m.mem,z))
+            return r
+        if s == "join" and n == 1:
+            b := arena(m.mem,"")
+            for i,z in sequence_py(m,a[0]):
+                u := string_py(m,z)
+                if not reserve_py(m,1+(u.len+t.len)/16):
+                    return none_py()
+                if i > 0:
+                    b += t
+                b += u
+            return string_value(m.mem,b)
+        if n > 0:
+            u := string_py(m,a[0])
+            if s == "replace" and n == 2:
+                v := string_py(m,a[1])
+                if u != "" and reserve_py(m,1+(t.len+split(t,u).len*v.len)/16):
+                    return string_value(m.mem,replace(t,u,v))
+            if s == "startswith" or s == "endswith":
+                return bool_py(starts_with(t,u) if s == "startswith" else ends_with(t,u))
+            if s == "count":
+                return number_py(f64(split(t,u).len-1))
+            if s == "find" or s == "index":
+                k := find(t,u) ifnull -1
+                if k < 0 and s == "index":
+                    return fail_py(m, tr("substring not found", "texto no encontrado"))
+                return number_py(f64(k))
+    if (s == "copy" or s == "keys" or s == "values" or s == "items") and n == 0:
+        return builtin_py(m,s,[x][:],false)
+    if s == "append" and n == 1:
+        return builtin_py(m,s,[x,a[0]][:],false)
+    if s == "get" and (n == 1 or n == 2):
+        return builtin_py(m,s,[x,a[0],a[1] if n == 2 else none_py()][:],false)
+    if is_list_py(x) and n == 1:
+        if s == "index":
+            i := lookup_py(m,x.obj.v,a[0])
+            if i < 0:
+                return fail_py(m, tr("value not found", "valor no encontrado"))
+            return number_py(f64(i))
+        if s == "count":
+            total := 0
+            for v in x.obj.v:
+                if equal_py(m,v,a[0]):
+                    total += 1
+            return number_py(f64(total))
+    if x.value_type == PySet and n == 1 and (s == "union" or s == "intersection" or s == "difference"):
+        return set_py(m,"|" if s == "union" else "&" if s == "intersection" else "-",x,a[0])
+    if x.value_type != PyList and x.value_type != PyDict and x.value_type != PySet:
+        return fail_py(m, tr("no method ." + s + " accepts those arguments", "no hay método ."+s+" con esos argumentos"))
+    if x.obj.frozen and not m.prepare:
+        return fail_py(m, tr("frozen data, use .copy()", "datos congelados; usá .copy()"))
+    extent := x.obj.v.len
+    if s == "clear" and n == 0:
+        x.obj.v.len = 0
+        x.obj.keys.len = 0
+    elif x.value_type == PyDict:
+        if s == "update" and n == 1 and a[0].value_type == PyDict:
+            for i,k in a[0].obj.keys:
+                _ = index_py(m,x,k,a[0].obj.v[i])
+        elif (s == "pop" or s == "setdefault") and (n == 1 or n == 2):
+            i := lookup_py(m,x.obj.keys,a[0])
+            if s == "setdefault":
+                if i >= 0:
+                    return x.obj.v[i]
+                return index_py(m,x,a[0],a[1] if n == 2 else none_py())
+            if i < 0:
+                if n == 2:
+                    return a[1]
+                return fail_py(m, tr("key not found", "clave no encontrada"))
+            _ = remove(x.obj.keys,i)
+            return remove(x.obj.v,i)
+        else:
+            return fail_py(m, tr("check the dictionary method ." + s, "revisá el método ."+s+" del diccionario"))
+    elif s == "pop" and n <= 1:
+        i := i64(real_py(m,a[0])) if n == 1 else -1
+        if i < 0:
+            i += extent
+        if i < 0 or i >= extent:
+            return fail_py(m, tr("pop index out of range", "pop fuera de rango"))
+        return remove(x.obj.v,i)
+    elif (s == "remove" or s == "discard" or s == "add" and x.value_type == PySet) and n == 1:
+        i := lookup_py(m,x.obj.v,a[0])
+        if s == "add":
+            if i < 0:
+                append(x.obj.v,a[0])
+        elif i >= 0:
+            _ = remove(x.obj.v,i)
+        elif s == "remove":
+            return fail_py(m, tr("value not found", "valor no encontrado"))
+    elif s == "extend" and n == 1 and x.value_type == PyList:
+        xs := sequence_py(m,a[0])
+        if reserve_py(m,xs.len):
+            for z in xs:
+                append(x.obj.v,z)
+    elif s == "reverse" and n == 0 and x.value_type == PyList:
+        for i in 0..extent/2:
+            v := x.obj.v[i]
+            x.obj.v[i] = x.obj.v[extent-1-i]
+            x.obj.v[extent-1-i] = v
+    elif s == "insert" and n == 2 and x.value_type == PyList:
+        i := i64(real_py(m,a[0]))
+        insert(x.obj.v,max(0,min(extent,i+extent if i < 0 else i)),a[1])
+    else:
+        return fail_py(m, tr("check the method ." + s + " and its arguments", "revisá el método ."+s+" y sus argumentos"))
+    return none_py()
+
+priv func format_py(m: *VM,x: PyValue,s: &strview) -> &strview:
+    if s == "":
+        return show_py(m,x)
+    i := 0
+    fill_color: &strview = " "
+    align: &strview = "<" if x.value_type == PyString else ">"
+    if s.len >= 2 and find("<>^",s[1:2]) is i64:
+        fill_color = s[:1]
+        i += 1
+    if find("<>^",s[i:i+1]) is i64:
+        align = s[i:i+1]
+        i += 1
+    signed_term: &strview = ""
+    if i < s.len and (s[i] == '+' or s[i] == '-' or s[i] == ' '):
+        if s[i] != '-':
+            signed_term = s[i:i+1]
+        i += 1
+    if i < s.len and s[i] == '0':
+        fill_color = "0"
+    j := i
+    while i < s.len and dig_py(s[i]):
+        i += 1
+    width_px := parse_int(s[j:i]) ifnull 0
+    separator: &strview = ""
+    if i < s.len and (s[i] == ',' or s[i] == '_'):
+        separator = s[i:i+1]
+        i += 1
+    dec := -1
+    if i < s.len and s[i] == '.':
+        i += 1
+        j = i
+        while i < s.len and dig_py(s[i]):
+            i += 1
+        dec = parse_int(s[j:i]) ifnull 99
+    if width_px > 512 or dec > 15:
+        _ = fail_py(m, tr("format too large", "formato demasiado grande"))
+        return ""
+    mode_id := s[i:]
+    val := show_py(m,x)
+    if x.value_type == PyNumber:
+        z := abs(x.n)
+        if x.n < 0.0:
+            signed_term = "-"
+        if mode_id == "%":
+            z *= 100.0
+        if mode_id == "f" or mode_id == "%" or mode_id == "F":
+            val = ""+fixed(z,i32(6 if dec < 0 else dec))
+        elif mode_id == "e" or mode_id == "E" or mode_id == "g" or mode_id == "G":
+            ex := i64(floor(log10(z))) if z > 0.0 and z < 1e300 else 0
+            digit_count := 6 if dec < 0 else dec
+            general := mode_id == "g" or mode_id == "G"
+            scientific := not general or ex < -4 or ex >= digit_count
+            if scientific:
+                z /= pow(10.0,f64(ex))
+            val = ""+fixed(z,i32(max(0,min(15,digit_count-1-(0 if scientific else ex))) if general else digit_count))
+            if general and find(val,".") is i64:
+                while ends_with(val,"0"):
+                    val = val[:val.len-1]
+                if ends_with(val,"."):
+                    val = val[:val.len-1]
+            if scientific:
+                val = val+("E" if mode_id == "E" or mode_id == "G" else "e")+("-" if ex < 0 else "+")+("0" if abs(ex)<10 else "")+abs(ex)
+        elif mode_id == "x" or mode_id == "X" or mode_id == "b" or mode_id == "o":
+            base := 2 if mode_id == "b" else 8 if mode_id == "o" else 16
+            digit_values := "0123456789ABCDEF" if mode_id == "X" else "0123456789abcdef"
+            integer := i64(z)
+            val = "0" if integer <= 0 else ""
+            while integer > 0:
+                k := integer%base
+                val = digit_values[k:k+1]+val
+                integer /= base
+        elif mode_id == "" or mode_id == "d":
+            val = show_py(m,number_py(z))
+        else:
+            _ = fail_py(m, tr("unknown format: " + s, "formato desconocido: "+s))
+        if separator != "":
+            k := (find(val,".") ifnull val.len)-3
+            while k > 0:
+                val = val[:k]+separator+val[k:]
+                k -= 3
+        if mode_id == "%":
+            val = val+"%"
+    b := arena(m.mem,"")
+    n := max(0,width_px-val.len-signed_term.len)
+    left_side := n if align == ">" else n/2 if align == "^" else 0
+    if fill_color == "0":
+        b += signed_term
+    for k in 0..left_side:
+        b += fill_color
+    if fill_color != "0":
+        b += signed_term
+    b += val
+    for k in left_side..n:
+        b += fill_color
+    return b
+
+priv func template_py(m: *VM,t: &strview,a: &listview[PyValue],identifiers: &listview[&strview]) -> PyValue:
+    b := arena(m.mem,"")
+    i := 0
+    pos := 0
+    while i < t.len:
+        if (t[i] == '{' or t[i] == '}') and i+1 < t.len and t[i+1] == t[i]:
+            b += t[i:i+1]
+            i += 2
+        elif t[i] != '{':
+            b += t[i:i+1]
+            i += 1
+        else:
+            i += 1
+            j := i
+            while i < t.len and t[i] != '}':
+                i += 1
+            if i == t.len:
+                return fail_py(m, tr("missing } in format", "falta } en format"))
+            field := split(t[j:i],":")
+            k := pos
+            if field[0] == "":
+                pos += 1
+            else:
+                idx := find(identifiers,field[0])
+                k = a.len-identifiers.len+idx if idx is i64 else parse_int(field[0]) ifnull -1
+            if k < 0 or k >= a.len:
+                return fail_py(m, tr("missing format argument", "falta un argumento de format"))
+            val := format_py(m,a[k],field[1] if field.len > 1 else "")
+            if not reserve_py(m,1+val.len/16):
+                return none_py()
+            b += val
+            i += 1
+    return string_value(m.mem,b)

@@ -1,0 +1,1366 @@
+# One brush per painter. Apply transforms when building paths in pixels.
+# Angles use degrees and stroke widths use 1080p pixels.
+use math
+use image
+use typeface
+use utf8
+
+type Affine2:
+    a: f32 = 1.0
+    b: f32
+    c: f32
+    d: f32 = 1.0
+    x: f32
+    y: f32
+
+inline func project2(m: Affine2, x: f32, y: f32) -> Vec2:
+    return Vec2{m.a*x + m.c*y + m.x, m.b*x + m.d*y + m.y}
+
+func compose2(m: Affine2, n: Affine2) -> Affine2:
+    q := project2(m, n.x, n.y)
+    return Affine2{m.a*n.a+m.c*n.b, m.b*n.a+m.d*n.b, m.a*n.c+m.c*n.d, m.b*n.c+m.d*n.d, q.x, q.y}
+
+priv func inverse2(m: Affine2) -> Affine2:
+    t := m.a*m.d - m.b*m.c
+    if abs(t) < 1e-15:
+        return Affine2{0,0,0,0,0,0}
+    return Affine2{m.d/t,-m.b/t,-m.c/t,m.a/t,(m.c*m.y-m.d*m.x)/t,(m.b*m.x-m.a*m.y)/t}
+
+type Path2:
+    pts: &list[Vec2] = heap([])
+    subparts: &list[Contour] = heap([])
+    m: Affine2
+
+priv type Level2:
+    m: Affine2
+    unit_size: f32
+    box: Box
+    layer: bool
+    opacity: f32
+    radius: f32
+    crop: Box
+    clip: bool
+
+type Brush:
+    painter: *Painter
+    validate: bool
+    m: Affine2
+    unit_size: f32 = 1.0 # Pixels per viewport unit before local transforms.
+    path_data: Path2
+    box: Box
+    stack: &list[Level2] = heap([])
+    layers: &list[&list[u32]] = heap([])
+    level: i64
+    aux: &list[u32] = heap([])
+    diffuse: &list[u32] = heap([])
+    pair_count: &map[(i64,i32,i32),f32] = heap({})
+    letters: &list[Letter] = heap([])
+
+func brush2(p: *Painter) -> *Brush:
+    return heap(Brush{painter=p, m=Affine2{p.k,0,0,p.k,px(p,0),py(p,0)}, unit_size=p.k})
+
+# Only free brushes created by brush2. The worker owns the painter.
+func free_brush(p: *Brush):
+    free2(ptr(p.path_data))
+    for layer in p.layers:
+        free(layer)
+    free(p.layers)
+    free(p.aux)
+    free(p.diffuse)
+    free(p.stack)
+    free(p.pair_count)
+    free(p.letters)
+    free(p)
+
+func translate2(p: *Brush, x: f32, y: f32):
+    p.m = compose2(p.m, Affine2{x=x,y=y})
+
+func scale2(p: *Brush, x: f32, y: f32):
+    p.m = compose2(p.m, Affine2{a=x,d=y})
+
+func rotate2(p: *Brush, degrees: f32, x: f32 = 0, y: f32 = 0):
+    a := degrees*PI/180.0
+    translate2(p,x,y)
+    p.m = compose2(p.m,Affine2{cos(a),sin(a),-sin(a),cos(a),0,0})
+    translate2(p,-x,-y)
+
+func begin2(p: *Brush) -> *Path2: # Reusable until the next begin2.
+    clear(p.path_data.pts)
+    clear(p.path_data.subparts)
+    p.path_data.m = p.m
+    return ptr(p.path_data)
+
+func free2(s: *Path2):
+    free(s.pts)
+    free(s.subparts)
+
+priv func append_point(s: *Path2, q: Vec2, jump: bool = false):
+    if jump or s.subparts.len == 0:
+        append(s.subparts,Contour{s.pts.len,s.pts.len,false})
+    append(s.pts,q)
+    s.subparts[s.subparts.len-1].end_value = s.pts.len
+
+func line_to2(s: *Path2, x: f32, y: f32, jump: bool = false):
+    append_point(s,project2(s.m,x,y),jump)
+
+func close_path(s: *Path2):
+    if s.subparts.len == 0:
+        return
+    c := ptr(s.subparts[s.subparts.len-1])
+    c.closed_path = true
+    if s.pts[c.start_value] != s.pts[c.end_value-1]:
+        append_point(s,s.pts[c.start_value])
+
+priv inline func interp2(a: Vec2, b: Vec2, t: f32) -> Vec2:
+    return Vec2{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t}
+
+func bezier2(s: *Path2, b: Vec2, c: Vec2, d: Vec2):
+    if s.pts.len == 0:
+        line_to2(s,0,0)
+    p := s.pts[s.pts.len-1]
+    q := project2(s.m,b.x,b.y)
+    r := project2(s.m,c.x,c.y)
+    z := project2(s.m,d.x,d.y)
+    fx := max(abs(p.x-2*q.x+r.x),abs(q.x-2*r.x+z.x))
+    fy := max(abs(p.y-2*q.y+r.y),abs(q.y-2*r.y+z.y))
+    n := clamp(top_y(min(sqrt(0.75*sqrt(fx*fx+fy*fy)/TOLERANCE),4096.0)),1,4096)
+    for i in 1..n:
+        t := f32(i)/f32(n)
+        u := 1.0-t
+        append_point(s,Vec2{u*u*u*p.x+3*u*u*t*q.x+3*u*t*t*r.x+t*t*t*z.x,u*u*u*p.y+3*u*u*t*q.y+3*u*t*t*r.y+t*t*t*z.y})
+    append_point(s,z)
+
+priv func ellipse2(s: *Path2, x: f32, y: f32, rx: f32, ry: f32, rotation: f32, a: f32, arc: f32, first_layer: bool):
+    m := s.m
+    r := max(abs(rx),abs(ry))*max(abs(m.a)+abs(m.c),abs(m.b)+abs(m.d))
+    n := max(1,top_y(min(abs(arc)*sqrt(1.6*r),8192.0)))
+    increment := arc/f32(n)
+    co := cos(increment)
+    sine_step := sin(increment)
+    cg := cos(rotation)
+    sg := sin(rotation)
+    u := cos(a)
+    v := sin(a)
+    for k in 0..=n:
+        if k == n or k%64 == 63:
+            t := a+increment*f32(k)
+            u = cos(t)
+            v = sin(t)
+        if k > 0 or first_layer:
+            line_to2(s,x+cg*rx*u-sg*ry*v,y+sg*rx*u+cg*ry*v)
+        z := u*co-v*sine_step
+        v = v*co+u*sine_step
+        u = z
+
+func arc2(s: *Path2, x: f32, y: f32, rx: f32, ry: f32, start_value: f32 = 0, end_value: f32 = 360, sector: bool = false):
+    if sector:
+        line_to2(s,x,y,true)
+    ellipse2(s,x,y,rx,ry,0,start_value*PI/180.0,(end_value-start_value)*PI/180.0,true)
+    if sector or abs(end_value-start_value) == 360:
+        close_path(s)
+
+func rect2(s: *Path2, x: f32, y: f32, w: f32, h: f32, radius: f32 = 0):
+    a := min(x,x+w)
+    b := min(y,y+h)
+    c := max(x,x+w)
+    d := max(y,y+h)
+    r := min(radius,min(c-a,d-b)*0.5)
+    if r <= 0:
+        line_to2(s,a,b,true)
+        line_to2(s,c,b)
+        line_to2(s,c,d)
+        line_to2(s,a,d)
+    else:
+        for i in 0..4:
+            u := c-r if i == 1 or i == 2 else a+r
+            v := b+r if i < 2 else d-r
+            ellipse2(s,u,v,r,r,0,(f32(i)-2)*PI*0.5,PI*0.5,true)
+    close_path(s)
+
+func path2(s: *Path2, v: &listview[Vec2], closed_path: bool = false, ease: bool = false):
+    n := v.len
+    if n == 0:
+        return
+    line_to2(s,v[0].x,v[0].y,true)
+    for k in 1..(n+1 if closed_path else n):
+        c := v[k%n]
+        if ease and n >= 3:
+            a := v[(k+n-2)%n if closed_path else max(0,k-2)]
+            b := v[k-1]
+            d := v[(k+1)%n if closed_path else min(n-1,k+1)]
+            bezier2(s,Vec2{b.x+(c.x-a.x)/6,b.y+(c.y-a.y)/6},Vec2{c.x-(d.x-b.x)/6,c.y-(d.y-b.y)/6},c)
+        else:
+            line_to2(s,c.x,c.y)
+    if closed_path:
+        close_path(s)
+
+# Combine contours so shared edges cancel before blending pixels.
+# Wind holes in the opposite direction.
+func curve2(s: *Path2, f: func(f32) -> f32, a: f32, b: f32, step_list: i64 = 512):
+    new_contour := true
+    for i in 0..=max(1,step_list):
+        x := a+(b-a)*f32(i)/f32(max(1,step_list))
+        y := f(x)
+        if abs(y) < inf:
+            line_to2(s,x,y,new_contour)
+            new_contour = false
+        else:
+            new_contour = true
+
+# Convert SVG arc endpoints to center form, enlarging undersized radii.
+priv func svg_arc(s: *Path2, p: Vec2, q: Vec2, v: array[f32,7]):
+    if p == q:
+        return
+    rx := abs(v[0])
+    ry := abs(v[1])
+    if rx == 0 or ry == 0:
+        line_to2(s,q.x,q.y)
+        return
+    a := v[2]*PI/180
+    c := cos(a)
+    d := sin(a)
+    u := ((p.x-q.x)*c+(p.y-q.y)*d)*0.5/rx
+    w := ((p.y-q.y)*c-(p.x-q.x)*d)*0.5/ry
+    k := u*u+w*w
+    if k > 1:
+        rx *= sqrt(k)
+        ry *= sqrt(k)
+        u /= sqrt(k)
+        w /= sqrt(k)
+        k = 1
+    f := sqrt(max(0.0,(1-k)/max(k,1e-25)))
+    if v[3] == v[4]:
+        f = -f
+    x := w*f
+    y := -u*f
+    initial := atan2(w-y,u-x)
+    arc := atan2(-w-y,-u-x)-initial
+    if v[4] == 1 and arc < 0:
+        arc += 2*PI
+    elif v[4] == 0 and arc > 0:
+        arc -= 2*PI
+    ellipse2(s,(p.x+q.x)*0.5+c*rx*x-d*ry*y,(p.y+q.y)*0.5+d*rx*x+c*ry*y,rx,ry,a,initial,arc,false)
+    s.pts[s.pts.len-1] = project2(s.m,q.x,q.y)
+
+priv func split2(d: &strview, i: i64) -> i64:
+    k := i
+    while k < d.len and (d[k] <= 32 or d[k] == ','):
+        k += 1
+    return k
+
+func svg2(s: *Path2, d: &strview) -> bool:
+    k := split2(d,0)
+    p := Vec2{}
+    initial := p
+    control := p
+    op: byte = 0
+    prev: byte = 0
+    rel := false
+    v: array[f32,7]
+    while k < d.len:
+        if d[k] >= 'A':
+            rel = d[k] >= 'a'
+            op = d[k] and 223
+            k += 1
+        if prev == 0 and op != 'M':
+            return false
+        if op == 'Z':
+            close_path(s)
+            p = initial
+            prev = op
+            op = 0
+            k = split2(d,k)
+            continue
+        if prev == 'Z' and op != 'M':
+            line_to2(s,p.x,p.y,true)
+        n := 1 if op == 'H' or op == 'V' else 6 if op == 'C' else 7 if op == 'A' else 4 if op == 'Q' or op == 'S' else 2
+        for j in 0..n:
+            k = split2(d,k)
+            initial_pos := k
+            if op == 'A' and (j == 3 or j == 4):
+                if k >= d.len or (d[k] != '0' and d[k] != '1'):
+                    return false
+                v[j] = f32(d[k]-'0')
+                k += 1
+                continue
+            if k < d.len and (d[k] == '-' or d[k] == '+'):
+                k += 1
+            pt := false
+            while k < d.len and ((d[k] >= '0' and d[k] <= '9') or (d[k] == '.' and not pt)):
+                pt = pt or d[k] == '.'
+                k += 1
+            if k < d.len and (d[k] == 'e' or d[k] == 'E'):
+                k += 1
+                if k < d.len and (d[k] == '+' or d[k] == '-'):
+                    k += 1
+                while k < d.len and d[k] >= '0' and d[k] <= '9':
+                    k += 1
+            num := parse_float(d[initial_pos:k])
+            if not num is f64:
+                return false
+            v[j] = f32(num)
+            if rel and (op != 'A' or j >= 5):
+                v[j] += p.y if op == 'V' or op == 'A' and j == 6 or op != 'A' and j%2 == 1 else p.x
+        q := Vec2{v[n-2],v[n-1]} if n >= 2 else Vec2{v[0],p.y} if op == 'H' else Vec2{p.x,v[0]}
+        reflection := Vec2{2*p.x-control.x,2*p.y-control.y}
+        switch op:
+        case 'M','L','H','V':
+            line_to2(s,q.x,q.y,op == 'M')
+            if op == 'M':
+                initial = q
+        case 'Q','T':
+            control = Vec2{v[0],v[1]} if op == 'Q' else reflection if prev == 'T' or prev == 'Q' else p
+            bezier2(s,interp2(p,control,2.0/3.0),interp2(q,control,2.0/3.0),q)
+        case 'C','S':
+            b := Vec2{v[0],v[1]} if op == 'C' else reflection if prev == 'C' or prev == 'S' else p
+            control = Vec2{v[n-4],v[n-3]}
+            bezier2(s,b,control,q)
+        case 'A':
+            svg_arc(s,p,q,v)
+        case:
+            return false
+        p = q
+        prev = op
+        if op == 'M':
+            op = 'L'
+        k = split2(d,k)
+    return true
+
+priv func path_length(v: &listview[Vec2], c: Contour) -> f32:
+    t: f32 = 0
+    for i in c.start_value+1..c.end_value:
+        t += distance_to(v[i-1],v[i])
+    return t
+
+priv func sample_path(s: *Path2, c: Contour, n: i64, v: *&list[Vec2]) -> f32:
+    clear(v.*)
+    total := path_length(s.pts,c)
+    k := c.start_value
+    a: f32 = 0
+    plot_area: f32 = 0
+    for i in 0..=n:
+        t := total*f32(i)/f32(n)
+        while k+1 < c.end_value:
+            b := a+distance_to(s.pts[k],s.pts[k+1])
+            if b > t:
+                break
+            k += 1
+            a = b
+        p := s.pts[k]
+        if k+1 < c.end_value:
+            q := s.pts[k+1]
+            p = interp2(p,q,(t-a)/max(distance_to(p,q),1e-9))
+        if i > 0:
+            plot_area += v.*[i-1].x*p.y-v.*[i-1].y*p.x
+        append(v.*,p)
+    return plot_area
+
+# Match winding and choose the starting point that minimizes travel per contour.
+# Extra contours expand from or shrink to their centers.
+func morph2(s: *Path2, a: *Path2, b: *Path2, t: f32):
+    if t <= 0 or t >= 1:
+        original := a if t <= 0 else b
+        for c in original.subparts:
+            for i in c.start_value..c.end_value:
+                append_point(s,original.pts[i],i == c.start_value)
+            if c.closed_path:
+                close_path(s)
+        return
+    x: &list[Vec2] = heap([])
+    y: &list[Vec2] = heap([])
+    defer free(x)
+    defer free(y)
+    pair_count := pairs2(a,b)
+    defer free(pair_count)
+    for pair_id in pair_count:
+        one := a if pair_id.0 >= 0 else b
+        two := b if pair_id.1 >= 0 else a
+        c := one.subparts[pair_id.0 if pair_id.0 >= 0 else pair_id.1]
+        d := two.subparts[pair_id.1 if pair_id.1 >= 0 else pair_id.0]
+        if c.closed_path and d.closed_path and pair_id.0 >= 0 and pair_id.1 >= 0 and min(c.end_value-c.start_value,d.end_value-d.start_value) >= 4 and max(c.end_value-c.start_value,d.end_value-d.start_value) <= 17:
+            polygons2(s,one,two,c,d,t)
+            continue
+        n := clamp(max(c.end_value-c.start_value,d.end_value-d.start_value)*2,128,1024)
+        ax := sample_path(one,c,n,ptr(x))
+        ay := sample_path(two,d,n,ptr(y))
+        center := Vec2{}
+        for i in 0..n:
+            center.x += x[i].x/f32(n)
+            center.y += x[i].y/f32(n)
+        closed_path := c.closed_path and d.closed_path
+        increment := 1
+        base := 0
+        if closed_path:
+            increment = -1 if ax*ay < 0 else 1
+            better: f32 = inf
+            for k in 0..n:
+                error: f32 = 0
+                for i in 0..n:
+                    q := y[(n+k+i*increment)%n]
+                    dx := x[i].x-q.x
+                    dy := x[i].y-q.y
+                    error += dx*dx+dy*dy
+                    if error >= better:
+                        break
+                if error < better:
+                    better = error
+                    base = k
+        elif distance_to(x[0],y[n])+distance_to(x[n],y[0]) < distance_to(x[0],y[0])+distance_to(x[n],y[n]):
+            base = n
+            increment = -1
+        for i in 0..(n if closed_path else n+1):
+            u := x[i] if pair_id.0 >= 0 else center
+            v := y[(n+base+i*increment)%n if closed_path else base+i*increment] if pair_id.1 >= 0 else center
+            fraction_part := t
+            if pair_id.0 < 0:
+                fraction_part = t*t
+            elif pair_id.1 < 0:
+                fraction_part = 1-(1-t)*(1-t)
+            append_point(s,interp2(u,v,fraction_part),i == 0)
+        if closed_path:
+            close_path(s)
+
+# Reuse premultiplied ARGB layers by depth and clear only the used region.
+# Level zero targets the opaque engine canvas.
+priv inline func weight2(a: u32) -> u32:
+    return a+(a>>7)
+
+priv inline func multiply2(c: u32, a: u32) -> u32:
+    rb := (((c and 0xff00ff)*a+0x800080)>>8) and 0xff00ff
+    ag := ((((c>>8) and 0xff00ff)*a+0x800080) and 0xff00ff00)
+    return rb or ag
+
+priv inline func over2(d: u32, s: u32) -> u32:
+    return s + multiply2(d,256-weight2(s>>24))
+
+priv func target2(p: *Brush) -> *byte:
+    if p.level == 0:
+        return ptr(p.painter.canvas.surface_pixels[0]) as *byte
+    return ptr(p.layers[p.level-1][0]) as *byte
+
+priv func open_layer(p: *Brush):
+    l := p.painter.canvas
+    if p.level == p.layers.len:
+        append(p.layers,filled(l.w*l.h,u32(0)))
+    p.level += 1
+
+func save2(p: *Brush, opacity: f32 = 1, radius: f32 = 0, isolate: bool = false):
+    layer := opacity < 1 or radius > 0 or isolate
+    append(p.stack,Level2{p.m,p.unit_size,p.box,layer,clamp(opacity,0.0,1.0),radius*p.painter.k,Box{},false})
+    if layer and not p.validate:
+        open_layer(p)
+    p.box = Box{}
+
+priv func erase2(d: *byte, w: i64, c: Box):
+    for y in c.y0..c.y1:
+        paint_run(d+(y*w+c.x0)*4,c.x1-c.x0,0,256)
+
+priv func intersect2(a: Box, b: Box) -> Box:
+    c := Box{max(a.x0,b.x0),max(a.y0,b.y0),min(a.x1,b.x1),min(a.y1,b.y1)}
+    return Box{} if empty(c) else c
+
+priv func expand_box(l: *Canvas, a: Box, r: i64) -> Box:
+    return intersect2(Box{0,0,l.w,l.h},Box{a.x0-r,a.y0-r,a.x1+r,a.y1+r})
+
+# Separable sliding window filter. Transpose on write.
+priv inline func split_channels(c: u32) -> u64:
+    return u64(c and 0xff00ff) or (u64((c>>8) and 0xff00ff)<<32)
+
+priv func filter_box(a: *byte, b: *byte, w: i64, h: i64, increment: i64, other: i64, r: i64):
+    inv := u64((65536+r)/(2*r+1))
+    for y in 0..h:
+        row_index := a+4*y*increment
+        sum_of: u64 = 0
+        for i in 0..min(w,r):
+            sum_of += split_channels(u32_at(row_index,i).*)
+        for x in 0..w:
+            if x+r < w:
+                sum_of += split_channels(u32_at(row_index,x+r).*)
+            if x > r:
+                sum_of -= split_channels(u32_at(row_index,x-r-1).*)
+            lo := (((sum_of and 0xffff0000ffff)*inv+0x800000008000)>>16) and 0xff000000ff
+            hi := ((((sum_of>>16) and 0xffff0000ffff)*inv+0x800000008000)>>16) and 0xff000000ff
+            v := lo or (hi<<16)
+            u32_at(b,x*other+y).* = u32(v and 0xffffff) or (u32(v>>32)<<8)
+
+# Solid colors and shadows only require filtering coverage.
+priv func alpha_filter(a: *byte, b: *byte, w: i64, h: i64, increment: i64, other: i64, r: i64):
+    inv := u32((65536+r)/(2*r+1))
+    for y in 0..h:
+        row_index := a+4*y*increment
+        sum_of: u32 = 0
+        for i in 0..min(w,r):
+            sum_of += u32_at(row_index,i).*>>24
+        for x in 0..w:
+            if x+r < w:
+                sum_of += u32_at(row_index,x+r).*>>24
+            if x > r:
+                sum_of -= u32_at(row_index,x-r-1).*>>24
+            u32_at(b,x*other+y).* = ((sum_of*inv+32768)>>16)<<24
+
+priv func blur2(p: *Brush, data_buf: *byte, c: Box, radius: f32, alpha_only: bool = false, increment: i64 = 0):
+    row_index := p.painter.canvas.w if increment == 0 else increment
+    w := c.x1-c.x0
+    h := c.y1-c.y0
+    if p.aux.len < w*h:
+        reserve(p.aux,w*h)
+        while p.aux.len < w*h:
+            append(p.aux,0)
+    a := data_buf+4*(c.y0*row_index+c.x0)
+    b := ptr(p.aux[0]) as *byte
+    for i in 0..3:
+        r := i64(radius*0.5+f32(i)/3)
+        if r > 127:
+            wide_filter(a,b,w,h,row_index,h,r)
+            wide_filter(b,a,h,w,h,row_index,r)
+        elif r > 0 and alpha_only:
+            alpha_filter(a,b,w,h,row_index,h,r)
+            alpha_filter(b,a,h,w,h,row_index,r)
+        elif r > 0:
+            filter_box(a,b,w,h,row_index,h,r)
+            filter_box(b,a,h,w,h,row_index,r)
+
+# Reuse painted alpha for offset black shadows or colored glows.
+priv func effect2(p: *Brush, d: *byte, a: *byte, c: Box, radius: f32, shadow: bool, ink: u32, opacity: f32) -> Box:
+    l := p.painter.canvas
+    # Bound the glow to its box even for tall, thin lines.
+    z := expand_box(l,c,3*i64(ceil(radius*0.5)))
+    w := z.x1-z.x0
+    h := z.y1-z.y0
+    if p.diffuse.len < w*h:
+        reserve(p.diffuse,w*h)
+        while p.diffuse.len < w*h:
+            append(p.diffuse,0)
+    b := ptr(p.diffuse[0]) as *byte
+    for y in c.y0..c.y1:
+        i := (y*l.w+c.x0)*4
+        j := ((y-z.y0)*w+c.x0-z.x0)*4
+        _ = memcpy(b+j,a+i,4*(c.x1-c.x0))
+    blur2(p,b,Box{0,0,w,h},radius,shadow or ink != 0,w)
+    dy := min(i64(ceil(radius*0.4)),l.h) if shadow else 0
+    for y in z.y0..min(z.y1,l.h-dy):
+        for x in z.x0..z.x1:
+            k := y*l.w+x
+            q := u32_at(d,k+dy*l.w)
+            v := u32_at(b,(y-z.y0)*w+x-z.x0).*
+            if v>>24 == 0:
+                continue
+            if shadow:
+                v = multiply2(v and 0xff000000,180)
+            elif ink != 0:
+                v = multiply2(ink or 0xff000000,weight2(v>>24))
+            if opacity < 1:
+                v = multiply2(v,u32(i32(opacity*256+0.5)))
+            q.* = over2(q.*,v)
+    _ = memset(b,0,w*h*4)
+    return Box{z.x0,z.y0+dy,z.x1,min(l.h,z.y1+dy)}
+
+priv func finish2(p: *Brush, glow: f32, shadow: f32, ink: u32 = 0) -> Box:
+    if p.stack.len == 0:
+        return Box{}
+    n := p.stack[p.stack.len-1]
+    _ = pop(p.stack)
+    p.m = n.m
+    p.unit_size = n.unit_size
+    l := p.painter.canvas
+    c := p.box
+    if p.validate:
+        c = margin2(c,max(n.radius,glow),shadow)
+        if n.clip:
+            c = intersect2(c,n.crop)
+    elif n.layer:
+        a := target2(p)
+        p.level -= 1
+        stencil_mask := target2(p)
+        if n.clip:
+            p.level -= 1
+        d := target2(p)
+        if not empty(c):
+            if n.radius > 0:
+                c = expand_box(l,c,3*i64(ceil(n.radius*0.5)))
+                blur2(p,a,c,n.radius)
+            dirty_region := c
+            if n.clip:
+                c = intersect2(c,n.crop)
+            extra := Box{}
+            if shadow > 0:
+                extra = effect2(p,d,a,c,shadow,true,0,n.opacity)
+            if glow > 0:
+                extra = union_box(extra,effect2(p,d,a,c,glow,false,ink,n.opacity))
+            opacity := u32(i32(n.opacity*256+0.5))
+            for y in c.y0..c.y1:
+                for x in c.x0..c.x1:
+                    i := y*l.w+x
+                    v := u32_at(a,i).*
+                    if v != 0:
+                        t := opacity
+                        if n.clip:
+                            t = (t*weight2(u32_at(stencil_mask,i).*>>24)+128)>>8
+                        q := u32_at(d,i)
+                        q.* = blend_factor(q.*,v,t) if p.level == 0 and v>>24 == 255 else over2(q.*,multiply2(v,t))
+            erase2(a,l.w,dirty_region)
+            c = union_box(c,extra)
+        if n.clip:
+            erase2(stencil_mask,l.w,n.crop)
+    p.box = union_box(n.box,c)
+    return c
+
+func restore2(p: *Brush) -> Box:
+    return finish2(p,0,0)
+
+type TextureData2:
+    w: i64
+    h: i64
+    levels: &list[&list[u32]] = heap([])
+
+priv inline func blend_rgba2(a: u32, b: u32, t: f32) -> u32:
+    k := u32(i32(t*256+0.5))
+    rb := (((a and 0xff00ff)*(256-k)+(b and 0xff00ff)*k+0x800080)>>8) and 0xff00ff
+    ag := (((a>>8) and 0xff00ff)*(256-k)+((b>>8) and 0xff00ff)*k+0x800080) and 0xff00ff00
+    return rb or ag
+
+# Prepare decoded PNG or JPEG images before distributing frames.
+func texture2(im: Image) -> TextureData2:
+    w := i64(im.width)
+    h := i64(im.height)
+    z := TextureData2{w=w,h=h}
+    data_buf: &list[u32] = heap([])
+    reserve(data_buf,w*h)
+    for i in 0..w*h:
+        k := 4*i
+        c := u32(im.pixels[k])<<16 or u32(im.pixels[k+1])<<8 or u32(im.pixels[k+2]) or 0xff000000
+        append(data_buf,multiply2(c,weight2(u32(im.pixels[k+3]))))
+    append(z.levels,data_buf)
+    while w > 1 or h > 1:
+        u := (w+1)/2
+        v := (h+1)/2
+        next_index: &list[u32] = heap([])
+        reserve(next_index,u*v)
+        for y in 0..v:
+            for x in 0..u:
+                i := 2*y*w+2*x
+                j := i+min(1,w-1-2*x)
+                d := min(1,h-1-2*y)*w
+                append(next_index,blend_rgba2(blend_rgba2(data_buf[i],data_buf[j],0.5),blend_rgba2(data_buf[i+d],data_buf[j+d],0.5),0.5))
+        append(z.levels,next_index)
+        data_buf = next_index
+        w = u
+        h = v
+    return z
+
+func free_texture(t: *TextureData2):
+    for v in t.levels:
+        free(v)
+    free(t.levels)
+
+priv func texel2(t: *TextureData2, n: i64, q: Vec2) -> u32:
+    w := ((t.w-1)>>n)+1
+    h := ((t.h-1)>>n)+1
+    x := clamp(q.x*f32(i32(w))-0.5,0.0,f32(i32(w-1)))
+    y := clamp(q.y*f32(i32(h))-0.5,0.0,f32(i32(h-1)))
+    i := i64(i32(x))
+    j := i64(i32(y))
+    u := x-f32(i32(i))
+    v := y-f32(i32(j))
+    k := j*w+i
+    l := k+min(1,w-1-i)
+    d := min(1,h-1-j)*w
+    a := t.levels[n]
+    return blend_rgba2(blend_rgba2(a[k],a[l],u),blend_rgba2(a[k+d],a[l+d],u),v)
+
+type Paint2:
+    color: u32 = 0xfff2ece1 # Zero disables paint.
+    colors: &listview[u32] = []
+    degrees: f32
+    radial: bool
+    local: bool
+    bitmap: *TextureData2?
+    transform: Affine2 # Map screen coordinates to [0,1] in the map or image.
+    data_buf: &listview[f32] = []
+    nx: i64
+    ny: i64
+    minimum: f32
+    maximum: f32 = 1
+    ease: bool
+
+priv inline func channel2(a: u32, b: u32, t: f32, noise: f32) -> u32:
+    x := f32(i32(a and 255))
+    return u32(i32(x+(f32(i32(b and 255))-x)*t+noise))
+
+priv inline func ramp2(v: &listview[u32], t: f32, noise: f32) -> u32:
+    if v.len == 0:
+        return 0xfff2ece1
+    u := clamp(t,0.0,1.0)*f32(i32(v.len-1))
+    k := i64(i32(u))
+    a := v[k]
+    b := v[min(k+1,v.len-1)]
+    f := u-f32(i32(k))
+    return 0xff000000 or (channel2(a>>16,b>>16,f,noise)<<16) or (channel2(a>>8,b>>8,f,noise)<<8) or channel2(a,b,f,noise)
+
+priv inline func noise2(x: i64, y: i64) -> f32:
+    # Keep noise fixed in screen space to prevent flicker.
+    h := u32(x)*0x1f123bb5+u32(y)*0x5f356495
+    return f32(i32(((h xor (h>>16))*0x9e3779b1)>>24))/256
+
+priv inline func value2(t: *Paint2, q: Vec2) -> f32:
+    x := clamp(q.x,0.0,f32(i32(t.nx-1)))
+    y := clamp(q.y,0.0,f32(i32(t.ny-1)))
+    i := i64(i32(x))
+    j := i64(i32(y))
+    k := j*t.nx+i
+    a := t.data_buf[k]
+    if not t.ease:
+        return a
+    u := x-f32(i32(i))
+    v := y-f32(i32(j))
+    l := k+min(1,t.nx-i-1)
+    d := min(1,t.ny-j-1)*t.nx
+    return (a+(t.data_buf[l]-a)*u)*(1-v)+(t.data_buf[k+d]*(1-u)+t.data_buf[l+d]*u)*v
+
+priv func shade2(p: *Brush, t: *Paint2, opacity: f32) -> Box:
+    l := p.painter.canvas
+    if opacity <= 0 or t.color == 0 and t.colors.len == 0 and t.bitmap is null and t.nx == 0:
+        return Box{}
+    if p.validate:
+        c := Box{}
+        for v in l.sides:
+            c.x0 = min(c.x0,i64(floor(v.a.x)))
+            c.y0 = min(c.y0,i64(floor(v.a.y)))
+            c.x1 = max(c.x1,i64(ceil(v.a.x)))
+            c.y1 = max(c.y1,i64(ceil(v.a.y)))
+        return c
+    smooth := t.nx == 0 and t.bitmap is null and t.colors.len == 0
+    if smooth and p.level == 0:
+        return paint(l,t.color or 0xff000000,opacity)
+    c := canvas_coverage(l)
+    if empty(c):
+        return c
+    w := c.x1-c.x0
+    h := c.y1-c.y0
+    increment := (w+9) and not 7
+    destination := target2(p)
+    m := t.transform
+    n := 0
+    f: f32 = 0
+    im := t.bitmap
+    if im is *TextureData2:
+        dx := f32(im.w)*sqrt(m.a*m.a+m.c*m.c)
+        dy := f32(im.h)*sqrt(m.b*m.b+m.d*m.d)
+        size_hint := max(dx,dy)
+        while size_hint >= 2 and n+1 < im.levels.len:
+            size_hint *= 0.5
+            n += 1
+        if size_hint > 1 and n+1 < im.levels.len:
+            f = size_hint-1
+    elif t.nx == 0 and not smooth:
+        # Anchor gradients to the full object even when partially offscreen.
+        base := inverse2(p.m) if t.local else Affine2{}
+        a := Vec2{inf,inf}
+        b := Vec2{-inf,-inf}
+        for e in l.sides:
+            q := project2(base,e.a.x,e.a.y)
+            a.x = min(a.x,q.x)
+            a.y = min(a.y,q.y)
+            b.x = max(b.x,q.x)
+            b.y = max(b.y,q.y)
+        dx := cos(t.degrees*PI/180)
+        dy := sin(t.degrees*PI/180)
+        r := max(abs(dx)*(b.x-a.x)+abs(dy)*(b.y-a.y),1e-6)
+        m = Affine2{dx/r,0,dy/r,0,-(dx*a.x+dy*a.y)/r-(min(dx,0.0)*(b.x-a.x)+min(dy,0.0)*(b.y-a.y))/r,0}
+        if t.radial:
+            m = inverse2(Affine2{(b.x-a.x)*0.5,0,0,(b.y-a.y)*0.5,(a.x+b.x)*0.5,(a.y+b.y)*0.5})
+        m = compose2(m,base)
+    inv: f32 = 1.0/(t.maximum-t.minimum) if t.maximum != t.minimum else 0.0
+    for j in 0..h:
+        y := j+c.y0
+        sum_of: f32 = 0
+        for i in i64(l.start_value[j])..i64(l.end_value[j]):
+            z := ptr(l.accum[j*increment+i])
+            sum_of += z.*
+            z.* = 0
+            if i >= w or abs(sum_of) < 0.001:
+                continue
+            x := i+c.x0
+            a := u32(i32(min(abs(sum_of),1.0)*opacity*256+0.5))
+            color := t.color or 0xff000000
+            if not smooth:
+                q := project2(m,f32(i32(x))+0.5,f32(i32(y))+0.5)
+                if im is *TextureData2:
+                    color = texel2(im,n,q)
+                    if f > 0:
+                        color = blend_rgba2(color,texel2(im,n+1,q),f)
+                else:
+                    u := (value2(t,q)-t.minimum)*inv if t.nx > 0 else sqrt(q.x*q.x+q.y*q.y) if t.radial else q.x
+                    color = ramp2(t.colors,u,noise2(x,y) if t.nx == 0 or t.ease else 0.5)
+            d := u32_at(destination,y*l.w+x)
+            d.* = color if a == 256 and t.bitmap is null else over2(d.*,multiply2(color,a))
+    return c
+
+type Style2:
+    background: Paint2
+    border: Paint2 = Paint2{color=0}
+    width_px: f32 = 3
+    radius: f32
+    opacity: f32 = 1
+    stroke: f32 = 1
+    dash: f32
+    union: i64 = 1 # 0 miter, 1 round, 2 bevel.
+    tip: i64 = 1 # 0 flat, 1 round, 3 square.
+    arrow: bool
+    glow: f32
+    shadow: f32
+
+func line2(color: u32 = 0xfff2ece1, width_px: f32 = 3) -> Style2:
+    return Style2{background=Paint2{color=0},border=Paint2{color=color},width_px=width_px}
+
+priv func fill2(l: *Canvas, s: *Path2):
+    clear(l.sides)
+    for c in s.subparts:
+        for i in c.start_value+1..c.end_value:
+            append(l.sides,Segment{s.pts[i-1],s.pts[i]})
+        if s.pts[c.end_value-1] != s.pts[c.start_value]:
+            append(l.sides,Segment{s.pts[c.end_value-1],s.pts[c.start_value]})
+
+func clip2(p: *Brush, s: *Path2) -> Box: # Close this group with restore2.
+    save2(p,1,0,true)
+    fill2(p.painter.canvas,s)
+    white := Paint2{color=0xffffffff}
+    c := shade2(p,ptr(white),1)
+    p.stack[p.stack.len-1].crop = c
+    p.stack[p.stack.len-1].clip = true
+    if not p.validate:
+        open_layer(p)
+    return c
+
+priv func trace2(l: *Canvas, s: *Path2, e: *Style2, k: f32):
+    r := e.width_px*k*0.5
+    dash := max(e.dash*k,0.25) if e.dash > 0 else 0.0
+    if e.stroke >= 1 and not e.arrow and dash == 0:
+        pts := l.point_list
+        subparts := l.paths
+        l.point_list = s.pts
+        l.paths = s.subparts
+        stroke_edges(l,r,e.union,e.tip)
+        l.point_list = pts
+        l.paths = subparts
+        return
+    clear(l.point_list)
+    clear(l.paths)
+    extent: f32 = 0
+    for c in s.subparts:
+        extent += path_length(s.pts,c)
+    final_state := extent*clamp(e.stroke,0.0,1.0)
+    head_index: f32 = min(9*r,final_state) if e.arrow else 0.0
+    upper_limit := final_state-head_index*0.83
+    t: f32 = 0
+    tip := Vec2{}
+    base := Vec2{}
+    for c in s.subparts:
+        together := false
+        initial_pos := t
+        for i in c.start_value+1..c.end_value:
+            a := s.pts[i-1]
+            b := s.pts[i]
+            d := distance_to(a,b)
+            if d < 1e-6:
+                continue
+            if t <= upper_limit and t+d >= upper_limit:
+                base = interp2(a,b,(upper_limit-t)/d)
+            if t+d >= final_state:
+                tip = interp2(a,b,(final_state-t)/d)
+            u := t
+            end_value := min(upper_limit,t+d)
+            while u < end_value:
+                v := end_value
+                paint := true
+                if dash > 0:
+                    j := floor((u+0.0001)/dash)
+                    v = min(end_value,(j+1)*dash)
+                    if v <= u or l.point_list.len > 500000:
+                        break
+                    paint = i64(j)%2 == 0
+                if paint:
+                    if not together:
+                        append(l.paths,Contour{l.point_list.len,l.point_list.len,false})
+                        append(l.point_list,interp2(a,b,(u-t)/d))
+                    append(l.point_list,interp2(a,b,(v-t)/d))
+                    l.paths[l.paths.len-1].end_value = l.point_list.len
+                together = paint
+                u = v
+            t += d
+            if t >= final_state:
+                break
+        if c.closed_path and t <= upper_limit and t > initial_pos and dash == 0:
+            l.paths[l.paths.len-1].closed_path = true
+        if t >= final_state:
+            break
+    stroke_edges(l,r,e.union,e.tip)
+    d := distance_to(base,tip)
+    if head_index > 0 and d > 0.0001:
+        x := (tip.x-base.x)*head_index/d
+        y := (tip.y-base.y)*head_index/d
+        triangle(l,tip,Vec2{tip.x-x-y*0.42,tip.y-y+x*0.42},Vec2{tip.x-x+y*0.42,tip.y-y-x*0.42})
+
+priv func has_path(t: Paint2) -> bool:
+    return t.color != 0 or t.bitmap is *TextureData2 or t.colors.len > 0 or t.nx > 0
+
+func paint2(p: *Brush, s: *Path2, style: Style2 = Style2{}) -> Box:
+    e := style
+    l := p.painter.canvas
+    k := p.painter.k
+    if e.opacity <= 0 or e.stroke <= 0 or s.pts.len == 0:
+        return Box{}
+    fill_color := has_path(e.background)
+    if fill_color and e.stroke < 1:
+        if not has_path(e.border):
+            e.border = e.background
+            e.width_px = min(e.width_px,2.0)
+        fill_color = e.stroke > 0.65
+    border := has_path(e.border) and e.width_px > 0 and e.stroke > 0
+    group_name := e.glow > 0 or e.shadow > 0 or fill_color and border and e.opacity < 1
+    if group_name:
+        save2(p,e.opacity,0,true)
+        e.opacity = 1
+    c := Box{}
+    if fill_color:
+        fill2(l,s)
+        c = shade2(p,ptr(e.background),min(e.opacity,1.0)*clamp((e.stroke-0.65)/0.35,0.0,1.0))
+    if border:
+        trace2(l,s,ptr(e),k)
+        op := min(e.opacity,1.0)
+        if not has_path(style.border):
+            op *= clamp((1-e.stroke)/0.2,0.0,1.0)
+        c = union_box(c,shade2(p,ptr(e.border),op))
+    p.box = union_box(p.box,c)
+    if group_name:
+        t := e.background if fill_color else e.border
+        ink := t.color if not (fill_color and border) and t.bitmap is null and t.colors.len == 0 and t.nx == 0 else 0
+        return finish2(p,e.glow*k,e.shadow*k,ink)
+    return c
+
+func points2(p: *Brush, v: &listview[Vec2], radius: f32, e: Style2) -> Box:
+    s := begin2(p)
+    for q in v:
+        line_to2(s,q.x+radius,q.y,true)
+        ellipse2(s,q.x,q.y,radius,radius,0,0,2*PI,false)
+        close_path(s)
+    return paint2(p,s,e)
+
+func segments2(p: *Brush, v: &listview[Segment], e: Style2) -> Box:
+    s := begin2(p)
+    for q in v:
+        line_to2(s,q.a.x,q.a.y,true)
+        line_to2(s,q.b.x,q.b.y)
+    return paint2(p,s,e)
+
+func image2(p: *Brush, x: f32, y: f32, w: f32, h: f32, im: *TextureData2, style: Style2 = Style2{}) -> Box:
+    e := style
+    frame_data := Affine2{w,0,0,h,x,y}
+    if p.m.a*p.m.d < p.m.b*p.m.c: # Viewport with y increasing upward.
+        frame_data = Affine2{w,0,0,-h,x,y+h}
+    e.background = Paint2{bitmap=im,transform=inverse2(compose2(p.m,frame_data))}
+    s := begin2(p)
+    rect2(s,x,y,w,h,e.radius)
+    return paint2(p,s,e)
+
+# Width includes kerning and uses reference pixels at 1080p.
+func measure2(e: *SceneGraph, content: &strview, size_hint: f32 = 36, font_id: i64 = 0) -> f32:
+    f := e.fonts[font_id]
+    previous: i32 = -1
+    total: f32 = 0
+    for c in content:
+        g := glyph_of(f,first_code(c) ifnull 32)
+        if previous >= 0:
+            total += space(f,previous,g)
+        total += advance_width(f,g)
+        previous = g
+    return total*scale_of(font_id,size_hint)
+
+priv func text_baseline(p: *Brush, x: f32, y: f32) -> Affine2:
+    q := project2(p.m,x,y)
+    u := max(p.unit_size,1e-8)
+    signed_term: f32 = -1.0 if p.m.a*p.m.d < p.m.b*p.m.c else 1.0
+    return Affine2{p.m.a/u,p.m.b/u,signed_term*p.m.c/u,signed_term*p.m.d/u,q.x,q.y}
+
+priv func glyph2(p: *Brush, e: *SceneGraph, s: *Path2, l: Letter, m: Affine2, x: f32, y: f32):
+    canvas := p.painter.canvas
+    clear(canvas.sides)
+    paint_letter(p.painter,e,l,0,0,1)
+    prior_value := Vec2{}
+    new_contour := true
+    for side_len in canvas.sides:
+        if new_contour or prior_value != side_len.a:
+            append_point(s,project2(m,x+side_len.a.x,y+side_len.a.y),true)
+            new_contour = false
+        append_point(s,project2(m,x+side_len.b.x,y+side_len.b.y))
+        prior_value = side_len.b
+        if s.pts[s.pts.len-1] == s.pts[s.subparts[s.subparts.len-1].start_value]:
+            s.subparts[s.subparts.len-1].closed_path = true
+            new_contour = true
+
+priv func tangent2(s: *Path2, t: f32) -> Affine2:
+    missing := t
+    for c in s.subparts:
+        for i in c.start_value+1..c.end_value:
+            a := s.pts[i-1]
+            b := s.pts[i]
+            d := distance_to(a,b)
+            if d > 0.0001 and missing <= d:
+                q := interp2(a,b,missing/d)
+                x := (b.x-a.x)/d
+                y := (b.y-a.y)/d
+                return Affine2{x,y,-y,x,q.x,q.y}
+            missing -= d
+    return Affine2{0,0,0,0,0,0}
+
+func text2(p: *Brush, e: *SceneGraph, x: f32, y: f32, content: &strview, size_hint: f32 = 36, font_id: i64 = 0, align: f32 = 0.5, style: Style2 = Style2{}, begin_path: *Path2? = null, output_data: *Path2? = null) -> Box:
+    if size_hint <= 0:
+        return Box{}
+    s := Path2{}
+    defer free2(ptr(s))
+    m := text_baseline(p,x,y)
+    k := p.painter.k
+    f := e.fonts[font_id]
+    zoom_factor := scale_of(font_id,size_hint)
+    width_px: f32 = 0
+    previous: i32 = -1
+    clear(p.letters)
+    for c in content:
+        g := glyph_of(f,first_code(c) ifnull 32)
+        if previous >= 0:
+            lookup_key := {font_id,previous,g}
+            val := p.pair_count[lookup_key]
+            if val is f32:
+                width_px += val*zoom_factor*k
+            else:
+                adjustment := space(f,previous,g)
+                p.pair_count[lookup_key] = adjustment
+                width_px += adjustment*zoom_factor*k
+        increment := advance_width(f,g)*zoom_factor*k
+        if c != " ":
+            append(p.letters,Letter{font_id,g,width_px,increment,zoom_factor,0})
+        width_px += increment
+        previous = g
+    pos := -width_px*align
+    simple := output_data is null and style.stroke >= 1 and begin_path is null and m.a == 1 and m.b == 0 and m.c == 0 and m.d == 1 and not has_path(style.border) and style.shadow == 0 and style.glow == 0
+    if simple:
+        clear(p.painter.canvas.sides)
+    filepath := begin_path
+    if filepath is *Path2:
+        for c in filepath.subparts:
+            pos += path_length(filepath.pts,c)*align
+    for l in p.letters:
+        u := pos+l.x
+        if simple:
+            paint_letter(p.painter,e,l,m.x+u,m.y+size_hint*k*0.32,1)
+        elif filepath is *Path2:
+            if u+l.y*0.5 >= 0:
+                base := tangent2(filepath,u+l.y*0.5)
+                if base.a != 0 or base.b != 0:
+                    glyph2(p,e,ptr(s),l,base,-l.y*0.5,0)
+        else:
+            glyph2(p,e,ptr(s),l,m,u,size_hint*k*0.32)
+    if output_data is *Path2:
+        for c in s.subparts:
+            for i in c.start_value..c.end_value:
+                append_point(output_data,s.pts[i],i == c.start_value)
+            if c.closed_path:
+                close_path(output_data)
+        return Box{}
+    if simple:
+        t := style.background
+        c := shade2(p,ptr(t),clamp(style.opacity,0.0,1.0))
+        p.box = union_box(p.box,c)
+        return c
+    return paint2(p,ptr(s),style)
+
+# Prepare with typeset and formula_of before starting workers.
+func formula2(p: *Brush, e: *SceneGraph, x: f32, y: f32, f: Formula, size_hint: f32, style: Style2 = Style2{}) -> Box:
+    if size_hint <= 0:
+        return Box{}
+    m := text_baseline(p,x,y)
+    zoom_factor := size_hint*0.1
+    s := Path2{}
+    defer free2(ptr(s))
+    total := Box{}
+    for i,q in f.symbols:
+        dx := q.x-(f.box.x0+f.box.x1)*0.5
+        dy := q.y-(f.box.y0+f.box.y1)*0.5
+        glyph2(p,e,ptr(s),Letter{-1,i32(q.outline_id),0,0,zoom_factor,0},m,dx*zoom_factor*p.painter.k,dy*zoom_factor*p.painter.k)
+        if i+1 == f.symbols.len or f.symbols[i+1].color != q.color:
+            style_index := style
+            if q.color != 0:
+                style_index.background = Paint2{color=q.color}
+            total = union_box(total,paint2(p,ptr(s),style_index))
+            clear(s.pts)
+            clear(s.subparts)
+    return total
+
+type Map2:
+    data_buf: &listview[f32]
+    nx: i64
+    ny: i64
+    colors: &listview[u32] = []
+    minimum: f32
+    maximum: f32 = 1
+    end_value: f32 = inf # Number of columns, not a fraction.
+    ease: bool
+    decimals: i32 = -1 # Nonnegative values show labels when a scene is available.
+
+func heatmap2(p: *Brush, x: f32, y: f32, w: f32, h: f32, z: Map2, graph: *SceneGraph? = null, opacity: f32 = 1, style: Style2 = Style2{}) -> Box:
+    if z.nx <= 0 or z.ny <= 0 or z.nx > z.data_buf.len/z.ny or z.end_value <= 0 or w == 0 or h == 0:
+        return Box{}
+    dx := w/f32(z.nx)
+    dy := h/f32(z.ny)
+    final_state := min(f32(z.nx),z.end_value)
+    m := compose2(p.m,Affine2{dx,0,0,dy,x,y})
+    inv := inverse2(m)
+    if z.ease:
+        inv.x -= 0.5
+        inv.y -= 0.5
+    t := Paint2{colors=z.colors,transform=inv,data_buf=z.data_buf,nx=z.nx,ny=z.ny,minimum=z.minimum,maximum=z.maximum,ease=z.ease}
+    if z.colors.len == 0:
+        t.colors = ptr([0xff121116,0xfff88a00,0xffffe9b0])
+    s := begin2(p)
+    rect2(s,x,y,dx*final_state,h,style.radius)
+    a := s.pts[0]
+    b := s.pts[2]
+    box := Box{}
+    l := p.painter.canvas
+    if not p.validate and p.level == 0 and style.radius <= 0 and style.glow <= 0 and style.shadow <= 0 and not has_path(style.border) and opacity == 1 and m.b == 0 and m.c == 0 and abs((b.x-a.x)*(b.y-a.y)) > 16384:
+        x0 := clamp(min(a.x,b.x),0.0,f32(l.w))
+        y0 := clamp(min(a.y,b.y),0.0,f32(l.h))
+        x1 := clamp(max(a.x,b.x),0.0,f32(l.w))
+        y1 := clamp(max(a.y,b.y),0.0,f32(l.h))
+        box = Box{i64(x0),i64(y0),top_y(x1),top_y(y1)}
+        if empty(box):
+            return Box{}
+        center := Box{top_y(x0),top_y(y0),i64(x1),i64(y1)}
+        if not empty(center):
+            aligned_map(l,ptr(t),center)
+        if center != box:
+            for j in box.y0..box.y1:
+                i := box.x0
+                while i < box.x1:
+                    if j >= center.y0 and j < center.y1 and i >= center.x0 and i < center.x1:
+                        i = center.x1
+                        continue
+                    u := f32(i)
+                    v := f32(j)
+                    plot_area := (min(x1,u+1)-max(x0,u))*(min(y1,v+1)-max(y0,v))
+                    payload := value2(ptr(t),project2(inv,u+0.5,v+0.5))
+                    fraction_part := (payload-z.minimum)/(z.maximum-z.minimum) if z.maximum != z.minimum else 0.0
+                    q := ptr(l.surface_pixels[j*l.w+i])
+                    q.* = blend_colors(q.*,ramp2(t.colors,fraction_part,0.5),plot_area)
+                    i += 1
+        p.box = union_box(p.box,box)
+    else:
+        map_style := style
+        map_style.background = t
+        map_style.opacity = opacity
+        map_style.stroke = 1
+        box = paint2(p,s,map_style)
+    e := graph
+    if e is *SceneGraph and z.decimals >= 0 and not empty(box):
+        size_hint := min(34.0,min(abs(dx)*0.32,abs(dy)*0.52)*p.unit_size/p.painter.k)
+        if size_hint >= 12:
+            for j in 0..z.ny:
+                for i in 0..i64(final_state):
+                    with scratch():
+                        v := z.data_buf[j*z.nx+i]
+                        u := (v-z.minimum)/(z.maximum-z.minimum) if z.maximum != z.minimum else 0.0
+                        c := ramp2(t.colors,u,0.5)
+                        light := ((c>>16) and 255)*3+((c>>8) and 255)*6+(c and 255)
+                        ink: u32 = 0xff121116 if light > 1450 else 0xfff2ece1
+                        content := format_number(f64(v),z.decimals)
+                        width_px := measure2(e,content,size_hint)
+                        body := min(size_hint,size_hint*abs(dx)*p.unit_size*0.92/(width_px*p.painter.k))
+                        if body >= 10:
+                            box = union_box(box,text2(p,e,x+(f32(i)+0.5)*dx,y+(f32(j)+0.5)*dy,content,body,0,0.5,Style2{background=Paint2{color=ink},opacity=opacity}))
+    return box
+
+# For screen-aligned axes, use a color table and two separable passes.
+# Leave fractional edges to the general coverage calculation.
+priv func aligned_map(l: *Canvas, t: *Paint2, c: Box):
+    grid_table: array[u32,4096]
+    for i in 0..4096:
+        grid_table[i] = ramp2(t.colors,f32(i)/4095,0.5)
+    colors := ptr(grid_table[0]) as *byte
+    mul: f32 = 4095.0/(t.maximum-t.minimum) if t.maximum != t.minimum else 0.0
+    sum_of := 0.5-t.minimum*mul
+    m := t.transform
+    nx := t.nx
+    ny := t.ny
+    source_pos := t.data_buf
+    direct := m.a == 1 and m.d == 1 and m.x == -f32(c.x0) and m.y == -f32(c.y0)
+    if t.ease:
+        direct = m.a == 1 and m.d == 1 and m.x == -f32(c.x0)-0.5 and m.y == -f32(c.y0)-0.5
+    if direct and c.x1-c.x0 <= nx and c.y1-c.y0 <= ny:
+        for y in c.y0..c.y1:
+            row_index := ptr(l.surface_pixels[y*l.w+c.x0]) as *byte
+            initial_pos := (y-c.y0)*nx
+            for i in 0..c.x1-c.x0:
+                k := i32(clamp(source_pos[initial_pos+i]*mul+sum_of,0.0,4095.0))
+                u32_at(row_index,i).* = u32_at(colors,i64(k)).*
+        return
+    indices := filled(c.x1-c.x0,i64(0))
+    weights := filled(c.x1-c.x0,f32(0))
+    defer free(indices)
+    defer free(weights)
+    for i in 0..indices.len:
+        x := clamp(m.a*(f32(i32(c.x0+i))+0.5)+m.x,0.0,f32(i32(nx-1)))
+        indices[i] = i64(i32(x))
+        weights[i] = x-f32(i32(x))
+    for y in c.y0..c.y1:
+        v := clamp(m.d*(f32(i32(y))+0.5)+m.y,0.0,f32(i32(ny-1)))
+        j := i64(i32(v))
+        dy := v-f32(i32(j))
+        row_index := ptr(l.surface_pixels[y*l.w+c.x0]) as *byte
+        initial_pos := j*nx
+        d := min(1,ny-j-1)*nx
+        if t.ease:
+            for i in 0..indices.len:
+                a := initial_pos+indices[i]
+                b := a+min(1,nx-1-indices[i])
+                u := weights[i]
+                z := (source_pos[a]*(1-u)+source_pos[b]*u)*(1-dy)+(source_pos[a+d]*(1-u)+source_pos[b+d]*u)*dy
+                k := i32(clamp(z*mul+sum_of,0.0,4095.0))
+                u32_at(row_index,i).* = u32_at(colors,i64(k)).*
+        else:
+            for i in 0..indices.len:
+                k := i32(clamp(source_pos[initial_pos+indices[i]]*mul+sum_of,0.0,4095.0))
+                u32_at(row_index,i).* = u32_at(colors,i64(k)).*
+
+priv func margin2(c: Box, radius: f32, shadow: f32) -> Box:
+    if empty(c):
+        return Box{}
+    r := 3*i64(ceil(max(radius,shadow)*0.5))
+    return Box{c.x0-r,c.y0-r,c.x1+r,c.y1+r+i64(ceil(shadow*0.4))}
+
+func extent2(p: *Brush, c: Box) -> Box:
+    a := c
+    for i in reverse 0..p.stack.len:
+        n := p.stack[i]
+        if n.opacity <= 0:
+            return Box{}
+        a = margin2(a,n.radius,0)
+        if n.clip:
+            a = intersect2(a,n.crop)
+    if not p.validate:
+        l := p.painter.canvas
+        a = intersect2(a,Box{0,0,l.w,l.h})
+    return a
+
+priv type Part2:
+    idx: i64
+    center: Vec2
+    size_hint: f32
+    closed: bool
+
+priv func part2(s: *Path2,i: i64) -> Part2:
+    c := s.subparts[i]
+    a := s.pts[c.start_value]
+    b := a
+    for k in c.start_value+1..c.end_value:
+        q := s.pts[k]
+        a = Vec2{min(a.x,q.x),min(a.y,q.y)}
+        b = Vec2{max(b.x,q.x),max(b.y,q.y)}
+    return Part2{i,interp2(a,b,0.5),distance_to(a,b),c.closed_path}
+
+priv func larger2(a: Part2,b: Part2) -> bool:
+    return a.size_hint > b.size_hint
+
+priv func pairs2(a: *Path2,b: *Path2) -> &list[(i64,i64)]:
+    pair_count: &list[(i64,i64)] = heap([])
+    x: &list[Part2] = heap([])
+    y: &list[Part2] = heap([])
+    defer free(x)
+    defer free(y)
+    for i in 0..a.subparts.len:
+        append(x,part2(a,i))
+    for j in 0..b.subparts.len:
+        append(y,part2(b,j))
+    sort(x,larger2)
+    sort(y,larger2)
+    for p in x:
+        better: f32 = inf
+        chosen := -1
+        for i,q in y:
+            if q.idx < 0:
+                continue
+            delta := distance_to(p.center,q.center)
+            zoom_factor := p.size_hint-q.size_hint
+            cost := delta*delta+zoom_factor*zoom_factor
+            if p.closed != q.closed:
+                cost += (p.size_hint+q.size_hint)*(p.size_hint+q.size_hint)
+            if cost < better:
+                better = cost
+                chosen = i
+        append(pair_count,{p.idx,y[chosen].idx if chosen >= 0 else -1})
+        if chosen >= 0:
+            y[chosen].idx = -1
+    for q in y:
+        if q.idx >= 0:
+            append(pair_count,{-1,q.idx})
+    return pair_count
+
+# Keep polygon corners sharp by adding points along the edges
+# of the polygon with fewer vertices.
+priv func polygons2(s: *Path2,a: *Path2,b: *Path2,c: Contour,d: Contour,t: f32):
+    n := c.end_value-c.start_value-1
+    m := d.end_value-d.start_value-1
+    if n < m:
+        polygons2(s,b,a,d,c,1-t)
+        return
+    better: f32 = inf
+    point_list: array[Vec2,16]
+    selected: array[Vec2,16]
+    for increment in [-1,1]:
+        for i in 0..n:
+            for j in 0..m:
+                error: f32 = 0
+                for k in 0..n:
+                    h := (k*m+n/2)/n
+                    initial_pos := (h*n+m/2)/m
+                    final_state := ((h+1)*n+m/2)/m
+                    if initial_pos > k:
+                        final_state = initial_pos
+                        h -= 1
+                        initial_pos = (h*n+m/2)/m
+                    u := b.pts[d.start_value+(j+increment*h+m)%m]
+                    v := b.pts[d.start_value+(j+increment*(h+1)+2*m)%m]
+                    q := interp2(u,v,f32(k-initial_pos)/f32(final_state-initial_pos))
+                    pos := (k+i)%n
+                    point_list[pos] = q
+                    p := a.pts[c.start_value+pos]
+                    error += (p.x-q.x)*(p.x-q.x)+(p.y-q.y)*(p.y-q.y)
+                if error < better:
+                    better = error
+                    selected = point_list
+    for k in 0..n:
+        append_point(s,interp2(a.pts[c.start_value+k],selected[k],t),k == 0)
+    close_path(s)
+
+# Split channels when window sums exceed 16 bits.
+priv func wide_filter(a: *byte,b: *byte,w: i64,h: i64,increment: i64,other: i64,r: i64):
+    inv := 1.0/f32(2*r+1)
+    for y in 0..h:
+        row_index := a+4*y*increment
+        sum_of: array[i32,4]
+        for i in 0..min(w,r):
+            q := u32_at(row_index,i).*
+            for k in 0..4:
+                sum_of[k] += i32((q>>(k*8)) and 255)
+        for x in 0..w:
+            if x+r < w:
+                q := u32_at(row_index,x+r).*
+                for k in 0..4:
+                    sum_of[k] += i32((q>>(k*8)) and 255)
+            if x > r:
+                q := u32_at(row_index,x-r-1).*
+                for k in 0..4:
+                    sum_of[k] -= i32((q>>(k*8)) and 255)
+            color: u32 = 0
+            for k in 0..4:
+                color = color or (u32(i32(f32(sum_of[k])*inv+0.5))<<(k*8))
+            u32_at(b,x*other+y).* = color

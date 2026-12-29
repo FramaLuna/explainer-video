@@ -1,103 +1,103 @@
 module ort
-# Lo justo de ONNX Runtime para correr modelos: en Windows, en la placa con DirectML; en Linux y Mac, en el procesador. Los numeros son el lugar de cada funcion en OrtApi.
+# ONNX Runtime uses DirectML on Windows and CPU on Linux and macOS. Numbers index OrtApi.
 use os
 
-type Motor:
+type Engine:
     api: *byte
     env: *byte
-    opciones: *byte
-    memoria: *byte
-    en_placa: bool
+    opts: *byte
+    memory: *byte
+    on_gpu: bool
 
-type Modelo:
-    motor: *Motor
-    sesion: *byte
+type Model:
+    engine: *Engine
+    session: *byte
 
 type Tensor:
-    valor: *byte
-    datos: *byte
+    val: *byte
+    data_buf: *byte
     total: i64
 
 priv type Base:
     api: extern func(u32) -> *byte
     version: extern func() -> cstr
 
-priv func funcion(m: *Motor, k: i64) -> *byte:
+priv func function_at(m: *Engine, k: i64) -> *byte:
     return ((m.api + 8 * k) as **byte).*
 
-priv func bien(m: *Motor, estado: *byte):
-    if estado as u64 != 0:
-        panic("" + (funcion(m, 2) as extern func(*byte) -> cstr)(estado))
+priv func check_status(m: *Engine, status: *byte):
+    if status as u64 != 0:
+        panic("" + (function_at(m, 2) as extern func(*byte) -> cstr)(status))
 
-func abre_motor(carpeta: &strview) -> *Motor|LoadError:
+func open_engine(directory: &strview) -> *Engine|LoadError:
     if @windows():
-        _ = load_library(carpeta + "/DirectML.dll") # tiene que ser esta y no la vieja del sistema
-    l := try load_library(carpeta + ("/onnxruntime.dll" if @windows() else "/libonnxruntime.dylib" if @macos() else "/libonnxruntime.so"))
+        _ = load_library(directory + "/DirectML.dll") # Load this version explicitly to avoid the old system copy.
+    l := try load_library(directory + ("/onnxruntime.dll" if @windows() else "/libonnxruntime.dylib" if @macos() else "/libonnxruntime.so"))
     base := (trust find_symbol(l, "OrtGetApiBase") as extern func() -> *Base)()
-    m := heap(Motor{})
+    m := heap(Engine{})
     m.api = (base.api)(23)
-    bien(m, (funcion(m, 3) as extern func(i32, cstr, **byte) -> *byte)(3, "voz", ptr(m.env)))
-    prepara(m)
+    check_status(m, (function_at(m, 3) as extern func(i32, cstr, **byte) -> *byte)(3, "voice", ptr(m.env)))
+    prepare(m)
     dml := find_symbol(l, "OrtSessionOptionsAppendExecutionProvider_DML")
     if dml != null and env("VIDEO_VOZ_SIN_PLACA") is null:
-        bien(m, (funcion(m, 17) as extern func(*byte) -> *byte)(m.opciones)) # DirectML no admite el patron de memoria
-        bien(m, (funcion(m, 24) as extern func(*byte, i32) -> *byte)(m.opciones, 1)) # un hilo alcanza: trabaja la placa
-        fallo := (dml as extern func(*byte, i32) -> *byte)(m.opciones, 0)
-        m.en_placa = fallo as u64 == 0
-        if not m.en_placa: # no hay una placa que sirva
-            (funcion(m, 93) as extern func(*byte))(fallo)
-            prepara(m)
-    bien(m, (funcion(m, 69) as extern func(i32, i32, **byte) -> *byte)(1, 0, ptr(m.memoria)))
+        check_status(m, (function_at(m, 17) as extern func(*byte) -> *byte)(m.opts)) # DirectML does not support memory patterns.
+        check_status(m, (function_at(m, 24) as extern func(*byte, i32) -> *byte)(m.opts, 1)) # One CPU thread suffices when the GPU runs the model.
+        failure_code := (dml as extern func(*byte, i32) -> *byte)(m.opts, 0)
+        m.on_gpu = failure_code as u64 == 0
+        if not m.on_gpu: # No compatible GPU.
+            (function_at(m, 93) as extern func(*byte))(failure_code)
+            prepare(m)
+    check_status(m, (function_at(m, 69) as extern func(i32, i32, **byte) -> *byte)(1, 0, ptr(m.memory)))
     return m
 
-priv func prepara(m: *Motor): # opciones nuevas, sin la placa
-    bien(m, (funcion(m, 10) as extern func(**byte) -> *byte)(ptr(m.opciones)))
+priv func prepare(m: *Engine): # Retry with fresh CPU options.
+    check_status(m, (function_at(m, 10) as extern func(**byte) -> *byte)(ptr(m.opts)))
 
-func abre_modelo(m: *Motor, archivo: &strview) -> Modelo:
-    o := Modelo{m, 0 as *byte}
-    fallo := abre_sesion(m, archivo, ptr(o.sesion))
-    if fallo as u64 != 0 and m.en_placa: # la placa no pudo con el modelo: sigue el procesador
-        (funcion(m, 93) as extern func(*byte))(fallo)
-        m.en_placa = false
-        prepara(m)
-        fallo = abre_sesion(m, archivo, ptr(o.sesion))
-    bien(m, fallo)
+func open_model(m: *Engine, filename: &strview) -> Model:
+    o := Model{m, 0 as *byte}
+    failure_code := open_session(m, filename, ptr(o.session))
+    if failure_code as u64 != 0 and m.on_gpu: # Fall back to CPU if the GPU cannot run this model.
+        (function_at(m, 93) as extern func(*byte))(failure_code)
+        m.on_gpu = false
+        prepare(m)
+        failure_code = open_session(m, filename, ptr(o.session))
+    check_status(m, failure_code)
     return o
 
-priv func abre_sesion(m: *Motor, archivo: &strview, sesion: **byte) -> *byte:
+priv func open_session(m: *Engine, filename: &strview, session: **byte) -> *byte:
     if @windows():
-        return (funcion(m, 7) as extern func(*byte, wstr, *byte, **byte) -> *byte)(m.env, wstr(archivo), m.opciones, sesion)
-    return (funcion(m, 7) as extern func(*byte, cstr, *byte, **byte) -> *byte)(m.env, cstr(archivo), m.opciones, sesion)
+        return (function_at(m, 7) as extern func(*byte, wstr, *byte, **byte) -> *byte)(m.env, wstr(filename), m.opts, session)
+    return (function_at(m, 7) as extern func(*byte, cstr, *byte, **byte) -> *byte)(m.env, cstr(filename), m.opts, session)
 
-priv func tensor_de(m: *Motor, datos: *byte, largo: i64, forma: &listview[i64], tipo: i32) -> *byte:
+priv func tensor_of(m: *Engine, data_buf: *byte, extent: i64, shape: &listview[i64], value_type: i32) -> *byte:
     v := 0 as *byte
-    copia := heap(forma)
-    defer free(copia)
-    bien(m, (funcion(m, 49) as extern func(*byte, *byte, i64, *i64, i64, i32, **byte) -> *byte)(m.memoria, datos, largo, ptr(copia[0]), copia.len, tipo, ptr(v)))
+    copy_data := heap(shape)
+    defer free(copy_data)
+    check_status(m, (function_at(m, 49) as extern func(*byte, *byte, i64, *i64, i64, i32, **byte) -> *byte)(m.memory, data_buf, extent, ptr(copy_data[0]), copy_data.len, value_type, ptr(v)))
     return v
 
-func tensor(m: *Motor, datos: &list[f32], forma: &listview[i64]) -> Tensor: # los datos tienen que seguir vivos
-    return Tensor{tensor_de(m, ptr(datos[0]) as *byte, datos.len * 4, forma, 1), ptr(datos[0]) as *byte, datos.len}
+func tensor(m: *Engine, data_buf: &list[f32], shape: &listview[i64]) -> Tensor: # Keep the backing data alive.
+    return Tensor{tensor_of(m, ptr(data_buf[0]) as *byte, data_buf.len * 4, shape, 1), ptr(data_buf[0]) as *byte, data_buf.len}
 
-func tensor(m: *Motor, datos: &list[i64], forma: &listview[i64]) -> Tensor:
-    return Tensor{tensor_de(m, ptr(datos[0]) as *byte, datos.len * 8, forma, 7), ptr(datos[0]) as *byte, datos.len}
+func tensor(m: *Engine, data_buf: &list[i64], shape: &listview[i64]) -> Tensor:
+    return Tensor{tensor_of(m, ptr(data_buf[0]) as *byte, data_buf.len * 8, shape, 7), ptr(data_buf[0]) as *byte, data_buf.len}
 
-func corre(o: Modelo, nombres: &listview[cstr], entradas: &listview[Tensor], salida: cstr) -> Tensor:
-    m := o.motor
-    valores: array[*byte, 8]
-    letras: array[cstr, 8]
-    for k in 0..entradas.len:
-        valores[k] = entradas[k].valor
-        letras[k] = nombres[k]
-    sale := salida
+func execute(o: Model, identifiers: &listview[cstr], inputs: &listview[Tensor], output_data: cstr) -> Tensor:
+    m := o.engine
+    values: array[*byte, 8]
+    input_names: array[cstr, 8]
+    for k in 0..inputs.len:
+        values[k] = inputs[k].val
+        input_names[k] = identifiers[k]
+    output_name := output_data
     t := Tensor{}
-    bien(m, (funcion(m, 9) as extern func(*byte, *byte, *cstr, **byte, i64, *cstr, i64, **byte) -> *byte)(o.sesion, 0 as *byte, ptr(letras[0]), ptr(valores[0]), entradas.len, ptr(sale), 1, ptr(t.valor)))
-    bien(m, (funcion(m, 51) as extern func(*byte, **byte) -> *byte)(t.valor, ptr(t.datos)))
+    check_status(m, (function_at(m, 9) as extern func(*byte, *byte, *cstr, **byte, i64, *cstr, i64, **byte) -> *byte)(o.session, 0 as *byte, ptr(input_names[0]), ptr(values[0]), inputs.len, ptr(output_name), 1, ptr(t.val)))
+    check_status(m, (function_at(m, 51) as extern func(*byte, **byte) -> *byte)(t.val, ptr(t.data_buf)))
     info := 0 as *byte
-    bien(m, (funcion(m, 65) as extern func(*byte, **byte) -> *byte)(t.valor, ptr(info)))
-    bien(m, (funcion(m, 64) as extern func(*byte, *i64) -> *byte)(info, ptr(t.total)))
-    (funcion(m, 99) as extern func(*byte))(info)
+    check_status(m, (function_at(m, 65) as extern func(*byte, **byte) -> *byte)(t.val, ptr(info)))
+    check_status(m, (function_at(m, 64) as extern func(*byte, *i64) -> *byte)(info, ptr(t.total)))
+    (function_at(m, 99) as extern func(*byte))(info)
     return t
 
-func suelta(m: *Motor, t: Tensor):
-    (funcion(m, 96) as extern func(*byte))(t.valor)
+func release(m: *Engine, t: Tensor):
+    (function_at(m, 96) as extern func(*byte))(t.val)

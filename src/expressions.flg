@@ -1,0 +1,197 @@
+# Compile expressions such as sin(x)/x + 2y once for repeated evaluation.
+use math
+
+type enum Op = Push|Variable|Add|Subtract|Multiply|Divide|Power|Negate|Call
+
+type Step:
+    op: Op
+    k: i64 # Variable or function index.
+    v: f64
+
+type Expression = &list[Step]
+
+type error ExpressionError:
+    message: &strview
+
+FUNCTIONS: array[&strview, 17] = ["sin", "cos", "tan", "exp", "ln", "log", "sqrt", "abs", "min", "max", "atan", "tanh", "floor", "sen", "raiz", "sigmoid", "relu"]
+
+priv type Parser:
+    content: &strview
+    k: i64
+    step_list: &list[Step]
+
+func expression(content: &strview) -> Expression|ExpressionError: # Variables are x (or t), y and z.
+    l := Parser{content, 0, heap([])}
+    try parse_sum(l)
+    skip_space(l)
+    if l.k < content.len:
+        return ExpressionError{tr("Cannot parse '","no entiendo '") + content[l.k:] + tr("' in expression '","' en la cuenta '") + content + "'"}
+    return l.step_list
+
+priv func skip_space(l: *Parser):
+    while l.k < l.content.len and l.content[l.k] == ' ':
+        l.k += 1
+
+priv func accept_char(l: *Parser, c: byte) -> bool:
+    skip_space(l)
+    if l.k < l.content.len and l.content[l.k] == c:
+        l.k += 1
+        return true
+    return false
+
+priv func parse_sum(l: *Parser) -> ExpressionError?:
+    try product(l)
+    while true:
+        if accept_char(l, '+'):
+            try product(l)
+            append(l.step_list, Step{Add, 0, 0.0})
+        elif accept_char(l, '-'):
+            try product(l)
+            append(l.step_list, Step{Subtract, 0, 0.0})
+        else:
+            return null
+
+priv func starts_factor(l: *Parser) -> bool:
+    skip_space(l)
+    if l.k >= l.content.len:
+        return false
+    c := l.content[l.k]
+    return c == '(' or c >= 'a' and c <= 'z' or c >= '0' and c <= '9' or c == '.'
+
+priv func product(l: *Parser) -> ExpressionError?:
+    try signed_term(l)
+    while true:
+        if accept_char(l, '*'):
+            try signed_term(l)
+            append(l.step_list, Step{Multiply, 0, 0.0})
+        elif accept_char(l, '/'):
+            try signed_term(l)
+            append(l.step_list, Step{Divide, 0, 0.0})
+        elif starts_factor(l): # Implicit multiplication in 2x and 3(x+1).
+            try parse_power(l)
+            append(l.step_list, Step{Multiply, 0, 0.0})
+        else:
+            return null
+
+priv func signed_term(l: *Parser) -> ExpressionError?:
+    if accept_char(l, '-'):
+        try signed_term(l)
+        append(l.step_list, Step{Negate, 0, 0.0})
+        return null
+    return parse_power(l)
+
+priv func parse_power(l: *Parser) -> ExpressionError?:
+    try atom(l)
+    if accept_char(l, '^'):
+        try signed_term(l)
+        append(l.step_list, Step{Power, 0, 0.0})
+    return null
+
+priv func atom(l: *Parser) -> ExpressionError?:
+    skip_space(l)
+    if accept_char(l, '('):
+        try parse_sum(l)
+        if not accept_char(l, ')'):
+            return ExpressionError{tr("Missing closing parenthesis in '","falta cerrar un parentesis en '") + l.content + "'"}
+        return null
+    start_value := l.k
+    while l.k < l.content.len and (l.content[l.k] >= '0' and l.content[l.k] <= '9' or l.content[l.k] == '.'):
+        l.k += 1
+    if l.k > start_value:
+        append(l.step_list, Step{Push, 0, parse_float(l.content[start_value:l.k]) ifnull 0.0})
+        return null
+    while l.k < l.content.len and l.content[l.k] >= 'a' and l.content[l.k] <= 'z':
+        l.k += 1
+    word_text := l.content[start_value:l.k]
+    f := find(ptr(FUNCTIONS), canonical("math",word_text))
+    if f is i64:
+        if not accept_char(l, '('):
+            return ExpressionError{tr("Expected a parenthesis after ","despues de ") + word_text + tr(" in '"," va un parentesis, en '") + l.content + "'"}
+        try parse_sum(l)
+        if accept_char(l, ','):
+            try parse_sum(l)
+        elif word_text == "min" or word_text == "max":
+            return ExpressionError{word_text + tr(" takes two values in '"," lleva dos valores, en '") + l.content + "'"}
+        if not accept_char(l, ')'):
+            return ExpressionError{tr("Missing closing parenthesis in '","falta cerrar un parentesis en '") + l.content + "'"}
+        append(l.step_list, Step{Call, f, 0.0})
+        return null
+    if word_text == "pi":
+        append(l.step_list, Step{Push, 0, 3.141592653589793})
+        return null
+    if word_text == "e":
+        append(l.step_list, Step{Push, 0, 2.718281828459045})
+        return null
+    if word_text.len == 0:
+        return ExpressionError{tr("Missing operand in '","falta algo en '") + l.content + "'"}
+    for c in word_text as &bytesview: # Treat xy as x times y.
+        k := 0 if c == 'x' or c == 't' or c == 'u' else 1 if c == 'y' or c == 'v' else 2 if c == 'z' else -1
+        if k < 0:
+            return ExpressionError{tr("Unknown '","no conozco '") + word_text + tr("' in '","' en '") + l.content + "'"}
+        append(l.step_list, Step{Variable, k, 0.0})
+    for k in 1..word_text.len:
+        append(l.step_list, Step{Multiply, 0, 0.0})
+    return null
+
+func evaluate(c: Expression, x: f64, y: f64 = 0.0, z: f64 = 0.0) -> f64:
+    s: array[f64, 32]
+    n := 0
+    for p in c:
+        switch p.op:
+        case Push:
+            s[n] = p.v
+            n += 1
+        case Variable:
+            s[n] = x if p.k == 0 else y if p.k == 1 else z
+            n += 1
+        case Negate:
+            s[n - 1] = -s[n - 1]
+        case Call:
+            a := s[n - 1]
+            switch p.k:
+            case 0, 13:
+                s[n - 1] = sin(a)
+            case 1:
+                s[n - 1] = cos(a)
+            case 2:
+                s[n - 1] = tan(a)
+            case 3:
+                s[n - 1] = exp(a)
+            case 4:
+                s[n - 1] = log(a)
+            case 5:
+                s[n - 1] = log10(a)
+            case 6, 14:
+                s[n - 1] = sqrt(a)
+            case 7:
+                s[n - 1] = abs(a)
+            case 8:
+                n -= 1
+                s[n - 1] = min(s[n - 1], a)
+            case 9:
+                n -= 1
+                s[n - 1] = max(s[n - 1], a)
+            case 10:
+                s[n - 1] = atan(a)
+            case 11:
+                s[n - 1] = 1.0 - 2.0 / (1.0 + exp(2.0 * a))
+            case 12:
+                s[n - 1] = floor(a)
+            case 15:
+                s[n - 1] = 1.0 / (1.0 + exp(-a))
+            case:
+                s[n - 1] = max(a, 0.0)
+        case:
+            n -= 1
+            a := s[n - 1]
+            b := s[n]
+            s[n - 1] = a + b if p.op is Add else a - b if p.op is Subtract else a * b if p.op is Multiply else a / b if p.op is Divide else a * a if b == 2.0 else pow(a, b)
+    return s[0]
+
+func test_expressions():
+    c := trust expression("2x^2 - 3(x+1)y/2 + sin(0) + max(x, y)")
+    assert abs(evaluate(c, 2.0, 4.0) - (8.0 - 18.0 + 4.0)) < 1e-9
+    assert abs(evaluate(trust expression("-x^2"), 3.0) + 9.0) < 1e-9
+    assert abs(evaluate(trust expression("e^(-xy)"), 1.0, 1.0) - 0.36787944117) < 1e-9
+    assert expression("2+") is ExpressionError
+    assert expression("foo(2)") is ExpressionError

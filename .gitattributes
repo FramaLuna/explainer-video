@@ -3,5 +3,5 @@
 *.jpg binary
 *.webp binary
 *.ttf binary
-src/prueba/python/datos.* -text
-src/prueba/python/cuarto.py -text
+tests/es/python/datos.* -text
+tests/es/python/cuarto.py -text

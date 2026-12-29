@@ -1,0 +1,284 @@
+# Build in place of main.flg. Run from the repository root.
+# Generate plates by default or pass the benchmark option for timing.
+use math
+use fs
+use os
+use image
+use typeface
+
+func abort_with_error(s: &strview) -> never:
+    panic(s)
+
+priv func fonts2(e: *SceneGraph):
+    for identifier in ["SourceSansPro-Regular.ttf","CascadiaMono.ttf","SourceSansPro-SemiBold.ttf"]:
+        data_buf := read_file("src/fonts/"+identifier)
+        if data_buf is FsError:
+            panic(identifier)
+        f := decode_font(data_buf)
+        if f is FontError:
+            panic(identifier)
+        append(e.fonts,f)
+
+priv func png2(l: *Canvas, identifier: &strview, x: i64 = 0, y: i64 = 0, zoom: i64 = 1):
+    w := l.w if zoom == 1 else 960
+    h := l.h if zoom == 1 else 600
+    pix := filled(w*h*4,u8(255))
+    for j in 0..h:
+        for i in 0..w:
+            c := l.surface_pixels[(y+j/zoom)*l.w+x+i/zoom]
+            k := 4*(j*w+i)
+            pix[k] = u8((c>>16) and 255)
+            pix[k+1] = u8((c>>8) and 255)
+            pix[k+2] = u8(c and 255)
+    _ = write_file("salida/painter/"+identifier+".png",encode_png(Image{i32(w),i32(h),pix}))
+    free(pix)
+
+priv func background2(c: u32) -> Style2:
+    return Style2{background=Paint2{color=c}}
+
+priv func title2(p: *Brush,e: *SceneGraph, x: f32,y: f32,s: &strview):
+    _ = text2(p,e,x,y,s,30,2,0,background2(0xffb4acbf))
+
+priv func plate2(p: *Brush, e: *SceneGraph):
+    l := p.painter.canvas
+    clear_canvas(l)
+    colors: array[u32,3] = [0xff3b82f6,0xff14b8a6,0xffffe9b0]
+    ink := Paint2{colors=ptr(colors),degrees=26}
+    s := begin2(p)
+    rect2(s,0,0,1920,1080)
+    _ = paint2(p,s,Style2{background=Paint2{colors=ptr([0xff121116,0xff252337]),degrees=25}})
+    title2(p,e,90,74,"01    Curves and length")
+    title2(p,e,715,74,"02    Clipping and opacity")
+    title2(p,e,1320,74,"03    Text and formula")
+    s = begin2(p)
+    assert svg2(s,"M90 310 c120-420 250 230 360-80 s140-50 165 62")
+    a := line2(0xff484561,6)
+    _ = paint2(p,s,a)
+    a.border = ink
+    a.width_px = 8
+    a.stroke = 0.87
+    a.arrow = true
+    a.glow = 14
+    _ = paint2(p,s,a)
+    s = begin2(p)
+    assert svg2(s,"M90 405q65-105 130 0t130 0T480 405 Q545 300 610 405")
+    a = line2(THREAD,6)
+    a.dash = 17
+    _ = paint2(p,s,a)
+    s = begin2(p)
+    assert svg2(s,"M740 165 h430 v265 h-430z M945 207 a90 90 0 1 0 0 180 A90 90 0 1 0 945 207z")
+    _ = clip2(p,s)
+    save2(p,0.62)
+    for i in 0..4:
+        s = begin2(p)
+        arc2(s,760+130*f32(i),290,142,190)
+        _ = paint2(p,s,background2(CACHE))
+    _ = restore2(p)
+    _ = restore2(p)
+    s = begin2(p)
+    arc2(s,945,297,72,72,-90,158,true)
+    _ = paint2(p,s,Style2{background=Paint2{colors=ptr([0xffffe9b0,DATA,0xffdf3657]),radial=true},shadow=24})
+    s = begin2(p)
+    arc2(s,1575,445,236,252,202,338)
+    _ = text2(p,e,0,0,"Light follows the curve",46,2,0.5,Style2{background=ink},s)
+    f := "\\frac{1}{\\sqrt{2\\pi}}e^{-x^2/2}"
+    err := typeset(ptr([f]),"salida/painter/tex")
+    if err is TexError:
+        panic(err.message)
+    _ = formula2(p,e,1575,355,formula_of(f,"salida/painter/tex"),62)
+    title2(p,e,90,555,"04    Path interpolation")
+    one := Path2{}
+    two := Path2{}
+    assert svg2(ptr(one),"M0-99 L94-31 58 80 -58 80 -94-31Z")
+    assert svg2(ptr(two),"M80 80 V-80 H-80 V80 Z")
+    for i in 0..5:
+        s = begin2(p)
+        morph2(s,ptr(one),ptr(two),f32(i)/4)
+        for j in 0..s.pts.len:
+            s.pts[j].x += 182+228*f32(i)
+            s.pts[j].y += 758
+        _ = paint2(p,s,Style2{background=ink,shadow=20})
+        _ = text2(p,e,182+228*f32(i),926,""+(25*i)+" %",26,1)
+    free2(ptr(one))
+    free2(ptr(two))
+    title2(p,e,1320,555,"05    Matrix and blur")
+    save2(p)
+    translate2(p,1575,765)
+    rotate2(p,-14)
+    scale2(p,1.15,1.05)
+    save2(p,0.9,22)
+    s = begin2(p)
+    rect2(s,-180,-66,360,132,30)
+    _ = paint2(p,s,Style2{background=ink})
+    _ = restore2(p)
+    _ = text2(p,e,0,0,"Optics",86,2,0.5,Style2{background=Paint2{color=0xff131426},border=Paint2{color=INK},width_px=2})
+    _ = restore2(p)
+    png2(l,"shapes")
+    png2(l,"border",442,148,5)
+
+priv func data2(p: *Brush,e: *SceneGraph, v: &listview[f32]):
+    l := p.painter.canvas
+    clear_canvas(l)
+    title2(p,e,80,70,"01    Cells and column progress")
+    title2(p,e,990,70,"02    Bilinear interpolation")
+    z := Map2{data_buf=v,nx=1000,ny=1000,minimum=-1,maximum=1,end_value=862.5}
+    _ = heatmap2(p,80,120,850,350,z)
+    z.ease = true
+    z.end_value = 1000
+    _ = heatmap2(p,990,120,850,350,z)
+    z = Map2{data_buf=ptr([0.1,0.3,0.5,0.7,0.9,0.8,0.6,0.4,0.2,0.0,0.3,0.5,0.7,0.9,1.0]),nx=5,ny=3,end_value=4.65,decimals=1}
+    _ = heatmap2(p,80,530,850,280,z,e)
+    photo := read_file("tests/es/foto.png")
+    if photo is FsError:
+        panic("photo")
+    im := decode_png(photo)
+    if im is ImageError:
+        panic("png")
+    t := texture2(im)
+    save2(p)
+    translate2(p,1410.3,760.8)
+    rotate2(p,9)
+    _ = image2(p,-270,-175,540,350,ptr(t),Style2{shadow=24})
+    _ = restore2(p)
+    free_texture(ptr(t))
+    v2: &list[Vec2] = heap([])
+    seg: &list[Segment] = heap([])
+    for i in 0..2000:
+        x := 80+f32(i)*0.42
+        y := 930+48*sin(x*0.03)
+        append(v2,Vec2{x,y+25*sin(x*1.2)})
+        append(seg,Segment{Vec2{x,y+50},Vec2{x+0.5,y+59}})
+    _ = points2(p,v2,1.6,background2(CACHE))
+    _ = segments2(p,seg,line2(THREAD,0.7))
+    png2(l,"data")
+
+priv func frame2(p: *Brush,e: *SceneGraph,mode_id: i64,v: &listview[f32],phase: f32):
+    clear_canvas(p.painter.canvas)
+    if mode_id == 4:
+        _ = heatmap2(p,460.2,40.4,985.6,965.6,Map2{data_buf=v,nx=1000,ny=1000,ease=true,end_value=900+phase,minimum=-1,maximum=1})
+        return
+    if mode_id >= 2:
+        _ = heatmap2(p,460,40,1000,1000,Map2{data_buf=v,nx=1000,ny=1000,ease=mode_id == 3,minimum=-1,maximum=1})
+        return
+    for i in 0..200:
+        x := 68+94*f32(i%20)+phase
+        y := 55+96*f32(i/20)
+        s := begin2(p)
+        a := background2(CACHE)
+        if i%2 == 0:
+            arc2(s,x,y,24,24)
+        else:
+            rect2(s,x-30,y-21,60,42,7)
+            a = background2(DATA)
+        if i%40 == 0 and mode_id == 1:
+            a.glow = 16
+        _ = paint2(p,s,a)
+    for i in 0..20:
+        _ = text2(p,e,68+94*f32(i)+phase,1010,"Light "+i,26,0)
+
+func main():
+    e := SceneGraph{}
+    fonts2(ptr(e))
+    p := brush2(painter(1080,BACKGROUND))
+    defer free_brush(p)
+    data_buf := filled(1000000,f32(0))
+    for i in 0..data_buf.len:
+        x := f32(i%1000)-500
+        y := f32(i/1000)-500
+        data_buf[i] = sin(sqrt(x*x+y*y)*0.055)*cos(x*0.014)
+    if args().len == 1:
+        verify2(p)
+        plate2(p,ptr(e))
+        data2(p,ptr(e),data_buf)
+        samples2(p,ptr(e))
+        return
+    # 0 reference, 1 glow, 2 and 3 unscaled maps, 4 bilinear resampling.
+    for mode_id in 0..5:
+        for i in 0..8:
+            frame2(p,ptr(e),mode_id,data_buf,f32(i)*0.1)
+        for iteration in 0..3:
+            t := clock()
+            for i in 0..40:
+                frame2(p,ptr(e),mode_id,data_buf,f32(i)*0.1)
+            print(mode_id,"  ",fixed((clock()-t)*25,3)," ms")
+
+priv func verify2(p: *Brush):
+    l := p.painter.canvas
+    save2(p,0.5)
+    for i in 0..2:
+        s := begin2(p)
+        rect2(s,10+20*f32(i),10,40,40)
+        _ = paint2(p,s,background2(CACHE))
+    c := restore2(p)
+    assert c == Box{10,10,70,50}
+    assert l.surface_pixels[20*l.w+15] == l.surface_pixels[20*l.w+35]
+    assert l.surface_pixels[20*l.w+15] == blend_factor(BACKGROUND,CACHE,128)
+    s := begin2(p)
+    assert svg2(s,"m10 10 30 0 0 30 -30 0z M15 15 v20 h20 V15 H15Z")
+    _ = clip2(p,s)
+    s = begin2(p)
+    rect2(s,-5,-5,80,80)
+    _ = paint2(p,s,background2(DATA))
+    _ = restore2(p)
+    assert l.surface_pixels[20*l.w+12] == DATA and l.surface_pixels[20*l.w+20] != DATA
+    assert p.level == 0 and p.stack.len == 0
+    s = begin2(p)
+    assert svg2(s,"M1e2 1e2 l-2.5.5 C0 0 10 10 30 30 S12 15 17 19 a10 10 45 0110 20 Z")
+    assert not svg2(s,"M0 0 L12 !")
+    s = begin2(p)
+    assert svg2(s,"M50 50 L150 50 M250 50 L350 50")
+    e := line2(INK,4)
+    e.tip = 0
+    e.stroke = 0.75
+    c = paint2(p,s,e)
+    assert c.x1 == 300
+    assert l.surface_pixels[50*l.w+280] == INK and l.surface_pixels[50*l.w+310] == BACKGROUND
+    z := Map2{data_buf=ptr([0.0,1.0]),nx=2,ny=1,end_value=1.5}
+    c = heatmap2(p,400.25,100,600,180,z)
+    assert c.x1 == 851 and l.surface_pixels[110*l.w+851] == BACKGROUND
+    assert l.surface_pixels[110*l.w+850] == blend_factor(BACKGROUND,0xffffe9b0,64)
+
+priv func samples2(p: *Brush,e: *SceneGraph):
+    l := p.painter.canvas
+    clear_canvas(l)
+    title2(p,e,80,72,"Joins and caps")
+    for i in 0..3:
+        x := 105+310*f32(i)
+        s := begin2(p)
+        path2(s,ptr([Vec2{x,350},Vec2{x+115,170},Vec2{x+220,350}]))
+        a := line2(THREAD,45)
+        a.union = i
+        a.tip = 3 if i == 2 else i
+        _ = paint2(p,s,a)
+    title2(p,e,1030,72,"Smooth curve and partial stroke")
+    s := begin2(p)
+    path2(s,ptr([Vec2{1030,220},Vec2{1230,350},Vec2{1420,135},Vec2{1610,280},Vec2{1820,155}]),false,true)
+    a := line2(CACHE,10)
+    a.stroke = 0.93
+    a.arrow = true
+    _ = paint2(p,s,a)
+    title2(p,e,80,500,"Image as paint")
+    # Fall back to the bundled PNG if the optional JPEG is missing.
+    data_buf := read_file("salida/painter/foto.jpg")
+    jpg := data_buf is &bytes
+    if data_buf is FsError:
+        data_buf = read_file("tests/es/foto.png")
+    if data_buf is FsError:
+        panic("photo")
+    im := decode_jpg(data_buf) if jpg else decode_png(data_buf)
+    if im is ImageError:
+        panic("image")
+    t := texture2(im)
+    s = begin2(p)
+    arc2(s,510,765,415,219)
+    _ = paint2(p,s,Style2{background=Paint2{bitmap=ptr(t),transform=Affine2{1.0/830,0,0,1.0/438,-95.0/830,-546.0/438}},border=Paint2{color=THREAD},width_px=3})
+    title2(p,e,1030,500,"Rotation and downsampling")
+    for i in 0..4:
+        save2(p)
+        translate2(p,1200+400*f32(i%2),664+245*f32(i/2))
+        rotate2(p,-12+8*f32(i))
+        _ = image2(p,-165,-91,330,182,ptr(t))
+        _ = restore2(p)
+    free_texture(ptr(t))
+    png2(l,"samples")
+    png2(l,"union",335,245,4)

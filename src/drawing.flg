@@ -1,0 +1,197 @@
+# Register each native in register_drawing with its signature and trailing defaults.
+# Context managers receive leaving=false on entry and leaving=true with no arguments on exit.
+# During drawing, data_buf points to a DrawingFrame. Call user functions through call_py.
+
+use math
+
+type DrawingText:
+    content: &strview
+    box: Box
+    size_hint: f32
+    filename: &strview
+    line_number: i64
+
+type DrawingResult:
+    subparts: &list[Box] = heap([])
+    box: Box
+    group_names: &map[&str, Box]
+    texts: &list[DrawingText]
+    error: &strview = ""
+
+priv type DrawingState:
+    transform: Affine2
+    unit_size: f32
+    opacity: f32 = 1
+    group_name: &strview = ""
+    box: Box
+
+type DrawingFrame:
+    brush: *Brush
+    graph: *SceneGraph
+    viewport_box: Box # Coordinates in 1080p pixels.
+    validate: bool
+    stack: &list[DrawingState]
+    opacity: f32 = 1
+    output_data: DrawingResult
+    three: *Layer3
+    dimmed: &listview[(&strview,f32)] = []
+
+func register_drawing(p: *Program):
+    builtins_py(p)
+    register_2d(p)
+    register_3d(p)
+    register_native(p,"group name",context_py,true)
+    for sig in ["rgb r g b","mix a b t","ramp t colors","smooth t","phase t a b","lerp a b t","sway t","spring t","bounce t"]:
+        register_native(p,sig,animate_py)
+    register_native(p,"view x0 x1 y0 y1",draw_shape)
+    register_native(p,"px distance minimum",draw_shape,false,none_py())
+
+func load_drawing(a: *Arena, filename: &strview, library_dir: &strview = "") -> (*Program, &strview):
+    p := new_program(a,library_dir)
+    register_drawing(p)
+    error := prepare_py(p,filename)
+    return {p,error}
+
+# Reuse one brush per thread. Output boxes use device pixels.
+# Results last until clear(a). The program owns a separate arena.
+func draw_frame(p: *Program, a: *Arena, brush: *Brush, graph: *SceneGraph, time_s: f64, identifiers: &listview[&strview] = [], values: &listview[PyValue] = [], viewport_box: Box = Box{0,0,1920,1080}, validate: bool = false, opacity: f32 = 1, dimmed: &listview[(&strview,f32)] = []) -> DrawingResult:
+    with scratch():
+        d := DrawingFrame{opacity=opacity,dimmed=dimmed,brush=brush,graph=graph,viewport_box=viewport_box,validate=validate,stack=arena(a,[]),output_data=DrawingResult{subparts=arena(a,[]),group_names=arena(a,{}),texts=arena(a,[])}}
+        m := VM{p=p,mem=a,data_buf=ptr(d) as *byte,time_s=time_s,filename=p.functions[0].filename}
+        brush.box = Box{}
+        view_py(m,ptr(d),0,f32(viewport_box.x1-viewport_box.x0),0,f32(viewport_box.y1-viewport_box.y0))
+        _ = call_py(m,p.entry_value,values,identifiers)
+        prior := d.output_data.box
+        d.output_data.box = Box{}
+        flush_3d(m)
+        if d.validate and not empty(d.output_data.box):
+            append(d.output_data.subparts,d.output_data.box)
+        d.output_data.box = union_box(prior,d.output_data.box)
+        d.output_data.error = m.error
+        return d.output_data
+
+func check_drawing(p: *Program, a: *Arena, graph: *SceneGraph, time_s: f64, identifiers: &listview[&strview] = [], values: &listview[PyValue] = [], viewport_box: Box = Box{0,0,1920,1080}) -> DrawingResult:
+    brush_ptr := Painter{base=1,k=1,cx=960,cy=540,stored=arena(a,{})}
+    pl := Brush{painter=ptr(brush_ptr),path_data=Path2{pts=arena(a,[]),subparts=arena(a,[])}}
+    return draw_frame(p,a,pl,graph,time_s,identifiers,values,viewport_box,true)
+
+priv func view_py(m: *VM, d: *DrawingFrame, x0: f32, x1: f32, y0: f32, y1: f32):
+    p := d.brush.painter
+    h := d.viewport_box
+    if x1 <= x0 or y1 <= y0 or empty(h):
+        _ = fail_py(m, tr("view requires x0 < x1 and y0 < y1", "vista necesita mínimos menores que los máximos"))
+        return
+    k := min(f32(h.x1-h.x0)/(x1-x0),f32(h.y1-h.y0)/(y1-y0))*p.k
+    x := px(p,f32(h.x0+h.x1)*0.5)-k*(x1+x0)*0.5
+    y := py(p,f32(h.y0+h.y1)*0.5)+k*(y1+y0)*0.5
+    d.brush.m = Affine2{k,0,0,-k,x,y}
+    d.brush.unit_size = k
+
+func touch_py(d: *DrawingFrame, c: Box):
+    if d.validate and not empty(c):
+        append(d.output_data.subparts,c)
+    d.output_data.box = union_box(d.output_data.box,c)
+    for i in 0..d.stack.len:
+        if d.stack[i].group_name != "":
+            d.stack[i].box = union_box(d.stack[i].box,c)
+
+func data_py(m: *VM, v: PyValue) -> f32:
+    x := real_py(m,v)
+    if not (abs(x) <= 1e12):
+        _ = fail_py(m, tr("coordinate out of range", "coordenada fuera de rango"))
+        return 0
+    return f32(x)
+
+priv func context_py(m: *VM, s: &strview, a: &listview[PyValue], leaving: bool) -> PyValue:
+    if m.prepare:
+        return fail_py(m, tr("use " + s + " inside draw", "usá " + local_word("drawing",s) + " dentro de dibuja"))
+    d := m.data_buf as *DrawingFrame
+    p := d.brush
+    if leaving:
+        t := d.stack[d.stack.len-1]
+        _ = pop(d.stack)
+        p.m = t.transform
+        p.unit_size = t.unit_size
+        d.opacity = t.opacity
+        if t.group_name != "":
+            prior_value := d.output_data.group_names[t.group_name] ifnull Box{}
+            d.output_data.group_names[t.group_name] = union_box(prior_value,t.box)
+        return none_py()
+    t := DrawingState{transform=p.m,unit_size=p.unit_size,opacity=d.opacity}
+    t.group_name = string_py(m,a[0])
+    for pair_id in d.dimmed:
+        if pair_id.0 == t.group_name:
+            d.opacity *= pair_id.1
+    if m.error == "":
+        append(d.stack,t)
+    return none_py()
+
+func color_py(m: *VM, x: PyValue) -> u32:
+    if x.value_type == PyColor:
+        return u32(x.n)
+    if x.value_type == PyNone:
+        return 0
+    s := string_py(m,x)
+    c := named_color(s)
+    if c is u32:
+        return c
+    _ = fail_py(m, tr("unknown color '" + s + "', use orange, green, blue or #rrggbb", "color desconocido '" + s + "'; usá naranja, verde, azul o #rrggbb"))
+    return INK
+
+priv func lerp_py(m: *VM, a: PyValue, b: PyValue, t: f64, level: i64 = 0) -> PyValue:
+    if is_list_py(a) and is_list_py(b):
+        if a.obj.v.len != b.obj.v.len or level > 32 or not reserve_py(m,a.obj.v.len):
+            return fail_py(m, tr("lerp requires two lists of equal length without cycles", "entre necesita dos listas de igual largo y sin ciclos"))
+        v := list_py(m.mem,m.prepare,a.value_type)
+        for i,x in a.obj.v:
+            if m.error != "":
+                break
+            append(v.obj.v,lerp_py(m,x,b.obj.v[i],t,level+1))
+        return v
+    return number_py(real_py(m,a)*(1.0-t)+real_py(m,b)*t)
+
+priv func animate_py(m: *VM, s: &strview, a: &listview[PyValue], leaving: bool) -> PyValue:
+    if s == "lerp":
+        return lerp_py(m,a[0],a[1],real_py(m,a[2]))
+    if s == "mix":
+        return PyValue{PyColor,f64(blend_colors(color_py(m,a[0]),color_py(m,a[1]),data_py(m,a[2])))}
+    if s == "rgb":
+        c: u32 = 255
+        for v in a:
+            c = (c << 8) or u32(clamp(real_py(m,v),0.0,255.0)+0.5)
+        return PyValue{PyColor,f64(c)}
+    x := real_py(m,a[0])
+    t := clamp(x,0.0,1.0)
+    if s == "ramp":
+        if not is_list_py(a[1]) or a[1].obj.v.len == 0:
+            return fail_py(m, tr("ramp requires a list of colors", "rampa necesita una lista de colores"))
+        v := a[1].obj.v
+        u := t*f64(v.len-1)
+        i := i64(u)
+        return PyValue{PyColor,f64(blend_colors(color_py(m,v[i]),color_py(m,v[min(i+1,v.len-1)]),f32(u-f64(i))))}
+    if s == "phase":
+        initial := real_py(m,a[1])
+        final_state := real_py(m,a[2])
+        if initial == final_state:
+            return number_py(1.0 if x >= final_state else 0.0)
+        return number_py(ease(clamp((x-initial)/(final_state-initial),0.0,1.0)))
+    if s == "sway":
+        return number_py(0.5-0.5*cos(6.283185307179586*x))
+    if s == "spring":
+        return number_py(1.0-exp(-6.0*t)*cos(12.0*t) if t < 1.0 else 1.0)
+    if s == "bounce":
+        return number_py(1.0-abs(cos(10.995574287564276*t))*(1.0-t))
+    return number_py(ease(t))
+
+priv func draw_shape(m: *VM, identifier: &strview, a: &listview[PyValue], leaving: bool) -> PyValue:
+    if m.prepare:
+        return fail_py(m, tr("use " + identifier + " inside draw", "poné " + local_word("drawing",identifier) + " dentro de dibuja"))
+    d := m.data_buf as *DrawingFrame
+    p := d.brush
+    if identifier == "view":
+        view_py(m,d,data_py(m,a[0]),data_py(m,a[1]),data_py(m,a[2]),data_py(m,a[3]))
+        return none_py()
+    if identifier == "px":
+        px := f64(data_py(m,a[0])*hypot(p.m.a,p.m.b)/p.painter.k)
+        return number_py(px if a[1].value_type == PyNone else max(px,real_py(m,a[1])))
+    return none_py()

@@ -1,0 +1,87 @@
+# Build with the engine sources in place of main.flg.
+use image
+use fs
+use os
+use typeface
+
+func abort_with_error(s: &strview) -> never:
+    eprint(s)
+    exit(1)
+
+func main():
+    if args().len < 4:
+        abort_with_error("Usage: drawing file.py output.png time [name value ...]")
+    shared_mem: Arena
+    defer free(shared_mem)
+    p, error := load_drawing(shared_mem,args()[1],"library")
+    if error != "":
+        abort_with_error(error)
+    e := SceneGraph{}
+    for identifier in ["SourceSansPro-Regular.ttf","CascadiaMono.ttf","SourceSansPro-SemiBold.ttf"]:
+        data_buf := read_file("src/fonts/"+identifier)
+        if data_buf is FsError:
+            abort_with_error(identifier)
+        f := decode_font(data_buf)
+        if f is FontError:
+            abort_with_error(identifier)
+        append(e.fonts,f)
+    identifiers: &list[&strview] = arena(shared_mem,[])
+    values: &list[PyValue] = arena(shared_mem,[])
+    i := 4
+    while i+1 < args().len:
+        append(identifiers,args()[i])
+        s := args()[i+1]
+        v := parse_float(s)
+        if find(s,",") is i64:
+            l := list_py(shared_mem)
+            for t in split(s,","):
+                append(l.obj.v,number_py(parse_float(t) ifnull 0.0))
+            append(values,l)
+        else:
+            append(values,number_py(v) if v is f64 else string_value(shared_mem,s))
+        i += 2
+    time_s := parse_float(args()[3]) ifnull 0.0
+    a: Arena
+    defer free(a)
+    rev := check_drawing(p,a,e,time_s,identifiers,values)
+    if rev.error != "":
+        abort_with_error(rev.error)
+    print("validation ",rev.texts," groups ",rev.group_names)
+    if args()[2] == "banco":
+        brush_ptr := painter(1080,BACKGROUND)
+        brush := brush2(brush_ptr)
+        for j,n in [3,30,30,30]:
+            t := clock()
+            checking := j == 2
+            for k in 0..n:
+                clear(a)
+                if not checking:
+                    clear_canvas(brush_ptr.canvas)
+                r := check_drawing(p,a,e,time_s,identifiers,values) if checking else draw_frame(p,a,brush,e,time_s,identifiers,values)
+                if r.error != "" or empty(r.box):
+                    abort_with_error("empty frame " + r.error)
+            print("validation " if checking else "rendering ",fixed(1000.0*(clock()-t)/f64(n),3)," ms/frame")
+        return
+    brush_ptr := painter(540,BACKGROUND)
+    pl := brush2(brush_ptr)
+    l := brush_ptr.canvas
+    clear_canvas(l)
+    res := draw_frame(p,a,pl,e,time_s,identifiers,values)
+    if res.error != "":
+        abort_with_error(res.error)
+    if res.texts.len != rev.texts.len or res.group_names.len != rev.group_names.len or empty(res.box):
+        abort_with_error("Validation and rendering differ")
+    for group_name in rev.group_names:
+        identifier := group_name.key
+        c := group_name.value
+        q := res.group_names[identifier] ifnull Box{}
+        if empty(q) or abs(q.x0*2-c.x0) > 4 or abs(q.y0*2-c.y0) > 4 or abs(q.x1*2-c.x1) > 4 or abs(q.y1*2-c.y1) > 4:
+            eprint("Warning: estimated bounds differ for ",identifier)
+    print("rendering ",res.box," groups ",res.group_names)
+    pix := filled(l.w*l.h*4,u8(255))
+    for j,c in l.surface_pixels:
+        pix[j*4] = u8((c>>16) and 255)
+        pix[j*4+1] = u8((c>>8) and 255)
+        pix[j*4+2] = u8(c and 255)
+    if write_file(args()[2],encode_png(Image{i32(l.w),i32(l.h),pix})) is FsError:
+        abort_with_error("Could not save PNG")

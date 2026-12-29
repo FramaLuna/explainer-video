@@ -1,4 +1,4 @@
-# El MP4 en Windows: Media Foundation usa el codificador de la placa y arma el archivo.
+# Media Foundation uses the hardware encoder and muxes the MP4.
 use win32
 use os
 
@@ -26,8 +26,8 @@ where @windows():
     priv BYTES_PER_SECOND: GUID = GUID{0x1aab75c8, 0xcfef, 0x451c, [0xab, 0x95, 0xac, 0x03, 0x4b, 0x8e, 0x17, 0x31]}
     priv BLOCK: GUID = GUID{0x322de230, 0x9eeb, 0x43bd, [0xab, 0x7a, 0xff, 0x41, 0x22, 0x51, 0x54, 0x1d]}
     priv HARDWARE: GUID = GUID{0xa634a91c, 0x822b, 0x41b9, [0xa4, 0x94, 0x4d, 0xe4, 0x64, 0x36, 0x12, 0xb0]}
-    priv SIN_FRENO: GUID = GUID{0x08b845d8, 0x2b74, 0x4afe, [0x9d, 0x53, 0xbe, 0x16, 0xd2, 0xd5, 0xae, 0x4f]}
-    # del codificador
+    priv UNTHROTTLED: GUID = GUID{0x08b845d8, 0x2b74, 0x4afe, [0x9d, 0x53, 0xbe, 0x16, 0xd2, 0xd5, 0xae, 0x4f]}
+    # Encoder settings.
     priv RATE_CONTROL: GUID = GUID{0x1c0608e9, 0x370c, 0x4710, [0x8a, 0x58, 0xcb, 0x61, 0x81, 0xc4, 0x24, 0x23]}
     priv QUALITY: GUID = GUID{0xfcbf57a3, 0x7ea5, 0x4b0c, [0x96, 0x44, 0x69, 0xb4, 0x0c, 0x39, 0xc3, 0x91]}
     priv GOP_SIZE: GUID = GUID{0x95f31b26, 0x95a4, 0x41aa, [0x93, 0x03, 0x24, 0x6a, 0x7f, 0xc6, 0xee, 0xf1]}
@@ -46,143 +46,143 @@ where @windows():
     priv extern "mfreadwrite":
         func MFCreateSinkWriterFromURL(url: wstr, stream: *byte, attributes: *byte, into: **byte) -> i32
 
-    priv func metodo(object: *byte, k: i64) -> *byte:
+    priv func method(object: *byte, k: i64) -> *byte:
         return (((object as **byte).* + 8 * k) as **byte).*
 
-    priv func suelta(object: *byte):
+    priv func release(object: *byte):
         if object as u64 != 0:
-            _ = (metodo(object, 2) as extern func(*byte) -> u32)(object)
+            _ = (method(object, 2) as extern func(*byte) -> u32)(object)
 
-    priv func numero(attributes: *byte, key: GUID, value: u32):
-        _ = (metodo(attributes, 21) as extern func(*byte, *GUID, u32) -> i32)(attributes, ptr(key), value)
+    priv func numeric(attributes: *byte, key: GUID, value: u32):
+        _ = (method(attributes, 21) as extern func(*byte, *GUID, u32) -> i32)(attributes, ptr(key), value)
 
-    priv func par(attributes: *byte, key: GUID, high: i64, low: i64):
-        _ = (metodo(attributes, 22) as extern func(*byte, *GUID, u64) -> i32)(attributes, ptr(key), (u64(high) << 32) or u64(low))
+    priv func pair_id(attributes: *byte, key: GUID, high: i64, low: i64):
+        _ = (method(attributes, 22) as extern func(*byte, *GUID, u64) -> i32)(attributes, ptr(key), (u64(high) << 32) or u64(low))
 
-    priv func clase(attributes: *byte, key: GUID, value: GUID):
-        _ = (metodo(attributes, 24) as extern func(*byte, *GUID, *GUID) -> i32)(attributes, ptr(key), ptr(value))
+    priv func category(attributes: *byte, key: GUID, value: GUID):
+        _ = (method(attributes, 24) as extern func(*byte, *GUID, *GUID) -> i32)(attributes, ptr(key), ptr(value))
 
-    priv func formato(mayor: GUID, menor: GUID) -> *byte:
+    priv func fmt(larger: GUID, smaller: GUID) -> *byte:
         f := 0 as *byte
         _ = MFCreateMediaType(ptr(f))
-        clase(f, MAJOR_TYPE, mayor)
-        clase(f, SUBTYPE, menor)
+        category(f, MAJOR_TYPE, larger)
+        category(f, SUBTYPE, smaller)
         return f
 
-    priv func formato_de_video(menor: GUID, w: i64, h: i64, fps: i64) -> *byte:
-        f := formato(VIDEO, menor)
-        par(f, FRAME_SIZE, w, h)
-        par(f, FRAME_RATE, fps, 1)
-        numero(f, INTERLACE, 2) # progresivo
-        numero(f, MATRIX, 1) # BT.709
-        numero(f, PRIMARIES, 2)
-        numero(f, TRANSFER, 5)
-        numero(f, RANGE, 2) # de 16 a 235
+    priv func video_format(smaller: GUID, w: i64, h: i64, fps: i64) -> *byte:
+        f := fmt(VIDEO, smaller)
+        pair_id(f, FRAME_SIZE, w, h)
+        pair_id(f, FRAME_RATE, fps, 1)
+        numeric(f, INTERLACE, 2) # Progressive scan.
+        numeric(f, MATRIX, 1) # BT.709
+        numeric(f, PRIMARIES, 2)
+        numeric(f, TRANSFER, 5)
+        numeric(f, RANGE, 2) # Limited range from 16 to 235.
         return f
 
-    priv func agrega(m: *Mp4, salida: *byte, entrada: *byte, ajustes: *byte, k: *u32) -> i32:
-        codigo := (metodo(m.escritor, 3) as extern func(*byte, *byte, *u32) -> i32)(m.escritor, salida, k) # AddStream
-        if codigo >= 0:
-            codigo = (metodo(m.escritor, 4) as extern func(*byte, u32, *byte, *byte) -> i32)(m.escritor, k.*, entrada, ajustes) # SetInputMediaType
-        suelta(salida)
-        suelta(entrada)
-        return codigo
+    priv func add_item(m: *Mp4, output_data: *byte, entry_value: *byte, adjustments: *byte, k: *u32) -> i32:
+        status_code := (method(m.sink_writer, 3) as extern func(*byte, *byte, *u32) -> i32)(m.sink_writer, output_data, k) # AddStream
+        if status_code >= 0:
+            status_code = (method(m.sink_writer, 4) as extern func(*byte, u32, *byte, *byte) -> i32)(m.sink_writer, k.*, entry_value, adjustments) # SetInputMediaType
+        release(output_data)
+        release(entry_value)
+        return status_code
 
-    func crea_mf(archivo: &strview, w: i64, h: i64, fps: i64, calidad: u32, hz: i64) -> Mp4|ErrorDeVideo:
+    func create_mf(filename: &strview, w: i64, h: i64, fps: i64, quality: u32, hz: i64) -> Mp4|VideoError:
         _ = CoInitializeEx(0 as *byte, 0)
         _ = MFStartup(0x0002_0070, 1)
-        opciones := 0 as *byte
-        _ = MFCreateAttributes(ptr(opciones), 2)
-        numero(opciones, SIN_FRENO, 1) # el freno de Windows es lento: escribe_cuadro espera por su cuenta
-        numero(opciones, HARDWARE, 1)
+        opts := 0 as *byte
+        _ = MFCreateAttributes(ptr(opts), 2)
+        numeric(opts, UNTHROTTLED, 1) # Windows throttling is slow. Let write_frame manage backpressure.
+        numeric(opts, HARDWARE, 1)
         m := Mp4{hz = hz}
-        codigo := MFCreateSinkWriterFromURL(wstr(archivo), 0 as *byte, opciones, ptr(m.escritor))
-        suelta(opciones)
-        if codigo < 0:
-            return ErrorDeVideo{tr("Cannot create output file", "no se puede crear el archivo"), codigo}
-        ajustes := 0 as *byte
-        _ = MFCreateAttributes(ptr(ajustes), 4)
-        numero(ajustes, RATE_CONTROL, 3) # calidad pareja
-        numero(ajustes, QUALITY, calidad)
-        numero(ajustes, GOP_SIZE, u32(fps * 4))
-        numero(ajustes, B_PICTURES, 0)
-        salida := formato_de_video(H264, w, h, fps)
-        numero(salida, BIT_RATE, u32(w * h * 6))
-        numero(salida, PROFILE, 100)
-        codigo = agrega(m, salida, formato_de_video(NV12, w, h, fps), ajustes, ptr(m.video))
-        suelta(ajustes)
-        if codigo < 0:
-            return ErrorDeVideo{tr("Video format rejected by encoder", "la placa no acepta el video"), codigo}
+        status_code := MFCreateSinkWriterFromURL(wstr(filename), 0 as *byte, opts, ptr(m.sink_writer))
+        release(opts)
+        if status_code < 0:
+            return VideoError{tr("Cannot create output file", "no se puede crear el archivo"), status_code}
+        adjustments := 0 as *byte
+        _ = MFCreateAttributes(ptr(adjustments), 4)
+        numeric(adjustments, RATE_CONTROL, 3) # Constant quality.
+        numeric(adjustments, QUALITY, quality)
+        numeric(adjustments, GOP_SIZE, u32(fps * 4))
+        numeric(adjustments, B_PICTURES, 0)
+        output_data := video_format(H264, w, h, fps)
+        numeric(output_data, BIT_RATE, u32(w * h * 6))
+        numeric(output_data, PROFILE, 100)
+        status_code = add_item(m, output_data, video_format(NV12, w, h, fps), adjustments, ptr(m.video))
+        release(adjustments)
+        if status_code < 0:
+            return VideoError{tr("Video format rejected by encoder", "la placa no acepta el video"), status_code}
         if hz > 0:
-            aac := formato(AUDIO, AAC)
-            pcm := formato(AUDIO, PCM)
+            aac := fmt(AUDIO, AAC)
+            pcm := fmt(AUDIO, PCM)
             for f in [aac, pcm]:
-                numero(f, BITS, 16)
-                numero(f, SAMPLE_RATE, u32(hz))
-                numero(f, CHANNELS, 1)
-            numero(aac, BYTES_PER_SECOND, 16000)
-            numero(pcm, BYTES_PER_SECOND, u32(hz * 2))
-            numero(pcm, BLOCK, 2)
-            codigo = agrega(m, aac, pcm, 0 as *byte, ptr(m.audio))
-            if codigo < 0:
-                return ErrorDeVideo{tr("Cannot encode audio", "no se puede codificar el sonido"), codigo}
-        codigo = (metodo(m.escritor, 5) as extern func(*byte) -> i32)(m.escritor) # BeginWriting
-        if codigo < 0:
-            return ErrorDeVideo{tr("Cannot start recording", "no se puede empezar"), codigo}
+                numeric(f, BITS, 16)
+                numeric(f, SAMPLE_RATE, u32(hz))
+                numeric(f, CHANNELS, 1)
+            numeric(aac, BYTES_PER_SECOND, 16000)
+            numeric(pcm, BYTES_PER_SECOND, u32(hz * 2))
+            numeric(pcm, BLOCK, 2)
+            status_code = add_item(m, aac, pcm, 0 as *byte, ptr(m.audio))
+            if status_code < 0:
+                return VideoError{tr("Cannot encode audio", "no se puede codificar el sonido"), status_code}
+        status_code = (method(m.sink_writer, 5) as extern func(*byte) -> i32)(m.sink_writer) # BeginWriting
+        if status_code < 0:
+            return VideoError{tr("Cannot start recording", "no se puede empezar"), status_code}
         return m
 
-    type Cuentas: # MF_SINK_WRITER_STATISTICS
+    type SinkStatistics: # MF_SINK_WRITER_STATISTICS
         size: u32
-        tiempos: array[i64, 5]
-        recibidos: u64
-        codificados: u64
-        resto: array[u64, 8]
+        timestamps: array[i64, 5]
+        received: u64
+        encoded: u64
+        remainder: array[u64, 8]
 
-    EN_COLA = 32 # cuadros que la placa puede tener pendientes
+    QUEUE_LIMIT = 32 # Maximum pending hardware frames.
 
-    func pedazo_mf(largo: i64) -> Pedazo:
-        p := Pedazo{largo = largo}
-        _ = MFCreateMemoryBuffer(u32(largo), ptr(p.buffer))
-        _ = (metodo(p.buffer, 3) as extern func(*byte, **byte, *u32, *u32) -> i32)(p.buffer, ptr(p.datos), 0 as *u32, 0 as *u32) # Lock
+    func packet_mf(extent: i64) -> Packet:
+        p := Packet{extent = extent}
+        _ = MFCreateMemoryBuffer(u32(extent), ptr(p.buffer))
+        _ = (method(p.buffer, 3) as extern func(*byte, **byte, *u32, *u32) -> i32)(p.buffer, ptr(p.data_buf), 0 as *u32, 0 as *u32) # Lock
         return p
 
-    priv func escribe(m: *Mp4, pista: u32, p: Pedazo, desde: i64, dura: i64) -> i32: # en unidades de 100 ns; se queda con el pedazo
-        _ = (metodo(p.buffer, 4) as extern func(*byte) -> i32)(p.buffer) # Unlock
-        _ = (metodo(p.buffer, 6) as extern func(*byte, u32) -> i32)(p.buffer, u32(p.largo)) # SetCurrentLength
-        muestra := 0 as *byte
-        _ = MFCreateSample(ptr(muestra))
-        _ = (metodo(muestra, 42) as extern func(*byte, *byte) -> i32)(muestra, p.buffer) # AddBuffer
-        _ = (metodo(muestra, 36) as extern func(*byte, i64) -> i32)(muestra, desde) # SetSampleTime
-        _ = (metodo(muestra, 38) as extern func(*byte, i64) -> i32)(muestra, dura) # SetSampleDuration
-        codigo := (metodo(m.escritor, 6) as extern func(*byte, u32, *byte) -> i32)(m.escritor, pista, muestra) # WriteSample
-        suelta(muestra)
-        suelta(p.buffer)
-        return codigo
+    priv func write_sample(m: *Mp4, track: u32, p: Packet, start_value: i64, span: i64) -> i32: # Time in 100 ns units. Takes ownership of the packet.
+        _ = (method(p.buffer, 4) as extern func(*byte) -> i32)(p.buffer) # Unlock
+        _ = (method(p.buffer, 6) as extern func(*byte, u32) -> i32)(p.buffer, u32(p.extent)) # SetCurrentLength
+        media_sample := 0 as *byte
+        _ = MFCreateSample(ptr(media_sample))
+        _ = (method(media_sample, 42) as extern func(*byte, *byte) -> i32)(media_sample, p.buffer) # AddBuffer
+        _ = (method(media_sample, 36) as extern func(*byte, i64) -> i32)(media_sample, start_value) # SetSampleTime
+        _ = (method(media_sample, 38) as extern func(*byte, i64) -> i32)(media_sample, span) # SetSampleDuration
+        status_code := (method(m.sink_writer, 6) as extern func(*byte, u32, *byte) -> i32)(m.sink_writer, track, media_sample) # WriteSample
+        release(media_sample)
+        release(p.buffer)
+        return status_code
 
-    func cuadro_mf(m: *Mp4, p: Pedazo, desde: f64, dura: f64) -> ErrorDeVideo?:
-        codigo := escribe(m, m.video, p, i64(desde * 1e7 + 0.5), i64(dura * 1e7 + 0.5))
-        if codigo < 0:
-            return ErrorDeVideo{tr("Cannot write video frame", "no se pudo escribir un cuadro"), codigo}
-        c := Cuentas{size = u32(@sizeof(Cuentas))}
-        while true: # sin esto los cuadros se amontonan en la memoria
-            codigo = (metodo(m.escritor, 13) as extern func(*byte, u32, *Cuentas) -> i32)(m.escritor, m.video, ptr(c)) # GetStatistics
-            if codigo < 0 or i64(c.recibidos) - i64(c.codificados) <= EN_COLA:
+    func frame_mf(m: *Mp4, p: Packet, start_value: f64, span: f64) -> VideoError?:
+        status_code := write_sample(m, m.video, p, i64(start_value * 1e7 + 0.5), i64(span * 1e7 + 0.5))
+        if status_code < 0:
+            return VideoError{tr("Cannot write video frame", "no se pudo escribir un cuadro"), status_code}
+        c := SinkStatistics{size = u32(@sizeof(SinkStatistics))}
+        while true: # Bound queued frames to keep memory usage stable.
+            status_code = (method(m.sink_writer, 13) as extern func(*byte, u32, *SinkStatistics) -> i32)(m.sink_writer, m.video, ptr(c)) # GetStatistics
+            if status_code < 0 or i64(c.received) - i64(c.encoded) <= QUEUE_LIMIT:
                 return null
             sleep(0.0005)
 
-    func sonido_mf(m: *Mp4, muestras: &listview[i16], desde: i64) -> ErrorDeVideo?: # desde: en muestras
-        if muestras.len == 0:
+    func audio_mf(m: *Mp4, audio_samples: &listview[i16], start_value: i64) -> VideoError?: # Start offset in samples.
+        if audio_samples.len == 0:
             return null
-        p := pedazo_mf(muestras.len * 2)
-        _ = memcpy(p.datos, ptr(muestras.*) as *byte, muestras.len * 2)
-        codigo := escribe(m, m.audio, p, desde * 10_000_000 / m.hz, muestras.len * 10_000_000 / m.hz)
-        if codigo < 0:
-            return ErrorDeVideo{tr("Cannot write audio", "no se pudo escribir el sonido"), codigo}
+        p := packet_mf(audio_samples.len * 2)
+        _ = memcpy(p.data_buf, ptr(audio_samples.*) as *byte, audio_samples.len * 2)
+        status_code := write_sample(m, m.audio, p, start_value * 10_000_000 / m.hz, audio_samples.len * 10_000_000 / m.hz)
+        if status_code < 0:
+            return VideoError{tr("Cannot write audio", "no se pudo escribir el sonido"), status_code}
         return null
 
-    func termina_mf(m: *Mp4) -> ErrorDeVideo?:
-        codigo := (metodo(m.escritor, 11) as extern func(*byte) -> i32)(m.escritor) # Finalize
-        suelta(m.escritor)
-        if codigo < 0:
-            return ErrorDeVideo{tr("Cannot finalize output file", "no se pudo cerrar el archivo"), codigo}
+    func finish_mf(m: *Mp4) -> VideoError?:
+        status_code := (method(m.sink_writer, 11) as extern func(*byte) -> i32)(m.sink_writer) # Finalize
+        release(m.sink_writer)
+        if status_code < 0:
+            return VideoError{tr("Cannot finalize output file", "no se pudo cerrar el archivo"), status_code}
         return null

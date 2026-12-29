@@ -1,9 +1,9 @@
-# video archivo.guion salida.mp4: lee el guion, graba la voz que falta, compone las formulas, y dibuja.
+# Parse the script, synthesize missing narration, typeset formulas and render.
 use os
 use fs
 use math
 use image
-use letras
+use typeface
 
 VERSION = "1.0.0"
 HELP = "video [-lang en|es] -get-voice | -version
@@ -22,7 +22,7 @@ video script.script [output.mp4]
   -threads 4      rendering threads
   -ffmpeg         prefer the installed FFmpeg for recording"
 
-USO = "video [-lang en|es] -baja-voz | -version
+HELP_ES = "video [-lang en|es] -baja-voz | -version
 video -biblioteca [palabra o lámina.png]
 video dibujo.py -cuadros desde hasta cuantos fila.png [parámetro inicio fin ...]
 video archivo.guion [salida.mp4]
@@ -38,252 +38,252 @@ video archivo.guion [salida.mp4]
   -hilos 4
   -ffmpeg         da prioridad al FFmpeg instalado para grabar"
 
-VOZ = "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/"
-DE_LA_VOZ: array[(&strview, i64), 7] = [{"LICENSE", 15007}, {"onnx/tts.json", 8253}, {"onnx/unicode_indexer.json", 277676}, {"onnx/duration_predictor.onnx", 3700147},
+VOICE = "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/"
+VOICE_FILES: array[(&strview, i64), 7] = [{"LICENSE", 15007}, {"onnx/tts.json", 8253}, {"onnx/unicode_indexer.json", 277676}, {"onnx/duration_predictor.onnx", 3700147},
     {"onnx/text_encoder.onnx", 36416150}, {"onnx/vocoder.onnx", 101424195}, {"onnx/vector_estimator.onnx", 256534781}]
 
-type Tanda: # cuadros seguidos que se mueven, de una escena
-    cuadro: i64
-    desde: i64
-    hasta: i64
+type Batch: # Consecutive moving frames from one scene.
+    scene_index: i64
+    start_value: i64
+    end_value: i64
 
-type Trabajo:
-    libro: *Libro
-    tandas: &list[Tanda]
-    empieza: &list[i64] # en que cuadro del video empieza cada escena
-    mueve: &list[bool]
-    hilos: i64
-    alto: i64
+type Job:
+    script: *Script
+    chunks: &list[Batch]
+    scene_starts: &list[i64] # First video frame of each scene.
+    moving: &list[bool]
+    workers: i64
+    height_px: i64
     fps: i64
-    canales: array[Channel[Pedazo, 18], 16]
-    dibujando: array[f64, 16]
+    streams: array[Channel[Packet, 18], 16]
+    drawing: array[f64, 16]
 
-priv func libera_dibujo(p: *Pintor):
-    pluma := p.pluma_py
-    if pluma is *Pluma:
-        libera_pluma2(pluma)
-    free(p.memoria_py)
+priv func free_drawing(p: *Painter):
+    brush := p.drawing_brush
+    if brush is *Brush:
+        free_brush(brush)
+    free(p.drawing_memory)
 
-func dibuja_tandas(w: *Trabajo, yo: i64): # cada hilo hace una de cada `hilos` tandas
-    p := pintor(w.alto, FONDO)
-    defer libera_dibujo(p)
-    ancho := w.alto * 16 / 9
-    k := yo
-    antes := -1
-    base_vacia := false
-    while k < w.tandas.len:
-        t := w.tandas[k]
+func render_batches(w: *Job, worker_index: i64): # Workers take batches in round-robin order.
+    p := painter(w.height_px, BACKGROUND)
+    defer free_drawing(p)
+    width_px := w.height_px * 16 / 9
+    k := worker_index
+    prior_value := -1
+    empty_base := false
+    while k < w.chunks.len:
+        t := w.chunks[k]
         t0 := clock()
-        if t.cuadro != antes: # las fotos son de cada escena
-            clear(p.fotos)
-            base_vacia = false
-            antes = t.cuadro
-        e := ptr(w.libro.cuadros[t.cuadro].escena)
-        primera := empieza(p, e, f64(t.desde - 1) / f64(w.fps), f64(t.hasta - 1) / f64(w.fps),base_vacia)
-        base_vacia = primera == 1 and e.fondos.len == 0 and e.dibujos.len > 0
-        for c in t.desde..t.hasta:
-            dibuja_en(p, e, primera, f64(c) / f64(w.fps))
-            q := pedazo(w.alto * ancho * 3 / 2)
-            saca(p.lienzo, q.datos, ancho, q.datos + ancho * w.alto, ancho)
+        if t.scene_index != prior_value: # Photos belong to individual scenes.
+            clear(p.photos)
+            empty_base = false
+            prior_value = t.scene_index
+        e := ptr(w.script.scenes[t.scene_index].graph)
+        first_item := begin_frame(p, e, f64(t.start_value - 1) / f64(w.fps), f64(t.end_value - 1) / f64(w.fps),empty_base)
+        empty_base = first_item == 1 and e.backgrounds.len == 0 and e.drawings.len > 0
+        for c in t.start_value..t.end_value:
+            draw_at(p, e, first_item, f64(c) / f64(w.fps))
+            q := packet(w.height_px * width_px * 3 / 2)
+            copy_nv12(p.canvas, q.data_buf, width_px, q.data_buf + width_px * w.height_px, width_px)
             t1 := clock()
-            w.dibujando[yo] += t1 - t0
-            send(w.canales[yo], q)
+            w.drawing[worker_index] += t1 - t0
+            send(w.streams[worker_index], q)
             t0 = clock()
-        k += w.hilos
+        k += w.workers
 
-func carga_fuentes() -> &list[Font]:
-    salida: &list[Font] = heap([])
-    for datos in [@embed("letras/SourceSansPro-Regular.ttf"), @embed("letras/CascadiaMono.ttf"), @embed("letras/SourceSansPro-SemiBold.ttf")]:
-        f := decode_font(datos)
+func load_fonts() -> &list[Font]:
+    output_data: &list[Font] = heap([])
+    for data_buf in [@embed("fonts/SourceSansPro-Regular.ttf"), @embed("fonts/CascadiaMono.ttf"), @embed("fonts/SourceSansPro-SemiBold.ttf")]:
+        f := decode_font(data_buf)
         if f is FontError:
-            termina_mal("" + f)
-        append(salida, f)
-    return salida
+            abort_with_error("" + f)
+        append(output_data, f)
+    return output_data
 
-func carpeta_de_voz() -> &strview: # fuera del programa: se baja una vez y sirve para todas las versiones
+func voice_folder() -> &strview: # Download once and share across engine versions.
     return heap(env("VIDEO_VOZ") ifnull (env("USERPROFILE" if @windows() else "HOME") ifnull ".") + "/.cache/supertonic3")
 
 priv func voice_files() -> &list[(&strview,i64)]:
     files: &list[(&strview,i64)] = heap([])
-    for file in DE_LA_VOZ:
+    for file in VOICE_FILES:
         append(files,file)
     sizes := [292046,292423,290794,291808,291479,291748,292055,290198,291522,291469]
     index := (5 if lang.voice[0] == 'M' else 0) + i64(lang.voice[1]-'1')
     append(files,{heap("voice_styles/"+lang.voice+".json"),sizes[index]})
     return files
 
-func falta_voz(carpeta: &strview) -> bool:
+func missing_voice(directory: &strview) -> bool:
     for x in voice_files():
-        if (file_size(carpeta + "/" + x.0) iferror -1) != x.1:
+        if (file_size(directory + "/" + x.0) iferror -1) != x.1:
             return true
     return false
 
-func baja_voz(): # Supertonic 3, de quienes la hicieron
-    carpeta := carpeta_de_voz()
-    print(tr("Supertonic 3 by Supertone is licensed under OpenRAIL-M (see ","La voz es Supertonic 3, de Supertone, con licencia OpenRAIL-M (queda en "), carpeta, "/LICENSE)")
+func download_voice(): # Original Supertonic 3 distribution.
+    directory := voice_folder()
+    print(tr("Supertonic 3 by Supertone is licensed under OpenRAIL-M (see ","La voz es Supertonic 3, de Supertone, con licencia OpenRAIL-M (queda en "), directory, "/LICENSE)")
     for x in voice_files():
-        archivo := heap(carpeta + "/" + x.0)
-        if (file_size(archivo) iferror -1) == x.1:
+        filename := heap(directory + "/" + x.0)
+        if (file_size(filename) iferror -1) == x.1:
             continue
-        _ = make_dir(file_dir(archivo))
+        _ = make_dir(file_dir(filename))
         print("  ", x.0, "  ", fixed(f64(x.1) / 1e6, 1), " MB")
-        salio := run(ptr(["curl", "-fL", "--retry", "3", "--progress-bar", "-o", archivo + ".parte", VOZ + x.0]))
-        if salio is FsError or salio != 0 or (file_size(archivo + ".parte") iferror -1) != x.1:
-            termina_mal(tr("Could not download ","no se pudo bajar ") + x.0 + tr("; check your connection and retry to resume","; revisa la conexion y proba de nuevo: sigue desde donde quedo"))
-        _ = rename_file(archivo + ".parte", archivo)
+        exited := run(ptr(["curl", "-fL", "--retry", "3", "--progress-bar", "-o", filename + ".parte", VOICE + x.0]))
+        if exited is FsError or exited != 0 or (file_size(filename + ".parte") iferror -1) != x.1:
+            abort_with_error(tr("Could not download ","no se pudo bajar ") + x.0 + tr("; check your connection and retry to resume","; revisa la conexion y proba de nuevo: sigue desde donde quedo"))
+        _ = rename_file(filename + ".parte", filename)
     print(tr("Voice ready","voz lista"))
 
-func termina_mal(que: &strview) -> never:
-    eprint(que)
+func abort_with_error(message: &strview) -> never:
+    eprint(message)
     exit(1)
 
-func hoja(e: *Escena, archivo: &strview): # la pantalla despues de cada accion
-    p := pintor(360, FONDO)
-    defer libera_dibujo(p)
-    n := e.momentos.len
-    ancho := 3 * 640
-    alto := (n + 2) / 3 * 360
-    pixeles := lleno(ancho * alto * 4, u8(255))
-    for k, t in e.momentos:
-        dibuja_en(p, e, 0, t)
+func sheet(e: *SceneGraph, filename: &strview): # Screen after each action.
+    p := painter(360, BACKGROUND)
+    defer free_drawing(p)
+    n := e.moments.len
+    width_px := 3 * 640
+    height_px := (n + 2) / 3 * 360
+    pixel_count := filled(width_px * height_px * 4, u8(255))
+    for k, t in e.moments:
+        draw_at(p, e, 0, t)
         for y in 0..360:
             for x in 0..640:
-                c := p.lienzo.obra[y * 640 + x]
-                en := ((k / 3 * 360 + y) * ancho + k % 3 * 640 + x) * 4
-                pixeles[en] = u8((c >> 16) and 255)
-                pixeles[en + 1] = u8((c >> 8) and 255)
-                pixeles[en + 2] = u8(c and 255)
-    png := encode_png(Image{i32(ancho), i32(alto), pixeles})
-    _ = write_file(archivo, png)
-    free(pixeles)
+                c := p.canvas.surface_pixels[y * 640 + x]
+                offset_at := ((k / 3 * 360 + y) * width_px + k % 3 * 640 + x) * 4
+                pixel_count[offset_at] = u8((c >> 16) and 255)
+                pixel_count[offset_at + 1] = u8((c >> 8) and 255)
+                pixel_count[offset_at + 2] = u8(c and 255)
+    png := encode_png(Image{i32(width_px), i32(height_px), pixel_count})
+    _ = write_file(filename, png)
+    free(pixel_count)
 
-CUADROS = 36 # por hoja: mas no se leen
+FRAMES = 36 # Limit per sheet for legibility.
 
-type Cuadrito:
-    e: *Escena
+type Thumbnail:
+    e: *SceneGraph
     t: f64
 
-priv func tira_de_cuadros(e: *Escena, desde: f64, hasta: f64, n: i64, archivo: &strview):
-    if desde < 0.0 or hasta < desde or hasta > e.dura or n < 1 or n > 32:
-        termina_mal(tr("Use -frames scene start end count h.png with seconds between 0 and ","usa -cuadros escena desde hasta cuantos h.png con segundos entre 0 y ") + fixed(e.dura, 2) + tr(" and 1 to 32 frames"," y de 1 a 32 cuadros"))
-    vistas: &list[Cuadrito] = heap([])
-    defer free(vistas)
+priv func frame_strip(e: *SceneGraph, start_value: f64, end_value: f64, n: i64, filename: &strview):
+    if start_value < 0.0 or end_value < start_value or end_value > e.span or n < 1 or n > 32:
+        abort_with_error(tr("Use -frames scene start end count h.png with seconds between 0 and ","usa -cuadros escena desde hasta cuantos h.png con segundos entre 0 y ") + fixed(e.span, 2) + tr(" and 1 to 32 frames"," y de 1 a 32 cuadros"))
+    views: &list[Thumbnail] = heap([])
+    defer free(views)
     for j in 0..n:
-        t := desde + (hasta - desde) * f64(j) / f64(max(n - 1, 1))
-        append(vistas,Cuadrito{e,t})
-    lamina_py(vistas,[],n,archivo)
+        t := start_value + (end_value - start_value) * f64(j) / f64(max(n - 1, 1))
+        append(views,Thumbnail{e,t})
+    preview_sheet(views,[],n,filename)
 
-priv func lamina_py(vistas: &listview[Cuadrito],rotulos: &listview[&strview],columnas: i64,archivo: &strview):
-    p := pintor(270, FONDO)
-    defer libera_dibujo(p)
-    ancho := columnas*480
-    alto := (vistas.len+columnas-1)/columnas*300
-    pixeles := lleno(ancho * alto * 4, u8(255))
-    for j,vista in vistas:
-        e := vista.e
-        t := vista.t
-        dibuja_en(p, e, 0, t)
+priv func preview_sheet(views: &listview[Thumbnail],labels: &listview[&strview],columns: i64,filename: &strview):
+    p := painter(270, BACKGROUND)
+    defer free_drawing(p)
+    width_px := columns*480
+    height_px := (views.len+columns-1)/columns*300
+    pixel_count := filled(width_px * height_px * 4, u8(255))
+    for j,viewport in views:
+        e := viewport.e
+        t := viewport.t
+        draw_at(p, e, 0, t)
         p.k = p.base
         for y in 0..300:
             if y == 270:
-                limpia(p.lienzo)
-                _ = letrero(p, e, rotulos[j] if rotulos.len > 0 else fixed(t, 2) + " s", 240.0, 21.0, 68.0, TINTA, MONO, 0.5, 1.0)
+                clear_canvas(p.canvas)
+                _ = draw_label(p, e, labels[j] if labels.len > 0 else fixed(t, 2) + " s", 240.0, 21.0, 68.0, INK, MONO, 0.5, 1.0)
             for x in 0..480:
-                c := BORDE if x == 479 else p.lienzo.obra[(y % 270) * 480 + x]
-                en := ((j/columnas*300+y)*ancho+j%columnas*480+x) * 4
-                pixeles[en] = u8((c >> 16) and 255)
-                pixeles[en + 1] = u8((c >> 8) and 255)
-                pixeles[en + 2] = u8(c and 255)
-        limpia(p.lienzo)
-    png := encode_png(Image{i32(ancho), i32(alto), pixeles})
-    if write_file(archivo, png) is FsError:
-        termina_mal(tr("Could not write ","no se pudo escribir ") + archivo)
-    print(tr("Frames: ","cuadros: "), archivo)
-    free(pixeles)
+                c := BORDER if x == 479 else p.canvas.surface_pixels[(y % 270) * 480 + x]
+                offset_at := ((j/columns*300+y)*width_px+j%columns*480+x) * 4
+                pixel_count[offset_at] = u8((c >> 16) and 255)
+                pixel_count[offset_at + 1] = u8((c >> 8) and 255)
+                pixel_count[offset_at + 2] = u8(c and 255)
+        clear_canvas(p.canvas)
+    png := encode_png(Image{i32(width_px), i32(height_px), pixel_count})
+    if write_file(filename, png) is FsError:
+        abort_with_error(tr("Could not write ","no se pudo escribir ") + filename)
+    print(tr("Frames: ","cuadros: "), filename)
+    free(pixel_count)
 
-priv func agrega_vistas(vistas: *&list[Cuadrito], e: *Escena, desde: f64, hasta: f64):
-    larga := 3.0
-    medio := 0.0
-    for a in e.animaciones:
-        inicio := max(a.t0, desde)
-        fin := min(a.t1, hasta)
-        if fin - inicio >= larga and movimiento_real(e, a) and estado(e, a.figura, (inicio + fin) / 2.0)[ALFA] > 0.01:
-            larga = fin - inicio
-            medio = (inicio + fin) / 2.0
-    if medio > 0.0:
-        append(vistas, Cuadrito{e, medio})
-    append(vistas, Cuadrito{e, hasta})
+priv func add_views(views: *&list[Thumbnail], e: *SceneGraph, start_value: f64, end_value: f64):
+    long_side := 3.0
+    midpoint := 0.0
+    for a in e.animations:
+        initial := max(a.t0, start_value)
+        final_state := min(a.t1, end_value)
+        if final_state - initial >= long_side and actual_motion(e, a) and state_at(e, a.figure, (initial + final_state) / 2.0)[ALPHA] > 0.01:
+            long_side = final_state - initial
+            midpoint = (initial + final_state) / 2.0
+    if midpoint > 0.0:
+        append(views, Thumbnail{e, midpoint})
+    append(views, Thumbnail{e, end_value})
 
-func hoja_general(libro: *Libro, archivo: &strview): # si no entra en una, sigue en h-2.png
-    vistas: &list[Cuadrito] = heap([])
-    for c in libro.cuadros:
-        for k, v in c.voces:
-            hasta := c.voces[k + 1].desde - 0.05 if k + 1 < c.voces.len else c.escena.dura - 0.55
-            desde := v.desde
-            for t in c.limpias: # la pagina que se va en el medio
-                if t > v.desde + 1.5 and t < hasta:
-                    agrega_vistas(ptr(vistas), ptr(c.escena), desde, t - 0.02)
-                    desde = t
-            agrega_vistas(ptr(vistas), ptr(c.escena), desde, hasta)
-    p := pintor(270, FONDO)
-    defer libera_dibujo(p)
-    sin_punto := archivo[:archivo.len - path_extension(archivo).len]
-    parte := 0
-    while parte * CUADROS < vistas.len:
-        estas := vistas[parte * CUADROS:min((parte + 1) * CUADROS, vistas.len)]
-        alto := (estas.len + 3) / 4 * 270
-        pixeles := lleno(1920 * alto * 4, u8(255))
-        for k, v in estas:
-            clear(p.fotos)
-            dibuja_en(p, v.e, 0, v.t)
+func overview_sheet(script: *Script, filename: &strview): # Overflow continues on a numbered sheet such as h-2.png.
+    views: &list[Thumbnail] = heap([])
+    for c in script.scenes:
+        for k, v in c.voices:
+            end_value := c.voices[k + 1].start_value - 0.05 if k + 1 < c.voices.len else c.graph.span - 0.55
+            start_value := v.start_value
+            for t in c.page_breaks: # Outgoing page at the midpoint.
+                if t > v.start_value + 1.5 and t < end_value:
+                    add_views(ptr(views), ptr(c.graph), start_value, t - 0.02)
+                    start_value = t
+            add_views(ptr(views), ptr(c.graph), start_value, end_value)
+    p := painter(270, BACKGROUND)
+    defer free_drawing(p)
+    no_point := filename[:filename.len - path_extension(filename).len]
+    part_id := 0
+    while part_id * FRAMES < views.len:
+        these := views[part_id * FRAMES:min((part_id + 1) * FRAMES, views.len)]
+        height_px := (these.len + 3) / 4 * 270
+        pixel_count := filled(1920 * height_px * 4, u8(255))
+        for k, v in these:
+            clear(p.photos)
+            draw_at(p, v.e, 0, v.t)
             for y in 0..270:
                 for x in 0..480:
-                    borde := x == 479 or y == 269
-                    c := BORDE if borde else p.lienzo.obra[y * 480 + x]
-                    en := ((k / 4 * 270 + y) * 1920 + k % 4 * 480 + x) * 4
-                    pixeles[en] = u8((c >> 16) and 255)
-                    pixeles[en + 1] = u8((c >> 8) and 255)
-                    pixeles[en + 2] = u8(c and 255)
-        png := encode_png(Image{1920, i32(alto), pixeles})
-        nombre := archivo if parte == 0 else sin_punto + "-" + (parte + 1) + ".png"
-        _ = write_file(nombre, png)
-        print(tr("Sheet: ","hoja: "), nombre)
-        free(pixeles)
-        parte += 1
+                    border := x == 479 or y == 269
+                    c := BORDER if border else p.canvas.surface_pixels[y * 480 + x]
+                    offset_at := ((k / 4 * 270 + y) * 1920 + k % 4 * 480 + x) * 4
+                    pixel_count[offset_at] = u8((c >> 16) and 255)
+                    pixel_count[offset_at + 1] = u8((c >> 8) and 255)
+                    pixel_count[offset_at + 2] = u8(c and 255)
+        png := encode_png(Image{1920, i32(height_px), pixel_count})
+        identifier := filename if part_id == 0 else no_point + "-" + (part_id + 1) + ".png"
+        _ = write_file(identifier, png)
+        print(tr("Sheet: ","hoja: "), identifier)
+        free(pixel_count)
+        part_id += 1
 
-func opcion(nombre: &strview, si_no: &strview) -> &strview:
+func cli_option(identifier: &strview, otherwise: &strview) -> &strview:
     for k, a in lang.arguments:
-        if a == nombre and k + 1 < lang.arguments.len:
+        if a == identifier and k + 1 < lang.arguments.len:
             return lang.arguments[k + 1]
-    return si_no
+    return otherwise
 
-func entero(nombre: &strview, si_no: i64) -> i64:
-    return parse_int(opcion(nombre, "")) ifnull si_no
+func integer(identifier: &strview, otherwise: i64) -> i64:
+    return parse_int(cli_option(identifier, "")) ifnull otherwise
 
-func formulas_de(libro: *Libro) -> &list[&strview]:
-    salida: &list[&strview] = heap([])
-    for c in libro.cuadros:
-        nombres: &list[&strview] = heap([])
-        defer free(nombres)
-        for p in c.parrafos:
-            for a in p.acciones:
-                for una in juntas_de(a.texto):
-                    t := trozos(una)
-                    if t.len > 0 and t[0].texto == "formula":
-                        append(nombres, t[1].texto if t.len > 2 and t[2].texto == "=" else "formula")
+func formulas_of(script: *Script) -> &list[&strview]:
+    output_data: &list[&strview] = heap([])
+    for c in script.scenes:
+        identifiers: &list[&strview] = heap([])
+        defer free(identifiers)
+        for p in c.paragraphs:
+            for a in p.actions:
+                for one_item in actions_of(a.content):
+                    t := tokenize_action(one_item)
+                    if t.len > 0 and t[0].content == "formula":
+                        append(identifiers, t[1].content if t.len > 2 and t[2].content == "=" else "formula")
                         for x in t:
-                            if x.citado and not (starts_with(x.texto, "#") and color_llamado(x.texto) is u32):
-                                append(salida, x.texto)
+                            if x.is_quoted and not (starts_with(x.content, "#") and named_color(x.content) is u32):
+                                append(output_data, x.content)
                                 break
-                    elif t.len > 2 and t[1].texto == "->" and t[2].citado and contains(nombres, t[0].texto):
-                        append(salida, t[2].texto)
-    return salida
+                    elif t.len > 2 and t[1].content == "->" and t[2].is_quoted and contains(identifiers, t[0].content):
+                        append(output_data, t[2].content)
+    return output_data
 
-func hora(t: f64) -> &strview:
+func timestamp(t: f64) -> &strview:
     ms := i64(t * 1000.0 + 0.5)
-    return dos(ms / 3_600_000) + ":" + dos(ms / 60_000 % 60) + ":" + dos(ms / 1000 % 60) + "," + ("00" if ms % 1000 < 10 else "0" if ms % 1000 < 100 else "") + ms % 1000
+    return two(ms / 3_600_000) + ":" + two(ms / 60_000 % 60) + ":" + two(ms / 1000 % 60) + "," + ("00" if ms % 1000 < 10 else "0" if ms % 1000 < 100 else "") + ms % 1000
 
-func dos(n: i64) -> &strview:
+func two(n: i64) -> &strview:
     return ("0" if n < 10 else "") + n
 
 func cli_args() -> &list[&strview]:
@@ -295,7 +295,7 @@ func cli_args() -> &list[&strview]:
         word := args()[i]
         if word == "-lang":
             if lang.override != "" or i+1 >= args().len or not contains(words("en es"),args()[i+1]):
-                termina_mal(tr("Use -lang en or -lang es once","Usá -lang en o -lang es una sola vez"))
+                abort_with_error(tr("Use -lang en or -lang es once","Usá -lang en o -lang es una sola vez"))
             lang.override = args()[i+1]
             i += 2
             continue
@@ -315,287 +315,287 @@ func main():
     lang.arguments = cli_args()
     lang.speech = lang.ui
     if lang.arguments.len < 2 or lang.arguments[1] == "-help" or lang.arguments[1] == "--help":
-        print(tr(HELP,USO))
+        print(tr(HELP,HELP_ES))
         if lang.arguments.len < 2:
             exit(2)
         return
-    archivo := lang.arguments[1]
-    if archivo == "-version":
+    filename := lang.arguments[1]
+    if filename == "-version":
         print("video ", VERSION)
         return
-    if archivo == "-get-voice":
-        baja_voz()
+    if filename == "-get-voice":
+        download_voice()
         return
-    if archivo == "-library":
+    if filename == "-library":
         if lang.arguments.len > 3:
-            termina_mal(tr("Use -library [keyword or sheet.png]","usá -biblioteca [palabra o lámina.png]"))
-        biblioteca_py(lang.arguments[2] if lang.arguments.len > 2 else "")
+            abort_with_error(tr("Use -library [keyword or sheet.png]","usá -biblioteca [palabra o lámina.png]"))
+        show_library(lang.arguments[2] if lang.arguments.len > 2 else "")
         return
-    if ends_with(archivo,".py"):
-        prueba_py(archivo)
+    if ends_with(filename,".py"):
+        test_drawing(filename)
         return
     if lang.override == "":
         # Select diagnostics before validating command-line options.
-        source := read_file(archivo)
+        source := read_file(filename)
         if not (source is FsError):
-            lang.ui = script_language(sin_bom(view(source)))
+            lang.ui = script_language(strip_bom(view(source)))
             free(source)
-    fila := find(lang.arguments, "-frames") ifnull -1
-    if fila >= 0 and fila + 5 >= lang.arguments.len:
-        termina_mal(tr("Use -frames scene start end count h.png","usa -cuadros escena desde hasta cuantos h.png"))
-    salida: &strview = ""
-    vistas := fila >= 0 or contains(lang.arguments,"-sheet") or contains(lang.arguments,"-sheets")
+    row_index := find(lang.arguments, "-frames") ifnull -1
+    if row_index >= 0 and row_index + 5 >= lang.arguments.len:
+        abort_with_error(tr("Use -frames scene start end count h.png","usa -cuadros escena desde hasta cuantos h.png"))
+    output_data: &strview = ""
+    views := row_index >= 0 or contains(lang.arguments,"-sheet") or contains(lang.arguments,"-sheets")
     i := 2
-    vistos: &list[&strview] = heap([])
+    visited_count: &list[&strview] = heap([])
     while i < lang.arguments.len:
         arg := lang.arguments[i]
         i += 1
         if not starts_with(arg,"-"):
-            if salida != "" or not ends_with(lower(arg),".mp4"):
-                termina_mal(tr("Unexpected argument: ","argumento inesperado: ")+arg+tr("; use an .mp4 output","; usá una salida .mp4"))
-            salida = arg
+            if output_data != "" or not ends_with(lower(arg),".mp4"):
+                abort_with_error(tr("Unexpected argument: ","argumento inesperado: ")+arg+tr("; use an .mp4 output","; usá una salida .mp4"))
+            output_data = arg
             continue
-        if contains(vistos,arg):
-            termina_mal(tr("Duplicate option: ","opción repetida: ")+arg)
-        append(vistos,arg)
+        if contains(visited_count,arg):
+            abort_with_error(tr("Duplicate option: ","opción repetida: ")+arg)
+        append(visited_count,arg)
         if arg == "-check" or arg == "-no-voice" or arg == "-ffmpeg":
             continue
         if not contains(words("-height -fps -scene -sheet -sheets -frames -threads"),arg):
-            termina_mal(tr("Unknown option: ","opción desconocida: ")+arg)
+            abort_with_error(tr("Unknown option: ","opción desconocida: ")+arg)
         n := 5 if arg == "-frames" else 1
         for k in 0..n:
             if i >= lang.arguments.len or starts_with(lang.arguments[i],"-"):
-                termina_mal(tr("Missing arguments for ","faltan argumentos para ")+arg)
+                abort_with_error(tr("Missing arguments for ","faltan argumentos para ")+arg)
             if arg == "-height" or arg == "-fps" or arg == "-threads":
                 if (parse_int(lang.arguments[i]) ifnull 0) <= 0:
-                    termina_mal(arg+tr(" requires a positive integer"," necesita un entero positivo"))
+                    abort_with_error(arg+tr(" requires a positive integer"," necesita un entero positivo"))
             i += 1
-    revisa_nomas := contains(lang.arguments,"-check") or salida == "" and vistas
-    if salida == "" and not revisa_nomas:
-        termina_mal(tr("Specify output.mp4 or -check","falta salida.mp4 o -revisa"))
-    if salida != "" and revisa_nomas:
-        termina_mal(tr("-check does not produce an MP4; remove it to record","-revisa no genera un mp4; quitá -revisa para grabarlo"))
-    libro := abre_libro(archivo)
-    if libro is FsError:
-        termina_mal("" + libro)
-    elif libro is ErrorDeGuion:
-        termina_mal(archivo + ":" + libro.renglon + ": " + libro.que)
-    lee_lexico(libro.lexico, file_dir(program_path())+"lexicon/"+lang.speech+".txt")
+    check_only := contains(lang.arguments,"-check") or output_data == "" and views
+    if output_data == "" and not check_only:
+        abort_with_error(tr("Specify output.mp4 or -check","falta salida.mp4 o -revisa"))
+    if output_data != "" and check_only:
+        abort_with_error(tr("-check does not produce an MP4; remove it to record","-revisa no genera un mp4; quitá -revisa para grabarlo"))
+    script := parse_script(filename)
+    if script is FsError:
+        abort_with_error("" + script)
+    elif script is ScriptError:
+        abort_with_error(filename + ":" + script.source_line + ": " + script.message)
+    read_lexicon(script.lexicon, file_dir(program_path())+"lexicon/"+lang.speech+".txt")
     if lang.speech == "es":
-        lee_lexico(libro.lexico, file_dir(program_path())+"lexico.txt")
-    sola := opcion("-scene","")
-    if fila >= 0 and not contains(lang.arguments,"-sheet") and not contains(lang.arguments,"-sheets") and salida == "" and sola == "":
-        sola = lang.arguments[fila+1]
-    if sola.len > 0:
-        for k in reverse 0..libro.cuadros.len:
-            if libro.cuadros[k].nombre != sola:
-                _ = remove(libro.cuadros, k)
-        if libro.cuadros.len == 0:
-            termina_mal(tr("No scene named ","no hay una escena que se llame ") + sola)
-    mal := compone(formulas_de(libro), libro.carpeta + "cache/tex")
-    if mal is ErrorDeTex:
-        termina_mal(archivo + tr(": formula \"",": la formula \"") + mal.formula + "\": " + mal.que)
+        read_lexicon(script.lexicon, file_dir(program_path())+"lexico.txt")
+    single := cli_option("-scene","")
+    if row_index >= 0 and not contains(lang.arguments,"-sheet") and not contains(lang.arguments,"-sheets") and output_data == "" and single == "":
+        single = lang.arguments[row_index+1]
+    if single.len > 0:
+        for k in reverse 0..script.scenes.len:
+            if script.scenes[k].identifier != single:
+                _ = remove(script.scenes, k)
+        if script.scenes.len == 0:
+            abort_with_error(tr("No scene named ","no hay una escena que se llame ") + single)
+    invalid := typeset(formulas_of(script), script.directory + "cache/tex")
+    if invalid is TexError:
+        abort_with_error(filename + tr(": formula \"",": la formula \"") + invalid.formula + "\": " + invalid.message)
     t1 := clock()
-    voces := heap(libro.carpeta + "cache/voz")
-    textos: &list[&strview] = heap([])
-    for c in libro.cuadros:
-        for p in c.parrafos:
-            append(textos, p.texto)
-    dudas := raras(textos, libro.lexico)
-    if dudas.len > 0:
-        print(tr("  ? The voice may mispronounce: ","  ? la voz puede leer mal: "), join(dudas, " "), tr("  (use lexicon.txt, e.g. SQL=sequel, or write <x²|x squared> in the script)","  (se arregla en lexico.txt, GPU=ge pe u, o en el guion, <x²|equis al cuadrado>)"))
-    if not revisa_nomas and not contains(lang.arguments, "-no-voice"):
-        modelos := carpeta_de_voz()
-        if falta_voz(modelos):
+    voices := heap(script.directory + "cache/voz")
+    texts: &list[&strview] = heap([])
+    for c in script.scenes:
+        for p in c.paragraphs:
+            append(texts, p.content)
+    unknown_words := unusual_words(texts, script.lexicon)
+    if unknown_words.len > 0:
+        print(tr("  ? The voice may mispronounce: ","  ? la voz puede leer mal: "), join(unknown_words, " "), tr("  (use lexicon.txt, e.g. SQL=sequel, or write <x²|x squared> in the script)","  (se arregla en lexico.txt, GPU=ge pe u, o en el guion, <x²|equis al cuadrado>)"))
+    if not check_only and not contains(lang.arguments, "-no-voice"):
+        models := voice_folder()
+        if missing_voice(models):
             print(tr("Downloading missing voice files (up to 400 MB, once)","falta la voz; la bajo una sola vez (400 MB)"))
-            baja_voz()
-        cuantas, segundos := graba_lo_que_falta(textos, libro.lexico, voces, file_dir(program_path()) + "lib", modelos)
-        if cuantas > 0:
-            print(tr("Voice: ","voz: "), cuantas, tr(" sentences, "," oraciones, "), fixed(segundos, 1), tr(" s of audio in "," s de audio en "), fixed(clock() - t1, 1), " s")
+            download_voice()
+        how_many, seconds := record_missing(texts, script.lexicon, voices, file_dir(program_path()) + "lib", models)
+        if how_many > 0:
+            print(tr("Voice: ","voz: "), how_many, tr(" sentences, "," oraciones, "), fixed(seconds, 1), tr(" s of audio in "," s de audio en "), fixed(clock() - t1, 1), " s")
     t2 := clock()
-    fuentes := carga_fuentes()
-    total_dura := 0.0
-    avisos := 0
-    fallo := false
-    for c in libro.cuadros:
-        c.solo_medidas = revisa_nomas and opcion("-sheets", "").len == 0 and opcion("-sheet", "").len == 0 and not contains(lang.arguments, "-frames")
-        c.escena.fuentes = fuentes
-        for p in c.parrafos:
-            append(c.voces, habla(p.texto, libro.lexico, voces))
-        peor := arma(c)
-        if peor is ErrorDeGuion: # sigue con las demas, para decir todos los errores juntos
-            eprint(archivo, ":", peor.renglon, ": ", peor.que)
-            fallo = true
+    fonts := load_fonts()
+    total_duration := 0.0
+    warnings := 0
+    failure_code := false
+    for c in script.scenes:
+        c.measure_only = check_only and cli_option("-sheets", "").len == 0 and cli_option("-sheet", "").len == 0 and not contains(lang.arguments, "-frames")
+        c.graph.fonts = fonts
+        for p in c.paragraphs:
+            append(c.voices, speak(p.content, script.lexicon, voices))
+        worst := assemble(c)
+        if worst is ScriptError: # Keep checking to report all errors together.
+            eprint(filename, ":", worst.source_line, ": ", worst.message)
+            failure_code = true
             continue
-        if revisa_nomas:
-            print("  ", c.nombre, "  ", fixed(c.escena.dura, 1), tr(" s  motion "," s  movimiento "), fixed(c.movimiento * 100.0, 0), tr("%  average screen coverage ","%  pantalla media "), fixed(c.ocupacion * 100.0, 1), "%")
-        for a in c.avisos:
-            print("  ! ", c.nombre, ", ", a)
-        avisos += c.avisos.len
-        total_dura += c.escena.dura
-    if fallo:
+        if check_only:
+            print("  ", c.identifier, "  ", fixed(c.graph.span, 1), tr(" s  motion "," s  movimiento "), fixed(c.motion * 100.0, 0), tr("%  average screen coverage ","%  pantalla media "), fixed(c.occupancy * 100.0, 1), "%")
+        for a in c.warnings:
+            print("  ! ", c.identifier, ", ", a)
+        warnings += c.warnings.len
+        total_duration += c.graph.span
+    if failure_code:
         exit(1)
-    print(libro.cuadros.len, tr(" scenes, "," escenas, "), fixed(total_dura / 60.0, 1), " min, ", avisos, tr(" warnings; prepared in "," avisos; armadas en "), fixed((clock() - t2) * 1000.0, 0), " ms")
-    if fila >= 0:
-        desde := parse_float(lang.arguments[fila + 2]) ifnull termina_mal(tr("Start time must be in seconds","desde va en segundos"))
-        hasta := parse_float(lang.arguments[fila + 3]) ifnull termina_mal(tr("End time must be in seconds","hasta va en segundos"))
-        n := parse_int(lang.arguments[fila + 4]) ifnull termina_mal(tr("Count must be an integer from 1 to 32","cuantos es un entero de 1 a 32"))
-        encontrada := false
-        for c in libro.cuadros:
-            if c.nombre == lang.arguments[fila+1]:
-                tira_de_cuadros(ptr(c.escena),desde,hasta,n,lang.arguments[fila+5])
-                encontrada = true
+    print(script.scenes.len, tr(" scenes, "," escenas, "), fixed(total_duration / 60.0, 1), " min, ", warnings, tr(" warnings; prepared in "," avisos; armadas en "), fixed((clock() - t2) * 1000.0, 0), " ms")
+    if row_index >= 0:
+        start_value := parse_float(lang.arguments[row_index + 2]) ifnull abort_with_error(tr("Start time must be in seconds","desde va en segundos"))
+        end_value := parse_float(lang.arguments[row_index + 3]) ifnull abort_with_error(tr("End time must be in seconds","hasta va en segundos"))
+        n := parse_int(lang.arguments[row_index + 4]) ifnull abort_with_error(tr("Count must be an integer from 1 to 32","cuantos es un entero de 1 a 32"))
+        found := false
+        for c in script.scenes:
+            if c.identifier == lang.arguments[row_index+1]:
+                frame_strip(ptr(c.graph),start_value,end_value,n,lang.arguments[row_index+5])
+                found = true
                 break
-        if not encontrada:
-            termina_mal(tr("No scene named ","no hay una escena que se llame ")+lang.arguments[fila+1])
-    carpeta := opcion("-sheets", "")
-    if carpeta.len > 0:
-        _ = make_dir(carpeta)
-        haciendo: &list[Thread[null]] = heap([])
-        for c in libro.cuadros:
-            path := heap(carpeta + "/" + c.nombre + ".png")
-            if entero("-threads",cores()) == 1:
-                hoja(ptr(c.escena),path)
+        if not found:
+            abort_with_error(tr("No scene named ","no hay una escena que se llame ")+lang.arguments[row_index+1])
+    directory := cli_option("-sheets", "")
+    if directory.len > 0:
+        _ = make_dir(directory)
+        in_progress: &list[Thread[null]] = heap([])
+        for c in script.scenes:
+            path := heap(directory + "/" + c.identifier + ".png")
+            if integer("-threads",cores()) == 1:
+                sheet(ptr(c.graph),path)
             else:
-                append(haciendo, parallel hoja(ptr(c.escena),path))
-        for h in haciendo:
+                append(in_progress, parallel sheet(ptr(c.graph),path))
+        for h in in_progress:
             wait(h)
-    if opcion("-sheet", "").len > 0:
-        hoja_general(libro, opcion("-sheet", ""))
-    if revisa_nomas:
+    if cli_option("-sheet", "").len > 0:
+        overview_sheet(script, cli_option("-sheet", ""))
+    if check_only:
         return
     t3 := clock()
-    w := heap(Trabajo{libro = ptr(libro), tandas = heap([]), empieza = heap([]), mueve = heap([]), hilos = clamp(entero("-threads", cores()), 1, 16), alto = entero("-height", 1080), fps = entero("-fps", 60)})
+    w := heap(Job{script = ptr(script), chunks = heap([]), scene_starts = heap([]), moving = heap([]), workers = clamp(integer("-threads", cores()), 1, 16), height_px = integer("-height", 1080), fps = integer("-fps", 60)})
     total := 0
-    for k, c in libro.cuadros:
-        append(w.empieza, total)
-        e := ptr(c.escena)
-        n := i64(e.dura * f64(w.fps) + 0.5)
+    for k, c in script.scenes:
+        append(w.scene_starts, total)
+        e := ptr(c.graph)
+        n := i64(e.span * f64(w.fps) + 0.5)
         for j in 0..n:
-            append(w.mueve, j == 0)
-        for a in e.animaciones: # los cuadros en los que alguna animacion cambia algo
-            if a.desde == a.hasta and a.t1 > a.t0:
+            append(w.moving, j == 0)
+        for a in e.animations: # Frames affected by animation.
+            if a.start_value == a.end_value and a.t1 > a.t0:
                 continue
             for j in max(i64(a.t0 * f64(w.fps)), 0)..=min(i64(a.t1 * f64(w.fps)) + 1, n - 1):
                 if a.t0 <= f64(j) / f64(w.fps) and a.t1 > f64(j - 1) / f64(w.fps):
-                    w.mueve[total + j] = true
-        libre := 0
-        while libre < n:
-            desde := libre
-            while libre < n and w.mueve[total + libre] and libre - desde < 12:
-                libre += 1
-            if libre > desde:
-                append(w.tandas, Tanda{k, desde, libre})
+                    w.moving[total + j] = true
+        available := 0
+        while available < n:
+            start_value := available
+            while available < n and w.moving[total + available] and available - start_value < 12:
+                available += 1
+            if available > start_value:
+                append(w.chunks, Batch{k, start_value, available})
             else:
-                libre += 1
+                available += 1
         total += n
-    m := crea_mp4(salida, w.alto * 16 / 9, w.alto, w.fps, 78, HZ, contains(lang.arguments, "-ffmpeg"))
-    if m is ErrorDeVideo:
-        termina_mal(m.paso + " " + hex(u32(m.codigo)))
-    pista := lleno(total * HZ / w.fps, i16(0))
-    subtitulos := heap("")
-    cuantos := 0
-    for k, c in libro.cuadros:
-        antes := f64(w.empieza[k]) / f64(w.fps)
-        for v in c.voces:
-            en := i64((antes + v.desde) * f64(HZ))
-            for j, x in v.muestras:
-                if en + j < pista.len:
-                    pista[en + j] = x
-            for s in v.subtitulos:
-                cuantos += 1
-                subtitulos += "" + cuantos + "\n" + hora(antes + v.desde + s.desde) + " --> " + hora(antes + v.desde + s.hasta) + "\n" + s.texto + "\n\n"
-    sin_punto := salida[:salida.len - path_extension(salida).len]
-    _ = write_file(sin_punto + ".srt", subtitulos)
-    trabajan: &list[Thread[null]] = heap([])
-    for k in 0..w.hilos:
-        append(trabajan, parallel dibuja_tandas(w, k))
-    escritos := 0
-    esperando := 0.0
-    codificando := 0.0
-    sonido := 0
-    for k, t in w.tandas:
-        for c in t.desde..t.hasta:
+    m := create_mp4(output_data, w.height_px * 16 / 9, w.height_px, w.fps, 78, HZ, contains(lang.arguments, "-ffmpeg"))
+    if m is VideoError:
+        abort_with_error(m.operation_name + " " + hex(u32(m.status_code)))
+    track := filled(total * HZ / w.fps, i16(0))
+    subtitles := heap("")
+    total_count := 0
+    for k, c in script.scenes:
+        prior_value := f64(w.scene_starts[k]) / f64(w.fps)
+        for v in c.voices:
+            offset_at := i64((prior_value + v.start_value) * f64(HZ))
+            for j, x in v.audio_samples:
+                if offset_at + j < track.len:
+                    track[offset_at + j] = x
+            for s in v.subtitles:
+                total_count += 1
+                subtitles += "" + total_count + "\n" + timestamp(prior_value + v.start_value + s.start_value) + " --> " + timestamp(prior_value + v.start_value + s.end_value) + "\n" + s.content + "\n\n"
+    no_point := output_data[:output_data.len - path_extension(output_data).len]
+    _ = write_file(no_point + ".srt", subtitles)
+    busy: &list[Thread[null]] = heap([])
+    for k in 0..w.workers:
+        append(busy, parallel render_batches(w, k))
+    written_count := 0
+    waiting := 0.0
+    encoding_frames := 0.0
+    sound_data := 0
+    for k, t in w.chunks:
+        for c in t.start_value..t.end_value:
             u0 := clock()
-            q := receive(w.canales[k % w.hilos]) ifnull break
+            q := receive(w.streams[k % w.workers]) ifnull break
             u1 := clock()
-            esperando += u1 - u0
-            a := w.empieza[t.cuadro] + c
-            sigue := a + 1
-            while sigue < total and not w.mueve[sigue]:
-                sigue += 1
-            largo := q.largo
-            datos := q.datos
-            # Las escenas con dibujos conservan un solo cuadro por tramo quieto.
-            con_dibujo := libro.cuadros[t.cuadro].escena.dibujos.len > 0
-            while a < sigue:
-                b := sigue if con_dibujo else min(a + max(1,w.fps / 2), sigue)
-                otro := q
-                if b < sigue:
-                    otro = pedazo(largo)
-                    _ = memcpy(otro.datos, datos, largo)
-                peor := escribe_cuadro(m, otro, f64(a) / f64(w.fps), f64(b - a) / f64(w.fps))
-                if peor is ErrorDeVideo:
-                    termina_mal(peor.paso + " " + hex(u32(peor.codigo)))
-                escritos += 1
+            waiting += u1 - u0
+            a := w.scene_starts[t.scene_index] + c
+            follows := a + 1
+            while follows < total and not w.moving[follows]:
+                follows += 1
+            extent := q.extent
+            data_buf := q.data_buf
+            # Keep one frame per still interval in scenes with drawings.
+            with_drawing := script.scenes[t.scene_index].graph.drawings.len > 0
+            while a < follows:
+                b := follows if with_drawing else min(a + max(1,w.fps / 2), follows)
+                other := q
+                if b < follows:
+                    other = packet(extent)
+                    _ = memcpy(other.data_buf, data_buf, extent)
+                worst := write_frame(m, other, f64(a) / f64(w.fps), f64(b - a) / f64(w.fps))
+                if worst is VideoError:
+                    abort_with_error(worst.operation_name + " " + hex(u32(worst.status_code)))
+                written_count += 1
                 a = b
-            hasta := min(sigue * HZ / w.fps, pista.len)
-            if hasta - sonido > HZ / 2 or sigue == total:
-                _ = escribe_sonido(m, pista[sonido:hasta], sonido)
-                sonido = hasta
-            codificando += clock() - u1
-    for t in trabajan:
+            end_value := min(follows * HZ / w.fps, track.len)
+            if end_value - sound_data > HZ / 2 or follows == total:
+                _ = write_audio(m, track[sound_data:end_value], sound_data)
+                sound_data = end_value
+            encoding_frames += clock() - u1
+    for t in busy:
         wait(t)
-    cerro := termina(m)
-    if cerro is ErrorDeVideo:
-        termina_mal("" + cerro.paso)
-    dibujando := 0.0
-    for d in w.dibujando:
-        dibujando += d
-    print(salida, ": ", w.alto, "p", w.fps, ", ", fixed(total_dura / 60.0, 1), tr(" min in "," min en "), fixed(clock() - t3, 1), tr(" s of rendering and "," s de render y "), fixed(clock() - t0, 1), tr(" s total"," s en total"))
-    print("  ", escritos, tr(" frames encoded; drawing took "," cuadros codificados; dibujar llevo "), fixed(dibujando, 1), tr(" s across "," s entre "), w.hilos, tr(" threads; encoder waited for drawings "," hilos; el video espero dibujos "), fixed(esperando, 1), tr(" s and for the GPU "," s y a la placa "), fixed(codificando, 1), " s")
+    did_close := finish(m)
+    if did_close is VideoError:
+        abort_with_error("" + did_close.operation_name)
+    drawing := 0.0
+    for d in w.drawing:
+        drawing += d
+    print(output_data, ": ", w.height_px, "p", w.fps, ", ", fixed(total_duration / 60.0, 1), tr(" min in "," min en "), fixed(clock() - t3, 1), tr(" s of rendering and "," s de render y "), fixed(clock() - t0, 1), tr(" s total"," s en total"))
+    print("  ", written_count, tr(" frames encoded; drawing took "," cuadros codificados; dibujar llevo "), fixed(drawing, 1), tr(" s across "," s entre "), w.workers, tr(" threads; encoder waited for drawings "," hilos; el video espero dibujos "), fixed(waiting, 1), tr(" s and for the GPU "," s y a la placa "), fixed(encoding_frames, 1), " s")
 
-priv func muestra_dibujo(ruta: &strview,fuentes: &list[Font],datos: &list[Trozo],desde: f64,hasta: f64,fin: &listview[Trozo] = []) -> *Escena:
-    g := heap(Cuadro{carpeta=file_dir(ruta),lineal=true})
-    e := ptr(g.escena)
-    e.fuentes = fuentes
-    e.dura = hasta
-    cam := pone(g,Camara,960,540,0,0,0)
-    empieza_en(g,cam,ALFA,1)
-    pieza := Pieza{datos=datos,zona=5,nombre="muestra",clase="drawing"}
-    error := crea_dibujo(g,pieza,ruta)
-    if error is ErrorDeGuion:
-        termina_mal(error.que)
-    g.t = desde
-    fallo := asigna_dibujo(g,e.dibujos[0],fin,"",hasta-desde)
-    if fallo is ErrorDeGuion:
-        termina_mal(fallo.que)
-    ordena(e)
+priv func preview_drawing(filepath: &strview,fonts: &list[Font],data_buf: &list[Token],start_value: f64,end_value: f64,final_state: &listview[Token] = []) -> *SceneGraph:
+    g := heap(Scene{directory=file_dir(filepath),linear=true})
+    e := ptr(g.graph)
+    e.fonts = fonts
+    e.span = end_value
+    cam := put_figure(g,Camera,960,540,0,0,0)
+    starts_at(g,cam,ALPHA,1)
+    piece := Piece{data_buf=data_buf,zone=5,identifier=tr("sample","muestra"),category="drawing"}
+    error := create_drawing(g,piece,filepath)
+    if error is ScriptError:
+        abort_with_error(error.message)
+    g.t = start_value
+    failure_code := assign_drawing(g,e.drawings[0],final_state,"",end_value-start_value)
+    if failure_code is ScriptError:
+        abort_with_error(failure_code.message)
+    sort_animations(e)
     return e
 
-priv func prueba_py(ruta: &strview):
+priv func test_drawing(filepath: &strview):
     if lang.arguments.len < 7 or lang.arguments[2] != "-frames" or (lang.arguments.len-7)%3 != 0:
-        termina_mal(tr("Use video drawing.py -frames 0 4 6 row.png [progress 0 1]","usá video dibujo.py -cuadros 0 4 6 fila.png [avance 0 1]"))
-    desde := parse_float(lang.arguments[3]) ifnull termina_mal(tr("Start time must be in seconds","desde va en segundos"))
-    hasta := parse_float(lang.arguments[4]) ifnull termina_mal(tr("End time must be in seconds","hasta va en segundos"))
-    n := parse_int(lang.arguments[5]) ifnull termina_mal(tr("Count must be an integer from 1 to 32","cuántos es un entero de 1 a 32"))
-    inicio: &list[Trozo] = heap([])
-    fin: &list[Trozo] = heap([])
-    append(inicio,Trozo{ruta,false})
+        abort_with_error(tr("Use video drawing.py -frames 0 4 6 row.png [progress 0 1]","usá video dibujo.py -cuadros 0 4 6 fila.png [avance 0 1]"))
+    start_value := parse_float(lang.arguments[3]) ifnull abort_with_error(tr("Start time must be in seconds","desde va en segundos"))
+    end_value := parse_float(lang.arguments[4]) ifnull abort_with_error(tr("End time must be in seconds","hasta va en segundos"))
+    n := parse_int(lang.arguments[5]) ifnull abort_with_error(tr("Count must be an integer from 1 to 32","cuántos es un entero de 1 a 32"))
+    initial: &list[Token] = heap([])
+    final_state: &list[Token] = heap([])
+    append(initial,Token{filepath,false})
     i := 7
     while i < lang.arguments.len:
-        append(inicio,Trozo{lang.arguments[i],false})
-        append(inicio,Trozo{lang.arguments[i+1],false})
-        append(fin,Trozo{lang.arguments[i],false})
-        append(fin,Trozo{lang.arguments[i+2],false})
+        append(initial,Token{lang.arguments[i],false})
+        append(initial,Token{lang.arguments[i+1],false})
+        append(final_state,Token{lang.arguments[i],false})
+        append(final_state,Token{lang.arguments[i+2],false})
         i += 3
-    e := muestra_dibujo(ruta,carga_fuentes(),inicio,desde,hasta,fin)
-    tira_de_cuadros(e,desde,hasta,n,lang.arguments[6])
+    e := preview_drawing(filepath,load_fonts(),initial,start_value,end_value,final_state)
+    frame_strip(e,start_value,end_value,n,lang.arguments[6])
 
-priv func biblioteca_py(filtro: &strview):
+priv func show_library(filter_mode: &strview):
     root := file_dir(program_path())
-    carpeta := library_folder()
-    archivos: &list[&strview] = heap([])
+    directory := library_folder()
+    filenames: &list[&strview] = heap([])
     seen: &list[&strview] = heap([])
     for folder in [root+"library/",root+"biblioteca/"]:
         entries := list_dir(folder)
@@ -606,57 +606,57 @@ priv func biblioteca_py(filtro: &strview):
                 key := canonical("library",file[:-3])
                 if not contains(seen,key):
                     append(seen,heap(key))
-                    append(archivos,heap(folder+file))
-    if archivos.len == 0:
-        termina_mal(tr("Could not open ","no pude abrir ")+carpeta)
-    vistas: &list[Cuadrito] = heap([])
-    rotulos: &list[&strview] = heap([])
-    hoja := ends_with(lower(filtro),".png")
-    fuentes: &list[Font] = heap([])
-    if hoja:
-        fuentes = carga_fuentes()
-    for index,ruta in archivos:
+                    append(filenames,heap(folder+file))
+    if filenames.len == 0:
+        abort_with_error(tr("Could not open ","no pude abrir ")+directory)
+    views: &list[Thumbnail] = heap([])
+    labels: &list[&strview] = heap([])
+    sheet := ends_with(lower(filter_mode),".png")
+    fonts: &list[Font] = heap([])
+    if sheet:
+        fonts = load_fonts()
+    for index,filepath in filenames:
         with scratch():
-            datos := read_file(ruta)
-            if datos is FsError:
-                termina_mal(tr("Could not read ","no pude leer ")+ruta)
-            defer free(datos)
-            fuente := sin_bom(view(datos))
-            breve: &strview = ""
-            muestra: &strview = ""
-            dibuja := false
-            for linea in split(fuente,"\n"):
-                if starts_with(linea,"def dibuja(") or starts_with(linea,"def draw("):
-                    dibuja = true
-                if starts_with(linea,"# es:") and lang.ui == "es":
-                    breve = trim(linea[5:])
-                elif starts_with(linea,"# sample:"):
-                    muestra = trim(linea[9:])
-                elif starts_with(linea,"# muestra:"):
-                    muestra = trim(linea[10:])
-                elif breve == "" and starts_with(linea,"#"):
-                    breve = trim(linea[1:])
-            if not dibuja:
+            data_buf := read_file(filepath)
+            if data_buf is FsError:
+                abort_with_error(tr("Could not read ","no pude leer ")+filepath)
+            defer free(data_buf)
+            module_source := strip_bom(view(data_buf))
+            brief: &strview = ""
+            sample_args: &strview = ""
+            draw := false
+            for line_text in split(module_source,"\n"):
+                if starts_with(line_text,"def dibuja(") or starts_with(line_text,"def draw("):
+                    draw = true
+                if starts_with(line_text,"# es:") and lang.ui == "es":
+                    brief = trim(line_text[5:])
+                elif starts_with(line_text,"# sample:"):
+                    sample_args = trim(line_text[9:])
+                elif starts_with(line_text,"# muestra:"):
+                    sample_args = trim(line_text[10:])
+                elif brief == "" and starts_with(line_text,"#"):
+                    brief = trim(line_text[1:])
+            if not draw:
                 continue
             base := local_word("library",seen[index])
-            if hoja:
-                e := muestra_dibujo(ruta,fuentes,trozos(base+" "+muestra),0,1)
-                append(vistas,Cuadrito{e,1})
-                append(rotulos,base)
+            if sheet:
+                e := preview_drawing(filepath,fonts,tokenize_action(base+" "+sample_args),0,1)
+                append(views,Thumbnail{e,1})
+                append(labels,base)
             else:
                 a: Arena
                 defer free(a)
-                p,error := carga_dibujo(a,ruta,carpeta)
+                p,error := load_drawing(a,filepath,directory)
                 if error != "":
-                    termina_mal(error)
+                    abort_with_error(error)
                 params: &list[&strview] = heap([])
                 defer free(params)
-                for param in parametros_py(p):
+                for param in parameters_py(p):
                     append(params,display_parameter(seen[index],param))
-                ficha := base+"("+join(params,", ")+")  "+breve
-                if find(lower(ficha),lower(filtro)) is i64:
-                    print(ficha)
-    if hoja:
-        if vistas.len == 0:
-            termina_mal(tr("No drawings in ","no hay dibujos en ")+carpeta)
-        lamina_py(vistas,rotulos,min(vistas.len,5),filtro)
+                tok := base+"("+join(params,", ")+")  "+brief
+                if find(lower(tok),lower(filter_mode)) is i64:
+                    print(tok)
+    if sheet:
+        if views.len == 0:
+            abort_with_error(tr("No drawings in ","no hay dibujos en ")+directory)
+        preview_sheet(views,labels,min(views.len,5),filter_mode)

@@ -1,0 +1,670 @@
+# Turn a script paragraph into speech, word timings and subtitles.
+use fs
+use math
+use json
+use utf8
+use ort
+use os
+
+HZ = 44100
+SPEED = 0.9 # Values above 1 speed up narration.
+STEP_COUNT = 9
+BATCH_SIZE = 8 # Sentences synthesized together on the GPU.
+SENTENCE_GAP = 0.42
+
+type Sentence:
+    written: &str # For subtitles.
+    spoken: &str # For synthesis.
+    places: &list[(i64, i64)] # Word offsets in written and spoken text.
+    markers: &list[(&strview, i64)] # Position in spoken text.
+    lookup_key: u64
+
+type Subtitle:
+    start_value: f64
+    end_value: f64
+    content: &strview
+
+type Narration:
+    audio_samples: &list[i16]
+    markers: &map[&strview, f64]
+    subtitles: &list[Subtitle]
+    start_value: f64
+
+type Lexicon = &map[&strview, &strview]
+
+func read_lexicon(l: *Lexicon, filename: &strview): # First entry wins. Load the video's lexicon before the shared one.
+    data_buf := read_file(filename)
+    if data_buf is FsError:
+        return
+    for line_text in split(strip_bom(view(data_buf)), "\n"):
+        split_pos := find(line_text, "=")
+        if split_pos is i64 and line_text[0] != '#':
+            word_text := heap(trim(line_text[:split_pos]))
+            if l[word_text] is null:
+                l[word_text] = heap(trim(line_text[split_pos + 1:]))
+
+func pronounce(l: Lexicon, word_text: &strview) -> &strview|null: # Match sentence-initial capitals against lowercase entries.
+    return l[word_text] ifnull l[lower(word_text)]
+
+func stripped(word_text: &strview) -> (i64, i64): # Word boundaries without punctuation.
+    a := 0
+    b := word_text.len
+    while a < b and contains(".,;:!?()\"'", word_text[a:a + 1]):
+        a += 1
+    while b > a and contains(".,;:!?()\"'", word_text[b - 1:b]):
+        b -= 1
+    if starts_with(word_text[a:b], "¿") or starts_with(word_text[a:b], "¡"):
+        a += 2
+    return a, b
+
+SYMBOLS: array[&strview, 30] = ["²", "³", "→", "←", "≤", "≥", "≠", "≈", "×", "√", "π", "∞", "·", "°", "_", "/", "=", "+", "*", "^", "#", "&", "sh", "th", "ph", "ck", "tt", "pp", "ff", "oop"]
+
+priv func unusual(word_text: &strview) -> bool: # The voice may mispronounce foreign words, acronyms and symbols.
+    capitals := 0
+    letters := 0
+    digit_count := 0
+    for c in word_text as &bytesview:
+        capitals += 1 if c >= 'A' and c <= 'Z' else 0
+        letters += 1 if c >= 'A' and c <= 'Z' or c >= 'a' and c <= 'z' else 0
+        digit_count += 1 if c >= '0' and c <= '9' else 0
+    small := lower(word_text)
+    if lang.speech != "es":
+        for symbol in SYMBOLS[:20]:
+            if contains(small,symbol):
+                return true
+        return capitals > 1 and not contains(words("GPU CPU API AI USA UK EU"),word_text)
+    if capitals > 1 or letters > 0 and digit_count > 0 or contains(small, "w") or contains(small, "k") and not starts_with(small, "kil"):
+        return true
+    if letters == 1 and word_text.len == 1 and not contains("aeyou", small):
+        return true
+    for s in SYMBOLS:
+        if contains(small, s):
+            return true
+    return letters > 0 and contains("bcfghkmpqtvwx", small[small.len - 1:])
+
+func unusual_words(texts: &listview[&strview], l: Lexicon) -> &list[&strview]: # Flag unusual words absent from the lexicon.
+    output_data: &list[&strview] = heap([])
+    for t in texts:
+        clean := heap("") # Strip cues and explicitly supplied pronunciations.
+        end_value := byte(0)
+        for c in t as &bytesview:
+            if end_value != 0:
+                end_value = 0 if c == end_value else end_value
+            elif c == '{' or c == '<':
+                end_value = '}' if c == '{' else '>'
+            else:
+                add_byte(clean, ' ' if c == '\n' else c)
+        for word_text in split(clean, " "):
+            a, b := stripped(word_text)
+            if b > a and pronounce(l, word_text[a:b]) is null and unusual(word_text[a:b]) and not contains(output_data, word_text[a:b]):
+                append(output_data, heap(word_text[a:b]))
+    return output_data
+
+# Number pronunciation
+
+ES_UNITS: array[&strview, 30] = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve",
+    "veinte", "veintiuno", "veintidós", "veintitrés", "veinticuatro", "veinticinco", "veintiséis", "veintisiete", "veintiocho", "veintinueve"]
+ES_TENS: array[&strview, 10] = ["", "", "", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"]
+ES_HUNDREDS: array[&strview, 10] = ["", "ciento", "doscientos", "trescientos", "cuatrocientos", "quinientos", "seiscientos", "setecientos", "ochocientos", "novecientos"]
+
+func spell_out(n: i64) -> &strview:
+    if n < 0:
+        return "menos " + spell_out(-n)
+    if n < 30:
+        return ES_UNITS[n]
+    if n < 100:
+        return ES_TENS[n / 10] + (" y " + ES_UNITS[n % 10] if n % 10 != 0 else "")
+    if n == 100:
+        return "cien"
+    if n < 1000:
+        return ES_HUNDREDS[n / 100] + (" " + spell_out(n % 100) if n % 100 != 0 else "")
+    group_size := 1_000_000 if n >= 1_000_000 else 1000
+    total_count := n / group_size
+    spoken_group := "mil" if group_size == 1000 else "un millón"
+    if total_count > 1:
+        prior_value := spell_out(total_count)
+        if ends_with(prior_value, "uno"):
+            prior_value = prior_value[:prior_value.len - 1] if not ends_with(prior_value, "veintiuno") else replace(prior_value, "veintiuno", "veintiún")
+        spoken_group = prior_value + (" mil" if group_size == 1000 else " millones")
+    return spoken_group + (" " + spell_out(n % group_size) if n % group_size != 0 else "")
+
+priv func digit(c: byte) -> bool:
+    return c >= '0' and c <= '9'
+
+EN_SMALL: array[&strview,20] = ["zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen"]
+EN_TENS: array[&strview,10] = ["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"]
+
+priv func cardinal(n: i64) -> &strview:
+    if n < 20:
+        return EN_SMALL[n]
+    if n < 100:
+        return EN_TENS[n/10] + (" "+EN_SMALL[n%10] if n%10 != 0 else "")
+    for pair in [{1000000000000000000,"quintillion"},{1000000000000000,"quadrillion"},{1000000000000,"trillion"},{1000000000,"billion"},{1000000,"million"},{1000,"thousand"},{100,"hundred"}]:
+        scale := pair.0
+        name := pair.1
+        if n >= scale:
+            return cardinal(n/scale)+" "+name+(" "+cardinal(n%scale) if n%scale != 0 else "")
+    return ""
+
+priv func ordinal(n: i64) -> &strview:
+    word := cardinal(n)
+    for pair in [{"one","first"},{"two","second"},{"three","third"},{"five","fifth"},{"eight","eighth"},{"nine","ninth"},{"twelve","twelfth"},{"y","ieth"}]:
+        if ends_with(word,pair.0):
+            return word[:word.len-pair.0.len]+pair.1
+    return word+"th"
+
+priv func english_number(raw: &strview) -> &strview:
+    word := raw
+    sign := ""
+    if starts_with(word,"-") or starts_with(word,"+"):
+        sign = "minus " if word[0] == '-' else "plus "
+        word = word[1:]
+    money := ""
+    for pair in [{"$","dollar"},{"€","euro"},{"£","pound"}]:
+        if starts_with(word,pair.0):
+            money = pair.1
+            word = word[pair.0.len:]
+    percent := ends_with(word,"%")
+    if percent:
+        word = word[:-1]
+    suffix := ""
+    if word.len > 2 and contains(words("st nd rd th"),word[-2:]):
+        suffix = word[-2:]
+        word = word[:-2]
+    point := find(word,".") ifnull word.len
+    digits := word[:point]
+    groups := split(digits,",")
+    for i,g in groups:
+        if groups.len > 1 and (g.len == 0 or g.len > 3 or i > 0 and g.len != 3):
+            return raw
+        for c in g as &bytesview:
+            if not digit(c):
+                return raw
+    n := parse_int(replace(digits,",","")) ifnull return raw
+    if n < 0:
+        return raw
+    if suffix != "":
+        return sign + ordinal(n)
+    result := cardinal(n)
+    if money == "" and not percent and point == 4 and point == word.len and (n >= 1100 and n < 2000 or n >= 2010 and n < 2100):
+        result = cardinal(n/100)+(" hundred" if n%100 == 0 else (" oh " if n%100 < 10 else " ")+cardinal(n%100))
+    fraction := word[point+1:] if point < word.len else ""
+    if money != "" and fraction.len <= 2:
+        cents := parse_int(fraction+"0" if fraction.len == 1 else fraction) ifnull 0
+        result += " "+money+("" if n == 1 else "s")
+        if cents > 0:
+            unit := ("penny" if cents == 1 else "pence") if money == "pound" else ("cent" if cents == 1 else "cents")
+            result = (result+" and " if n > 0 else "")+cardinal(cents)+" "+unit
+    elif fraction.len > 0:
+        result += " point"
+        for c in fraction as &bytesview:
+            if not digit(c):
+                return raw
+            result += " "+EN_SMALL[i64(c-'0')]
+        if money != "":
+            result += " "+money+"s"
+    return sign+result+(" percent" if percent else "")
+
+func pronunciation(word_text: &strview, lexicon: Lexicon) -> &strview: # One word including punctuation.
+    a, b := stripped(word_text)
+    as_name := pronounce(lexicon, word_text[a:b])
+    if as_name is &strview:
+        return word_text[:a] + as_name + word_text[b:]
+    if lang.speech == "en":
+        return word_text[:a]+english_number(word_text[a:b])+word_text[b:]
+    if lang.speech != "es":
+        return word_text
+    output_data: &strview = ""
+    k := a
+    while k < b:
+        if not digit(word_text[k]):
+            output_data = output_data + word_text[k:k + 1]
+            k += 1
+            continue
+        if k > a and not contains(" ,.-+", word_text[k - 1:k]):
+            output_data = output_data + " "
+        n := 0
+        while k < b and (digit(word_text[k]) or word_text[k] == '.' and k + 3 < b and digit(word_text[k + 1])): # Spanish uses a period to group thousands.
+            if word_text[k] != '.':
+                n = n * 10 + i64(word_text[k] - '0')
+            k += 1
+        output_data = output_data + spell_out(n)
+        if k + 1 < b and word_text[k] == ',' and digit(word_text[k + 1]):
+            output_data = output_data + " coma"
+            k += 1
+            while k < b and word_text[k] == '0':
+                output_data = output_data + " cero"
+                k += 1
+            remainder := 0
+            has_any := false
+            while k < b and digit(word_text[k]):
+                remainder = remainder * 10 + i64(word_text[k] - '0')
+                has_any = true
+                k += 1
+            if has_any:
+                output_data = output_data + " " + spell_out(remainder)
+        if k < b and word_text[k] == '%':
+            output_data = output_data + " por ciento"
+            k += 1
+        elif k < b:
+            output_data = output_data + " "
+    return word_text[:a] + output_data + word_text[b:]
+
+# Sentence splitting
+
+func sentences(paragraph: &strview, lexicon: Lexicon) -> &list[Sentence]: # {cue}word and <display|speech>
+    output_data: &list[Sentence] = heap([])
+    o := Sentence{heap(""), heap(""), heap([]), heap([]), 0}
+    k := 0
+    while k < paragraph.len:
+        c := paragraph[k]
+        if c == ' ' or c == '\n':
+            k += 1
+            continue
+        while k < paragraph.len and paragraph[k] == '{':
+            final_state := k + (find(paragraph[k:], "}") ifnull 1)
+            append(o.markers, {heap(paragraph[k + 1:final_state]), o.spoken.len + (1 if o.spoken.len > 0 else 0)})
+            k = final_state + 1
+        if o.written.len > 0:
+            o.written += " "
+            o.spoken += " "
+        append(o.places, {o.written.len, o.spoken.len})
+        written := heap("")
+        spoken := heap("")
+        while k < paragraph.len and paragraph[k] != ' ' and paragraph[k] != '\n':
+            if paragraph[k] == '<':
+                final_state := k + (find(paragraph[k:], ">") ifnull paragraph.len - k - 1)
+                midpoint := k + (find(paragraph[k:final_state], "|") ifnull 0)
+                spoken += pronunciation(written[spoken.len:] if spoken.len < written.len else "", lexicon)
+                written += paragraph[k + 1:midpoint]
+                spoken += paragraph[midpoint + 1:final_state]
+                k = final_state + 1
+                start_value := k
+                while k < paragraph.len and paragraph[k] != ' ' and paragraph[k] != '\n':
+                    k += 1
+                written += paragraph[start_value:k]
+                spoken += paragraph[start_value:k]
+                break
+            if paragraph[k] == '{': # Cue inside a word.
+                k += (find(paragraph[k:], "}") ifnull 0) + 1
+                continue
+            add_byte(written, paragraph[k])
+            k += 1
+        o.written += written
+        o.spoken += spoken if spoken.len > 0 else pronunciation(written, lexicon)
+        if ends_with(written, ".") or ends_with(written, "?") or ends_with(written, "!") or ends_with(written, "…") or k >= paragraph.len:
+            append(output_data, closed(o))
+            o = Sentence{heap(""), heap(""), heap([]), heap([]), 0}
+    if o.spoken.len > 0:
+        append(output_data, closed(o))
+    return output_data
+
+priv func closed(o: Sentence) -> Sentence:
+    h: u64 = 14695981039346656037
+    # Preserve the original M3 Spanish cache keys.
+    prefix := lang.voice+" 0.9 9 v1|"+("" if lang.speech == "es" else lang.speech+"|")
+    for b in (prefix + o.spoken) as &bytesview:
+        h = (h xor b) * 1099511628211
+    c := o
+    c.lookup_key = h
+    return c
+
+# Speech models
+
+type Speaker:
+    engine: *Engine
+    duration_s: Model
+    content: Model
+    draw: Model
+    pronounce: Model
+    indices: &list[i64]
+    style: &list[f32] # 50 x 256
+    pace: &list[f32] # 8 x 16
+
+func open_speaker(dll: &strview, models: &strview) -> *Speaker:
+    m := open_engine(dll)
+    if m is LoadError:
+        panic("" + m)
+    l := heap(Speaker{engine = m, indices = heap([]), style = heap([]), pace = heap([])})
+    l.duration_s = open_model(m, models + "/onnx/duration_predictor.onnx")
+    l.content = open_model(m, models + "/onnx/text_encoder.onnx")
+    l.draw = open_model(m, models + "/onnx/vector_estimator.onnx")
+    l.pronounce = open_model(m, models + "/onnx/vocoder.onnx")
+    d := parse_json(view(trust read_file(models + "/onnx/unicode_indexer.json")))
+    if d is Json:
+        for v in d.nodes[1:]:
+            append(l.indices, parse_int(v.text) ifnull -1)
+    e := parse_json(view(trust read_file(models + "/voice_styles/"+lang.voice+".json")))
+    if e is Json:
+        for v in Value(e["style_ttl"]["data"]).nodes:
+            if v.kind is Number:
+                append(l.style, f32(parse_float(v.text) ifnull 0.0))
+                if l.style.len == 50 * 256:
+                    break
+        for v in Value(e["style_dp"]["data"]).nodes:
+            if v.kind is Number:
+                append(l.pace, f32(parse_float(v.text) ifnull 0.0))
+                if l.pace.len == 8 * 16:
+                    break
+    assert l.style.len == 50 * 256 and l.pace.len == 8 * 16
+    return l
+
+# Supertonic indexes decomposed letters. The table lists letters below U+3100
+# whose Unicode canonical decomposition differs from their spelling.
+priv context speech_text:
+    decomposed: &map[u32,&strview] = heap({})
+
+priv func decompose_letter(s: *&list[u32], n: u32) -> bool:
+    if n < 128:
+        return false
+    if n >= 0xac00 and n <= 0xd7a3: # Hangul syllables
+        index := n-0xac00
+        append(s,0x1100+index/588)
+        append(s,0x1161+(index%588)/28)
+        if index%28 != 0:
+            append(s,0x11a7+index%28)
+        return true
+    if speech_text.decomposed.len == 0:
+        for entry in words(view(@embed("../lexicon/nfd.txt"))):
+            key := first_code(entry) ifnull continue
+            cut := find(entry,":") ifnull continue
+            speech_text.decomposed[key] = entry[cut+1:]
+    value := speech_text.decomposed[n] ifnull return false
+    for letter in value:
+        append(s,first_code(letter) ifnull 32)
+    return true
+
+priv func letters_of(spoken: &strview) -> &list[u32]: # The model expects combining accents separate from base letters.
+    s: &list[u32] = heap([])
+    for c in ("<"+lang.speech+">"):
+        append(s, u32(c[0]))
+    for c in spoken:
+        n := first_code(c) ifnull 32
+        if lang.speech != "es" and decompose_letter(ptr(s),n):
+            continue
+        letter_id: u32 = n
+        tilde: u32 = 0
+        switch n:
+        case 0xe1, 0xe9, 0xed, 0xf3, 0xfa:
+            letter_id = u32("aeiou"[0 if n == 0xe1 else 1 if n == 0xe9 else 2 if n == 0xed else 3 if n == 0xf3 else 4])
+            tilde = 0x301
+        case 0xc1, 0xc9, 0xcd, 0xd3, 0xda:
+            letter_id = u32("AEIOU"[0 if n == 0xc1 else 1 if n == 0xc9 else 2 if n == 0xcd else 3 if n == 0xd3 else 4])
+            tilde = 0x301
+        case 0xf1:
+            letter_id = 'n'
+            tilde = 0x303
+        case 0xd1:
+            letter_id = 'N'
+            tilde = 0x303
+        case 0xfc:
+            letter_id = 'u'
+            tilde = 0x308
+        case 0x2013, 0x2014, 0x2212:
+            letter_id = '-'
+        case 0x201c, 0x201d, 0xab, 0xbb:
+            letter_id = '"'
+        case 0x2018, 0x2019:
+            letter_id = '\''
+        case '_', '[', ']', '|', '/', '#':
+            letter_id = ' '
+        case 0x2026:
+            append(s, '.')
+            append(s, '.')
+            letter_id = '.'
+        case:
+            pass
+        append(s, letter_id)
+        if tilde != 0:
+            append(s, tilde)
+    for c in ("</"+lang.speech+">"):
+        append(s, u32(c[0]))
+    return s
+
+priv func zeros(n: i64) -> &list[f32]:
+    return filled(n, f32(0.0))
+
+func record_audio(l: *Speaker, batch: &listview[Sentence], directory: &strview): # Synthesize together and save each sentence separately.
+    m := l.engine
+    n := batch.len
+    texts: &list[&list[u32]] = heap([])
+    extent := 0
+    for o in batch:
+        append(texts, letters_of(o.spoken))
+        extent = max(extent, texts[texts.len - 1].len)
+    ids := filled(n * extent, i64(0))
+    stencil_mask := zeros(n * extent)
+    style: &list[f32] = heap([])
+    pace: &list[f32] = heap([])
+    for k in 0..n:
+        for j, c in texts[k]:
+            ids[k * extent + j] = max(l.indices[c], 0) if i64(c) < l.indices.len else 0
+            stencil_mask[k * extent + j] = 1.0
+        append(style, l.style)
+        append(pace, l.pace)
+        free(texts[k])
+    t_ids := tensor(m, ids, ptr([n, extent]))
+    t_mask := tensor(m, stencil_mask, ptr([n, 1, extent]))
+    t_style := tensor(m, style, ptr([n, 50, 256]))
+    t_rate := tensor(m, pace, ptr([n, 8, 16]))
+    durations := execute(l.duration_s, ptr([cstr("text_ids"), "style_dp", "text_mask"]), ptr([t_ids, t_rate, t_mask]), "duration")
+    pronounced := execute(l.content, ptr([cstr("text_ids"), "style_ttl", "text_mask"]), ptr([t_ids, t_style, t_mask]), "text_emb")
+    CHUNK_SIZE := 512 * 6
+    audio_samples: &list[i64] = heap([])
+    step_list := 0
+    for k in 0..n:
+        s := i64(((durations.data_buf + 4 * k) as *f32).* / f32(SPEED) * 44100.0)
+        append(audio_samples, s)
+        step_list = max(step_list, (s + CHUNK_SIZE - 1) / CHUNK_SIZE)
+    noise := zeros(n * 144 * step_list)
+    valid := zeros(n * step_list)
+    for k, o in batch: # Seed from text so a sentence sounds the same in any batch.
+        random_state := o.lookup_key or 1
+        own_count := (audio_samples[k] + CHUNK_SIZE - 1) / CHUNK_SIZE
+        for p in 0..own_count:
+            valid[k * step_list + p] = 1.0
+            for d in 0..144:
+                u: array[f64, 2]
+                for j in 0..2:
+                    random_state = random_state xor (random_state << 13)
+                    random_state = random_state xor (random_state >> 7)
+                    random_state = random_state xor (random_state << 17)
+                    u[j] = (f64(random_state >> 11) + 1.0) / 9007199254740993.0
+                noise[(k * 144 + d) * step_list + p] = f32(sqrt(-2.0 * log(u[0])) * cos(6.283185307179586 * u[1]))
+    t_valid := tensor(m, valid, ptr([n, 1, step_list]))
+    total := filled(n, f32(STEP_COUNT))
+    increment := zeros(n)
+    t_total := tensor(m, total, ptr([n]))
+    current_time := tensor(m, noise, ptr([n, 144, step_list]))
+    for p in 0..STEP_COUNT:
+        for k in 0..n:
+            increment[k] = f32(p)
+        t_step := tensor(m, increment, ptr([n]))
+        follows := execute(l.draw, ptr([cstr("noisy_latent"), "text_emb", "style_ttl", "latent_mask", "text_mask", "current_step", "total_step"]), ptr([current_time, pronounced, t_style, t_valid, t_mask, t_step, t_total]), "denoised_latent")
+        release(m, current_time)
+        release(m, t_step)
+        current_time = follows
+    wave := execute(l.pronounce, ptr([cstr("latent")]), ptr([current_time]), "wav_tts")
+    interval := wave.total / n
+    for k, o in batch:
+        save(wave.data_buf + 4 * interval * k, min(audio_samples[k], interval), directory + "/" + hex(o.lookup_key, 16) + ".i16")
+    for t in [t_ids, t_mask, t_style, t_rate, durations, pronounced, t_valid, t_total, current_time, wave]:
+        release(m, t)
+    for x in [stencil_mask, style, pace, noise, valid, total, increment]:
+        y := x
+        free(y)
+    free(ids)
+
+priv func save(wave: *byte, n: i64, filename: &strview): # Trim leading and trailing silence and normalize volume.
+    a := 0
+    b := n
+    while a < b and abs(((wave + 4 * a) as *f32).*) < 0.002:
+        a += 1
+    while b > a and abs(((wave + 4 * (b - 1)) as *f32).*) < 0.002:
+        b -= 1
+    a = max(0, a - HZ / 25)
+    b = min(n, b + HZ * 7 / 100)
+    sum_of := 0.0
+    upper_limit := 1e-6
+    for k in a..b:
+        x := f64(((wave + 4 * k) as *f32).*)
+        sum_of += x * x
+        upper_limit = max(upper_limit, abs(x))
+    strength := min(0.102 / sqrt(max(sum_of / f64(max(b - a, 1)), 1e-12)), 0.94 / upper_limit)
+    border := min((b - a) / 2, HZ / 200)
+    output_data: &list[i16] = heap([])
+    reserve(output_data, b - a)
+    for k in a..b:
+        tip := f64(min(min(k - a, b - 1 - k), border)) / f64(max(border, 1))
+        append(output_data, i16(f64(((wave + 4 * k) as *f32).*) * strength * tip * 32767.0))
+    viewport: &bytesview
+    viewport = ptr(output_data[0]) as *byte
+    viewport.len = output_data.len * 2
+    failure_code := write_file(filename, viewport)
+    if failure_code is FsError:
+        panic("" + failure_code)
+    free(output_data)
+
+# Word timing
+
+priv func gaps(x: &listview[i16]) -> &list[(f64, f64)]: # Pauses within a sentence.
+    s: &list[(f64, f64)] = heap([])
+    increment := HZ / 100
+    n := x.len / increment
+    started := -1
+    for k in 0..=n:
+        quiet := false
+        if k < n:
+            sum_of := 0.0
+            for j in k * increment..(k + 1) * increment:
+                v := f64(x[j]) / 32768.0
+                sum_of += v * v
+            quiet = sqrt(sum_of / f64(increment)) < 0.012
+        if quiet and started < 0:
+            started = k
+        elif not quiet and started >= 0:
+            if k - started >= 7 and started > 5 and k < n - 5:
+                append(s, {f64(started) / 100.0, f64(k) / 100.0})
+            started = -1
+    return s
+
+func moments(o: Sentence, x: &listview[i16]) -> &list[f64]: # Estimate timings from word lengths and adjust for pauses at commas.
+    weights: &list[f64] = heap([0.0])
+    split_here: &list[bool] = heap([])
+    for k in 0..o.places.len:
+        end_value := o.places[k + 1].1 - 1 if k + 1 < o.places.len else o.spoken.len
+        word_text := o.spoken[o.places[k].1:end_value]
+        weight := 0.4
+        for c in word_text:
+            if contains("aeiouAEIOUáéíóúÁÉÍÓÚ", c):
+                weight += 1.15
+            elif c.len > 1 or c[0] >= 'a' and c[0] <= 'z' or c[0] >= 'A' and c[0] <= 'Z':
+                weight += 0.9
+            elif c == " ":
+                weight += 0.4
+        append(weights, weights[weights.len - 1] + weight)
+        append(split_here, word_text.len > 0 and contains(",;:?!", word_text[word_text.len - 1:]))
+    span := f64(x.len) / f64(HZ)
+    free_slots := gaps(x)
+    defer free(free_slots)
+    anchors: &list[(f64, f64, f64)] = heap([]) # Weight, preceding end and following start.
+    append(anchors, {0.0, 0.04, 0.04})
+    last_value := weights[weights.len - 1]
+    used_count := 0
+    for k in 0..o.places.len - 1:
+        if not split_here[k]:
+            continue
+        p0, _, start_value := anchors[anchors.len - 1]
+        missing := (weights[k + 1] - p0) / (last_value - p0) * (span - 0.07 - start_value)
+        better := -1
+        point_list := -inf
+        for j in used_count..free_slots.len:
+            a, b := free_slots[j]
+            if a > start_value + 0.08 and abs(a - start_value - missing) < 1.1 and b - a - 0.35 * abs(a - start_value - missing) > point_list:
+                point_list = b - a - 0.35 * abs(a - start_value - missing)
+                better = j
+        if better >= 0:
+            append(anchors, {weights[k + 1], free_slots[better].0, free_slots[better].1})
+            used_count = better + 1
+    append(anchors, {last_value, span - 0.07, span})
+    output_data: &list[f64] = heap([])
+    i := 0
+    for k in 0..o.places.len:
+        while i + 2 < anchors.len and anchors[i + 1].0 <= weights[k] + 1e-9:
+            i += 1
+        p0, _, t0 := anchors[i]
+        p1, t1, _ := anchors[i + 1]
+        append(output_data, t0 + (weights[k] - p0) / max(p1 - p0, 1e-9) * (t1 - t0))
+    return output_data
+
+func speak(content: &strview, lexicon: Lexicon, directory: &strview) -> Narration: # Substitute silence of similar duration when audio is unavailable.
+    v := Narration{heap([]), heap({}), heap([]), 0.0}
+    for k, o in sentences(content, lexicon):
+        if k > 0:
+            for j in 0..i64(SENTENCE_GAP * f64(HZ)):
+                append(v.audio_samples, 0)
+        t := f64(v.audio_samples.len) / f64(HZ)
+        data_buf := read_file(directory + "/" + hex(o.lookup_key, 16) + ".i16")
+        prior_value := v.audio_samples.len
+        if data_buf is FsError:
+            for j in 0..o.spoken.len * HZ / 17:
+                append(v.audio_samples, 0)
+        else:
+            for j in 0..data_buf.len / 2:
+                append(v.audio_samples, (ptr(data_buf[2 * j]) as *i16).*)
+            free(data_buf)
+        own_items := v.audio_samples[prior_value:]
+        when_at := moments(o, own_items)
+        span := f64(own_items.len) / f64(HZ)
+        for marker in o.markers:
+            offset_at := span
+            for j in reverse 0..o.places.len:
+                if o.places[j].1 >= marker.1:
+                    offset_at = when_at[j]
+            v.markers[marker.0] = t + offset_at
+        add_subtitles(v, o, when_at, t, span)
+    return v
+
+priv func add_subtitles(v: *Narration, o: Sentence, when_at: &listview[f64], t: f64, span: f64): # Break at a comma or when the next word no longer fits.
+    start_value := 0
+    k := 0
+    split_pos := 0
+    while k < o.places.len:
+        end_value := o.places[k + 1].0 - 1 if k + 1 < o.places.len else o.written.len
+        extent := end_value - o.places[start_value].0
+        if extent > 78 and split_pos > start_value:
+            append(v.subtitles, Subtitle{t + when_at[start_value], t + when_at[split_pos], heap(trim(o.written[o.places[start_value].0:o.places[split_pos].0]))})
+            start_value = split_pos
+        if contains(",;:", o.written[end_value - 1:end_value]) and extent > 24 or not contains(",;:", o.written[max(o.places[split_pos].0 - 2, 0):max(o.places[split_pos].0 - 1, 1)]) or split_pos <= start_value:
+            split_pos = k + 1
+        k += 1
+        split_pos = min(split_pos, o.places.len - 1)
+    append(v.subtitles, Subtitle{t + when_at[start_value], t + span, heap(trim(o.written[o.places[start_value].0:]))})
+
+func record_missing(texts: &listview[&strview], lexicon: Lexicon, directory: &strview, dll: &strview, models: &strview) -> (i64, f64): # Sentence count and speech duration in seconds.
+    remaining: &list[Sentence] = heap([])
+    for t in texts:
+        for o in sentences(t, lexicon):
+            already := path_exists(directory + "/" + hex(o.lookup_key, 16) + ".i16")
+            for f in remaining:
+                already = already or f.lookup_key == o.lookup_key
+            if not already:
+                append(remaining, o)
+    if remaining.len == 0:
+        return 0, 0.0
+    _ = make_dir(directory)
+    sort(remaining, shortest) # Batch sentences of similar length.
+    l := open_speaker(dll, models)
+    k := 0
+    while k < remaining.len:
+        end_value := min(k + BATCH_SIZE, remaining.len)
+        with scratch():
+            record_audio(l, remaining[k:end_value], directory)
+        k = end_value
+    seconds := 0.0
+    for o in remaining:
+        seconds += f64(file_size(directory + "/" + hex(o.lookup_key, 16) + ".i16") iferror 0) / 88200.0
+    return remaining.len, seconds
+
+priv func shortest(a: Sentence, b: Sentence) -> bool:
+    return a.spoken.len < b.spoken.len

@@ -1,6 +1,6 @@
 """Run from the repository root with Python 3.9+ and a built engine.
 
-python src/prueba/drawing_languages.py ./video [path-to-1.0]
+python tests/drawing_languages.py ./video [path-to-1.0]
 Requires the same fonts and TeX tools as the engine's formula examples.
 """
 import ast
@@ -14,7 +14,7 @@ ENGINE = Path(sys.argv[1]).resolve()
 OLD = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
 OUT = Path("salida/drawing_languages/code")
 OUT.mkdir(parents=True, exist_ok=True)
-FIXTURES = Path("src/prueba")
+FIXTURES = Path("tests/es")
 for asset in ("foto.png", "velero.obj", "velero.mtl", "python/datos.csv", "python/datos.json"):
     shutil.copy(FIXTURES / asset, OUT)
 

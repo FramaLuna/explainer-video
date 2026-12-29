@@ -1,0 +1,733 @@
+# Each frame depends only on time and the animated properties of its figures.
+use typeface
+use math
+use image
+use utf8
+
+ALPHA = 0
+X0 = 1 # Rectangle corners, line or arrow endpoints, text baseline origin or circle center.
+Y0 = 2
+X1 = 3
+Y1 = 4 # Circle radius.
+PROGRESS = 5 # Fraction drawn, from 0 to 1.
+STROKE_WIDTH = 6
+SCALE_FACTOR = 7
+BLEND = 8 # From the first expression to the second.
+TINT = 9 # Palette index, or -1 to keep the figure's own color.
+PROPERTIES = 10
+
+type State = array[f32, 10]
+type enum Shape = Rectangle|Line|TextShape|Circle|Arrow|FunctionPlot|Area|PointOn|Tangent|Secant|ValueLabel|Photo|Space|Body|Camera|Pulse|Arc|Drawing
+
+type Figure: # Dimensions in 1080p pixels.
+    shape: Shape
+    initial: State
+    final_state: State # State after all animations defined so far.
+    color: u32
+    border: u32
+    radius: f32
+    dash: f32 # Dash length, or 0 for a solid stroke.
+    start_value: i64 # Range of letters.
+    end_value: i64
+    box: Bounds # Text bounds relative to the anchor, or fixed parameters of a body.
+    source_line: i64 # Script line for diagnostics.
+    piece: i64
+    ref: array[i64, 3] = [-1, -1, -1] # Other figures this one depends on.
+    expressions: array[i64, 12] = [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1] # Blend between consecutive expressions.
+    plot: i64 = -1
+    category: i64 # Body or value category.
+    note: &strview = "" # Prefix before a value.
+    tail: &strview = "" # Suffix after a value.
+
+type Bounds:
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+
+type Letter:
+    font_id: i64 # -1 selects a formula outline.
+    glyph_id: i32
+    x: f32
+    y: f32
+    zoom_factor: f32
+    color: u32
+
+type Plot: # Screen bounds of a plot and the range of values it displays.
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+    a: f64
+    b: f64
+    c: f64
+    d: f64
+    z0: f64
+    z1: f64
+
+type Tween:
+    figure: i64
+    property_id: i64
+    start_value: f32
+    end_value: f32
+    t0: f64
+    t1: f64
+    constant_speed: bool # Constant speed.
+
+type SceneGraph:
+    drawings: &list[*ScriptDrawing] = heap([])
+    focuses: &list[DrawingFocus] = heap([])
+    backgrounds: &list[i64] = heap([])
+    figures: &list[Figure] = heap([])
+    letters: &list[Letter] = heap([])
+    animations: &list[Tween] = heap([])
+    first_item: &list[i64] = heap([]) # One offset per figure plus an end sentinel.
+    moments: &list[f64] = heap([]) # End time of each action.
+    plots: &list[Plot] = heap([])
+    expressions: &list[Expression] = heap([])
+    palette: &list[u32] = heap([])
+    photos: &list[Image] = heap([])
+    fonts: &list[Font] = heap([])
+    span: f64
+
+func ease(t: f64) -> f64: # Same easing curve as Manim's smooth.
+    border := 0.0066928509242848554
+    return clamp((1.0 / (1.0 + exp(-10.0 * (t - 0.5))) - border) / (1.0 - 2.0 * border), 0.0, 1.0)
+
+func sort_animations(e: *SceneGraph): # Group animations by figure in chronological order.
+    sort(e.animations, earlier_tween)
+    clear(e.first_item)
+    k := 0
+    for f in 0..e.figures.len + 1:
+        while k < e.animations.len and e.animations[k].figure < f:
+            k += 1
+        append(e.first_item, k)
+
+priv func earlier_tween(a: Tween, b: Tween) -> bool:
+    return a.figure < b.figure or a.figure == b.figure and a.t0 < b.t0
+
+func state_at(e: *SceneGraph, f: i64, t: f64) -> State:
+    s := e.figures[f].initial
+    for k in e.first_item[f]..e.first_item[f + 1]:
+        a := ptr(e.animations[k])
+        if t < a.t0:
+            break
+        if t >= a.t1:
+            s[a.property_id] = a.end_value
+        else:
+            u := (t - a.t0) / (a.t1 - a.t0)
+            s[a.property_id] = a.start_value + (a.end_value - a.start_value) * f32(u if a.constant_speed else ease(u))
+    if f == 0 and e.focuses.len > 0:
+        follow_group(e,t,s)
+    return s
+
+func changes(e: *SceneGraph, f: i64, start_value: f64, end_value: f64) -> bool: # Include changes to dependencies.
+    for k in e.first_item[f]..e.first_item[f + 1]:
+        a := ptr(e.animations[k])
+        if a.t0 <= end_value and a.t1 > start_value:
+            return true
+    if f == 0:
+        for focus in e.focuses:
+            if focus.start_value <= end_value and focus.final_state > start_value and changes(e,focus.figure,start_value,end_value):
+                return true
+    g := ptr(e.figures[f])
+    if g.shape is Body: # Drawn by the enclosing space.
+        return false
+    if g.ref[0] < 0 and not g.shape is Space or state_at(e, f, end_value)[ALPHA] <= 0.002:
+        return false
+    if g.shape is Space:
+        for h in f + 1..e.figures.len:
+            if e.figures[h].shape is Body and e.figures[h].ref[0] == f:
+                for k in e.first_item[h]..e.first_item[h + 1]:
+                    a := ptr(e.animations[k])
+                    if a.t0 <= end_value and a.t1 > start_value:
+                        return true
+    for r in g.ref:
+        if r >= 0 and changes(e, r, start_value, end_value):
+            return true
+    return false
+
+# Function plots
+
+func plot_x(p: Plot, x: f64) -> f32:
+    return p.x0 + f32((x - p.a) / (p.b - p.a)) * (p.x1 - p.x0)
+
+func plot_y(p: Plot, y: f64) -> f32:
+    return p.y1 - f32((y - p.c) / (p.d - p.c)) * (p.y1 - p.y0)
+
+func blended(e: *SceneGraph, g: *Figure, m: f64, x: f64, y: f64) -> f64: # A blend of 1.5 falls halfway between the second and third expressions.
+    k := i64(m)
+    u := m - f64(k)
+    a := evaluate(e.expressions[g.expressions[k]], x, y)
+    return a if u <= 0.0 else a + (evaluate(e.expressions[g.expressions[k + 1]], x, y) - a) * u
+
+func elevation(e: *SceneGraph, f: i64, t: f64, x: f64, y: f64 = 0.0) -> f64: # Evaluate a possibly animated function or surface.
+    return blended(e, ptr(e.figures[f]), f64(state_at(e, f, t)[BLEND]), x, y)
+
+func slope_at(e: *SceneGraph, f: i64, t: f64, x: f64) -> f64:
+    return (elevation(e, f, t, x + 1e-5) - elevation(e, f, t, x - 1e-5)) / 2e-5
+
+func integrated_area(e: *SceneGraph, f: i64, t: f64) -> f64: # Integrate the rectangles or the curve.
+    g := ptr(e.figures[f])
+    s := state_at(e, f, t)
+    a := f64(s[X0])
+    b := f64(s[X1])
+    n := i64(s[Y0] + 0.5)
+    actual := n < 1
+    if actual:
+        n = 400
+    h := (b - a) / f64(n)
+    total := 0.0
+    for k in 0..n:
+        total += elevation(e, g.ref[0], t, a + h * (f64(k) + (0.5 if actual else 0.0))) * h
+    return total
+
+func value_of(e: *SceneGraph, f: i64, t: f64) -> f64:
+    g := ptr(e.figures[f])
+    r := g.ref[0]
+    if g.category == 0:
+        return f64(state_at(e, f, t)[X1])
+    s := state_at(e, r, t)
+    switch g.category:
+    case 1: # Slope at a point or along a secant.
+        if e.figures[r].shape is Secant:
+            a := e.figures[r].ref[0]
+            b := e.figures[r].ref[1]
+            xa := f64(state_at(e, a, t)[X0])
+            xb := f64(state_at(e, b, t)[X0])
+            c := e.figures[a].ref[0]
+            return (elevation(e, c, t, xb) - elevation(e, c, t, xa)) / (xb - xa) if abs(xb - xa) > 1e-6 else slope_at(e, c, t, xa)
+        return slope_at(e, e.figures[r].ref[0], t, f64(s[X0]))
+    case 2:
+        return f64(s[X0])
+    case 3:
+        return elevation(e, e.figures[r].ref[0], t, f64(s[X0]))
+    case 4:
+        return integrated_area(e, r, t)
+    case:
+        x, y, z := location_of(e, r, t) # Height of a ball on a surface.
+        return z
+
+func format_number(v: f64, decimals: i32) -> &strview: # Spanish formatting, e.g. 175.000 and 4,80.
+    s := "" + fixed(abs(v), decimals)
+    pt := find(s, ".") ifnull s.len
+    whole := s[:pt]
+    output_data: &strview = ("," if lang.speech == "es" else ".") + s[pt + 1:] if pt < s.len else ""
+    while whole.len > 3 and abs(v) >= 10000.0:
+        output_data = ("." if lang.speech == "es" else ",") + whole[whole.len - 3:] + output_data
+        whole = whole[:whole.len - 3]
+    minus := false # Avoid negative zero after rounding.
+    for c in s:
+        minus = minus or v < 0.0 and c != "0" and c != "."
+    return ("−" if minus else "") + whole + output_data
+
+func bounds(e: *SceneGraph, f: i64, s: State) -> Bounds:
+    g := ptr(e.figures[f])
+    switch g.shape:
+    case TextShape, ValueLabel:
+        return Bounds{s[X0] + g.box.x0, s[Y0] + g.box.y0, s[X0] + g.box.x1, s[Y0] + g.box.y1}
+    case Circle:
+        r := s[Y1] + s[STROKE_WIDTH] / 2.0
+        return Bounds{s[X0] - r, s[Y0] - r, s[X0] + r, s[Y0] + r}
+    case FunctionPlot, Area, PointOn, Tangent, Secant, Space:
+        p := e.plots[g.plot]
+        return Bounds{p.x0, p.y0, p.x1, p.y1}
+    case:
+        x := s[X0] + (s[X1] - s[X0]) * (s[PROGRESS] if g.shape is Line or g.shape is Arrow else 1.0)
+        m := s[STROKE_WIDTH] / 2.0
+        return Bounds{min(s[X0], x) - m, min(s[Y0], s[Y1]) - m, max(s[X0], x) + m, max(s[Y0], s[Y1]) + m}
+
+# Rendering
+
+type GlyphKey:
+    font_id: i64
+    glyph_id: i64
+    zoom_factor: f32
+    nothing: u32
+
+type Painter: # One per worker.
+    drawing_memory: Arena
+    drawing_brush: *Brush? = null
+    canvas: *Canvas
+    base: f32 # Pixels per unit before camera zoom.
+    k: f32 # After camera zoom.
+    cx: f32
+    cy: f32
+    stored: &map[GlyphKey, i64] # Start of each glyph outline in the edge buffer.
+    borders: &list[Segment] = heap([])
+    lengths: &list[i64] = heap([])
+    where_at: &list[i64] = heap([])
+    photos: &map[(i64, i64, i64), &list[u32]] = heap({}) # Already downscaled.
+    deep: array[&list[f32], 2] = [heap([]), heap([])] # Four samples per pixel for 3D.
+    ink: array[&list[u32], 2] = [heap([]), heap([])]
+    vertices: &list[ProjectedVertex] = heap([])
+    heights: &list[f64] = heap([])
+
+func painter(height_px: i64, background: u32) -> *Painter:
+    k := f32(height_px) / 1080.0
+    return heap(Painter{canvas = canvas(height_px * 16 / 9, height_px, background), base = k, k = k, cx = 960.0, cy = 540.0, stored = heap({})})
+
+inline func px(p: *Painter, x: f32) -> f32:
+    return (x - p.cx) * p.k + 960.0 * p.base
+
+inline func py(p: *Painter, y: f32) -> f32:
+    return (y - p.cy) * p.k + 540.0 * p.base
+
+func blend_colors(a: u32, b: u32, m: f32) -> u32:
+    return blend_factor(a, b, u32(i32(clamp(m, 0.0, 1.0) * 256.0 + 0.5)))
+
+priv func color_at(e: *SceneGraph, own: u32, s: State) -> u32:
+    if s[TINT] < 0.0:
+        return own
+    k := i64(s[TINT])
+    return blend_colors(e.palette[k], e.palette[min(k + 1, e.palette.len - 1)], s[TINT] - f32(i32(k)))
+
+priv func outline_of(p: *Painter, e: *SceneGraph, font_id: i64, glyph_id: i64, zoom_factor: f32) -> i64:
+    lookup_key := GlyphKey{font_id, glyph_id, zoom_factor, 0}
+    already := p.stored[lookup_key]
+    if already is i64:
+        return already
+    append(p.where_at, p.borders.len)
+    if font_id >= 0:
+        sides := glyph_outline(e.fonts[font_id], i32(glyph_id), zoom_factor)
+        for a in sides:
+            append(p.borders, Segment{Vec2{a.from.x, a.from.y}, Vec2{a.to.x, a.to.y}})
+        free(sides)
+    else:
+        for c in outline_cache.all_values[glyph_id].curves:
+            fx := max(abs(c.a.x - 2.0 * c.b.x + c.c.x), abs(c.b.x - 2.0 * c.c.x + c.d.x)) * zoom_factor
+            fy := max(abs(c.a.y - 2.0 * c.b.y + c.c.y), abs(c.b.y - 2.0 * c.c.y + c.d.y)) * zoom_factor
+            n := clamp(i64(sqrt(0.75 * sqrt(fx * fx + fy * fy) / 0.05)) + 1, 1, 32)
+            prior_value := Vec2{c.a.x * zoom_factor, c.a.y * zoom_factor}
+            for k in 1..=n:
+                t := f32(i32(k)) / f32(i32(n))
+                u := 1.0 - t
+                q := Vec2{(u * u * u * c.a.x + 3.0 * u * u * t * c.b.x + 3.0 * u * t * t * c.c.x + t * t * t * c.d.x) * zoom_factor, (u * u * u * c.a.y + 3.0 * u * u * t * c.b.y + 3.0 * u * t * t * c.c.y + t * t * t * c.d.y) * zoom_factor}
+                append(p.borders, Segment{prior_value, q})
+                prior_value = q
+    append(p.lengths, p.borders.len - p.where_at[p.where_at.len - 1])
+    p.stored[lookup_key] = p.where_at.len - 1
+    return p.where_at.len - 1
+
+priv func scale_bucket(k: f32) -> f32: # Quantize zoom to avoid caching a new outline every frame.
+    s: f32 = 1.0
+    while s < k:
+        s *= 1.5
+    return s
+
+func paint_letter(p: *Painter, e: *SceneGraph, l: Letter, x: f32, y: f32, z: f32): # Append edges at device pixel coordinates.
+    exact := l.zoom_factor * p.k * z
+    saved := l.zoom_factor * p.base * z if p.k == p.base else l.zoom_factor * p.base * scale_bucket(p.k * z / p.base)
+    if z != 1.0 and p.k == p.base:
+        saved = l.zoom_factor * p.base * scale_bucket(z)
+    f := exact / saved
+    c := outline_of(p, e, l.font_id, l.glyph_id, saved)
+    for j in p.where_at[c]..p.where_at[c] + p.lengths[c]:
+        b := p.borders[j]
+        append(p.canvas.sides, Segment{Vec2{x + b.a.x * f, y + b.a.y * f}, Vec2{x + b.b.x * f, y + b.b.y * f}})
+
+func draw_label(p: *Painter, e: *SceneGraph, content: &strview, x: f32, y: f32, size_hint: f32, color: u32, font_id: i64, align: f32, opacity: f32) -> Box: # Lay out dynamic text at device pixel coordinates.
+    l := p.canvas
+    zoom_factor := scale_of(font_id, size_hint)
+    total: f32 = 0.0
+    for c in content:
+        total += advance_width(e.fonts[font_id], glyph_of(e.fonts[font_id], first_code(c) ifnull 32)) * zoom_factor
+    clear(l.sides)
+    brush := x - total * align * p.k
+    for c in content:
+        g := glyph_of(e.fonts[font_id], first_code(c) ifnull 32)
+        if c != " ":
+            paint_letter(p, e, Letter{font_id, g, 0.0, 0.0, zoom_factor, color}, brush, y, 1.0)
+        brush += advance_width(e.fonts[font_id], g) * zoom_factor * p.k
+    return paint(l, color, opacity)
+
+priv func begin_path(l: *Canvas): # Start a new contour.
+    append(l.paths, Contour{l.point_list.len, l.point_list.len, false})
+
+priv func new_contour(l: *Canvas):
+    clear(l.point_list)
+    clear(l.paths)
+    begin_path(l)
+
+priv func line_to(l: *Canvas, x: f32, y: f32):
+    append(l.point_list, Vec2{x, y})
+    l.paths[l.paths.len - 1].end_value = l.point_list.len
+
+func disk(l: *Canvas, x: f32, y: f32, r: f32):
+    new_contour(l)
+    n := clamp(i64(sqrt(max(r, 0.0)) * 6.0) + 8, 12, 160)
+    for k in 0..=n:
+        a := 2.0 * PI * f32(i32(k % n)) / f32(i32(n))
+        line_to(l, x + r * cos(a), y + r * sin(a))
+    l.paths[0].closed_path = true
+
+priv func draw_line(p: *Painter, a: Vec2, b: Vec2, width_px: f32, dash: f32, color: u32, opacity: f32) -> Box: # Device pixels.
+    l := p.canvas
+    extent := distance_to(a, b)
+    if extent < 0.01:
+        return Box{}
+    increment := dash if dash > 0.0 else extent
+    clear(l.point_list)
+    clear(l.paths)
+    start_value: f32 = 0.0
+    while start_value < extent:
+        end_value := min(start_value + increment, extent)
+        begin_path(l)
+        line_to(l, a.x + (b.x - a.x) * start_value / extent, a.y + (b.y - a.y) * start_value / extent)
+        line_to(l, a.x + (b.x - a.x) * end_value / extent, a.y + (b.y - a.y) * end_value / extent)
+        start_value += increment * 2.0
+    stroke_edges(l, width_px / 2.0, 0, 0)
+    return paint(l, color, opacity)
+
+func paint_figure(p: *Painter, e: *SceneGraph, f: i64, t: f64) -> Box:
+    s := state_at(e, f, t)
+    if s[ALPHA] <= 0.002:
+        return Box{}
+    g := ptr(e.figures[f])
+    l := p.canvas
+    opacity := s[ALPHA]
+    color := color_at(e, g.color, s)
+    width_px := s[STROKE_WIDTH] * p.k
+    touched := Box{}
+    switch g.shape:
+    case Camera, Body:
+        pass
+    case Drawing:
+        return paint_drawing(p,e,e.drawings[g.category],t,opacity)
+    case TextShape:
+        cx := s[X0] + (g.box.x0 + g.box.x1) / 2.0
+        cy := s[Y0] + (g.box.y0 + g.box.y1) / 2.0
+        z := s[SCALE_FACTOR]
+        n := f32(i32(max(g.end_value - g.start_value, 1)))
+        clear(l.sides)
+        for i in g.start_value..g.end_value:
+            letter_id := e.letters[i]
+            letter_id.color = color_at(e, letter_id.color, s)
+            x := px(p, cx + (s[X0] + letter_id.x - cx) * z)
+            y := py(p, cy + (s[Y0] + letter_id.y - cy) * z)
+            if s[PROGRESS] < 1.0: # Reveal the outline before the fill.
+                delay: f32 = min(0.08, 1.5 / n)
+                its_own := clamp(s[PROGRESS] * (1.0 + delay * (n - 1.0)) - delay * f32(i32(i - g.start_value)), 0.0, 1.0)
+                clear(l.sides)
+                paint_letter(p, e, letter_id, x, y, z)
+                end_value := i64(f32(i32(l.sides.len)) * min(its_own * 2.0, 1.0))
+                if its_own > 0.5:
+                    touched = union_box(touched, paint(l, letter_id.color, opacity * (its_own * 2.0 - 1.0)))
+                if its_own < 1.0 and end_value > 0:
+                    clear(l.point_list)
+                    clear(l.paths)
+                    for j in 0..end_value:
+                        b := l.sides[j]
+                        if j == 0 or l.point_list[l.point_list.len - 1] != b.a:
+                            begin_path(l)
+                            line_to(l, b.a.x, b.a.y)
+                        line_to(l, b.b.x, b.b.y)
+                    stroke_edges(l, 0.8 * p.base, 0, 0)
+                    touched = union_box(touched, paint(l, letter_id.color, opacity * min(1.0, 2.0 - its_own * 2.0)))
+                clear(l.sides)
+                continue
+            paint_letter(p, e, letter_id, x, y, z)
+            if i + 1 == g.end_value or e.letters[i + 1].color != e.letters[i].color:
+                touched = union_box(touched, paint(l, letter_id.color, opacity))
+                clear(l.sides)
+    case ValueLabel:
+        centered := g.dash < 0.0
+        numeric := temporary_number(s[X1]) if centered else format_number(value_of(e, f, t), i32(g.dash))
+        size_hint := min(g.radius, g.box.x1 * 3.0 / f32(i32(max(numeric.len, 1)))) if centered else g.radius
+        touched = draw_label(p, e, g.note + numeric + g.tail, px(p, s[X0]), py(p, s[Y0]), size_hint, color, i64(s[Y1]), 0.5 if centered else 0.0, opacity)
+    case Rectangle:
+        if g.ref[0] >= 0 and g.note != "" and e.figures[g.ref[0]].shape is Drawing:
+            c := group_bounds(e,g.ref[0],g.note,t)
+            if empty(c):
+                return Box{}
+            s[X0] = f32(c.x0)-10
+            s[Y0] = f32(c.y0)-10
+            s[X1] = f32(c.x1)+10
+            s[Y1] = f32(c.y1)+10
+        x0 := px(p, min(s[X0], s[X1]))
+        y0 := py(p, min(s[Y0], s[Y1]))
+        x1 := px(p, max(s[X0], s[X1]))
+        y1 := py(p, max(s[Y0], s[Y1]))
+        if s[SCALE_FACTOR] != 1.0:
+            mx := (x0 + x1) / 2.0
+            my := (y0 + y1) / 2.0
+            x0 = mx + (x0 - mx) * s[SCALE_FACTOR]
+            x1 = mx + (x1 - mx) * s[SCALE_FACTOR]
+            y0 = my + (y0 - my) * s[SCALE_FACTOR]
+            y1 = my + (y1 - my) * s[SCALE_FACTOR]
+        r := min(g.radius * p.k, min(x1 - x0, y1 - y0) / 2.0)
+        new_contour(l)
+        if r < 0.1:
+            for q in [Vec2{x0, y0}, Vec2{x1, y0}, Vec2{x1, y1}, Vec2{x0, y1}, Vec2{x0, y0}]:
+                line_to(l, q.x, q.y)
+        else:
+            for corner in 0..4:
+                ox := x1 - r if corner == 1 or corner == 2 else x0 + r
+                oy := y1 - r if corner >= 2 else y0 + r
+                for j in 0..=8:
+                    a := (f32(i32(corner)) + f32(i32(j)) / 8.0 - 2.0) * PI / 2.0
+                    line_to(l, ox + r * cos(a), oy + r * sin(a))
+            first_layer := l.point_list[0]
+            line_to(l, first_layer.x, first_layer.y)
+        l.paths[0].closed_path = true
+        if g.color != 0:
+            fill_edges(l)
+            touched = paint(l, color, opacity * (g.box.x0 + s[BLEND]) if g.box.x0 > 0.0 else opacity) # Start with a faint background and intensify it as the figure is painted.
+        if s[STROKE_WIDTH] > 0.0:
+            stroke_edges(l, width_px / 2.0, 0, 0)
+            touched = union_box(touched, paint(l, color_at(e, g.border, s) if g.color == 0 or g.box.x0 > 0.0 else g.border, opacity))
+    case Circle:
+        r := s[Y1] * s[SCALE_FACTOR] * p.k
+        disk(l, px(p, s[X0]), py(p, s[Y0]), r)
+        if g.color != 0:
+            fill_edges(l)
+            touched = paint(l, color, opacity)
+        if s[STROKE_WIDTH] > 0.0:
+            disk(l, px(p, s[X0]), py(p, s[Y0]), r)
+            stroke_edges(l, width_px / 2.0, 0, 0)
+            touched = union_box(touched, paint(l, g.border, opacity))
+    case Line:
+        a := Vec2{px(p, s[X0]), py(p, s[Y0])}
+        b := Vec2{px(p, s[X0] + (s[X1] - s[X0]) * s[PROGRESS]), py(p, s[Y0] + (s[Y1] - s[Y0]) * s[PROGRESS])}
+        touched = draw_line(p, a, b, width_px, g.dash * p.k, color, opacity)
+    case Arrow:
+        a := Vec2{px(p, s[X0]), py(p, s[Y0])}
+        b := Vec2{px(p, s[X0] + (s[X1] - s[X0]) * s[PROGRESS]), py(p, s[Y0] + (s[Y1] - s[Y0]) * s[PROGRESS])}
+        touched = arrow(p, a, b, width_px, color, opacity)
+    case Arc:
+        new_contour(l)
+        n := 48
+        meta := on_arc(s, s[PROGRESS])
+        final_state := Vec2{px(p, meta.x), py(p, meta.y)}
+        tip: f32 = width_px * 4.0 if s[PROGRESS] >= 1.0 else 0.0
+        prior_value := Vec2{px(p, s[X0]), py(p, s[Y0])}
+        for k in 0..=n: # Stop the shaft at the base of the arrowhead.
+            q := on_arc(s, s[PROGRESS] * f32(i32(k)) / f32(i32(n)))
+            z := Vec2{px(p, q.x), py(p, q.y)}
+            if distance_to(z, final_state) < tip * 0.8:
+                break
+            line_to(l, z.x, z.y)
+            prior_value = z
+        extent := distance_to(prior_value, final_state)
+        if extent > 0.01 and tip > 0.0:
+            line_to(l, final_state.x - (final_state.x - prior_value.x) / extent * tip * 0.8, final_state.y - (final_state.y - prior_value.y) / extent * tip * 0.8)
+        stroke_edges(l, width_px / 2.0, 1, 0)
+        touched = paint(l, color, opacity)
+        if extent > 0.01 and tip > 0.0:
+            dx := (final_state.x - prior_value.x) / extent
+            dy := (final_state.y - prior_value.y) / extent
+            clear(l.sides)
+            triangle(l, final_state, Vec2{final_state.x - dx * tip - dy * tip * 0.45, final_state.y - dy * tip + dx * tip * 0.45}, Vec2{final_state.x - dx * tip + dy * tip * 0.45, final_state.y - dy * tip - dx * tip * 0.45})
+            touched = union_box(touched, paint(l, color, opacity))
+    case Pulse: # Move a point along the full extent of another figure.
+        r := state_at(e, g.ref[0], t)
+        x := px(p, r[X0] + (r[X1] - r[X0]) * s[PROGRESS])
+        y := py(p, r[Y0] + (r[Y1] - r[Y0]) * s[PROGRESS])
+        if e.figures[g.ref[0]].shape is Arc:
+            q := on_arc(r, s[PROGRESS])
+            disk(l, px(p, q.x), py(p, q.y), s[Y1] * p.k)
+            fill_edges(l)
+            return paint(l, color, opacity)
+        disk(l, x, y, s[Y1] * p.k)
+        fill_edges(l)
+        touched = paint(l, color, opacity * min(1.0, 8.0 * min(s[PROGRESS], 1.0 - s[PROGRESS])))
+    case FunctionPlot:
+        q := e.plots[g.plot]
+        n := 360
+        end_value := f64(s[X0]) + f64(s[X1] - s[X0]) * f64(s[PROGRESS])
+        clear(l.point_list)
+        clear(l.paths)
+        follows := false
+        m := f64(s[BLEND])
+        for k in 0..=n:
+            x := min(f64(s[X0]) + f64(s[X1] - s[X0]) * f64(k) / f64(n), end_value)
+            v := blended(e, g, m, x, 0.0)
+            margin := (q.d - q.c) * 0.02
+            if not (v >= q.c - margin and v <= q.d + margin): # Break at nonfinite values too.
+                follows = false
+            else:
+                if not follows:
+                    begin_path(l)
+                line_to(l, px(p, plot_x(q, x)), py(p, plot_y(q, v)))
+                follows = true
+            if x >= end_value:
+                break
+        stroke_edges(l, width_px / 2.0, 1, 1)
+        touched = paint(l, color, opacity)
+    case Area:
+        q := e.plots[g.plot]
+        n := i64(s[Y0] + 0.5)
+        zero := py(p, plot_y(q, clamp(0.0, q.c, q.d)))
+        if n >= 1:
+            h := f64(s[X1] - s[X0]) / f64(n)
+            for k in 0..n:
+                x := f64(s[X0]) + h * f64(k)
+                y := py(p, plot_y(q, clamp(elevation(e, g.ref[0], t, x), q.c, q.d)))
+                new_contour(l)
+                a := px(p, plot_x(q, x))
+                b := px(p, plot_x(q, x + h))
+                spacing := min((b - a) * 0.06, 2.0 * p.k)
+                for z in [Vec2{a + spacing, zero}, Vec2{b - spacing, zero}, Vec2{b - spacing, y}, Vec2{a + spacing, y}, Vec2{a + spacing, zero}]:
+                    line_to(l, z.x, z.y)
+                fill_edges(l)
+                touched = union_box(touched, paint(l, color, opacity))
+        else:
+            new_contour(l)
+            line_to(l, px(p, plot_x(q, f64(s[X0]))), zero)
+            for k in 0..=200:
+                x := f64(s[X0]) + f64(s[X1] - s[X0]) * f64(k) / 200.0
+                line_to(l, px(p, plot_x(q, x)), py(p, plot_y(q, clamp(elevation(e, g.ref[0], t, x), q.c, q.d))))
+            line_to(l, px(p, plot_x(q, f64(s[X1]))), zero)
+            fill_edges(l)
+            touched = paint(l, color, opacity)
+    case PointOn:
+        q := e.plots[g.plot]
+        x := f64(s[X0])
+        disk(l, px(p, plot_x(q, x)), py(p, plot_y(q, elevation(e, g.ref[0], t, x))), s[Y1] * s[SCALE_FACTOR] * p.k)
+        fill_edges(l)
+        touched = paint(l, color, opacity)
+    case Tangent, Secant:
+        q := e.plots[g.plot]
+        c := e.figures[g.ref[0]].ref[0]
+        xa := f64(state_at(e, g.ref[0], t)[X0])
+        y_a := elevation(e, c, t, xa)
+        m := 0.0
+        if g.shape is Secant:
+            xb := f64(state_at(e, g.ref[1], t)[X0])
+            m = (elevation(e, c, t, xb) - y_a) / (xb - xa) if abs(xb - xa) > 1e-6 else slope_at(e, c, t, xa)
+        else:
+            m = slope_at(e, c, t, xa)
+        dx := 1.0
+        extent := f64(distance_to(Vec2{plot_x(q, 0.0), plot_y(q, 0.0)}, Vec2{plot_x(q, dx), plot_y(q, m * dx)}))
+        midpoint := f64(s[X1]) / extent * f64(s[PROGRESS]) # Keep the requested screen length within the plot.
+        a := xa - midpoint
+        b := xa + midpoint
+        if g.shape is Secant:
+            a = q.a
+            b = q.b
+        if abs(m) > 1e-9:
+            u := xa + (q.c - y_a) / m
+            v := xa + (q.d - y_a) / m
+            a = max(a, min(u, v))
+            b = min(b, max(u, v))
+        a = max(a, q.a)
+        b = min(b, q.b)
+        touched = draw_line(p, Vec2{px(p, plot_x(q, a)), py(p, plot_y(q, y_a + m * (a - xa)))}, Vec2{px(p, plot_x(q, b)), py(p, plot_y(q, y_a + m * (b - xa)))}, width_px, 0.0, color, opacity)
+    case Photo:
+        touched = paint_photo(p, e, g.category, px(p, s[X0]), py(p, s[Y0]), px(p, s[X1]), py(p, s[Y1]), opacity, p.k / p.base)
+    case Space:
+        touched = paint_space(p, e, f, s, t)
+    return touched
+
+func on_arc(s: State, u: f32) -> Vec2: # Longer jumps have higher arcs.
+    height_px := min(abs(s[X1] - s[X0]) * 0.55 + 24.0, 250.0)
+    mx := (s[X0] + s[X1]) / 2.0
+    my := (s[Y0] + s[Y1]) / 2.0 - height_px * 1.6
+    v := 1.0 - u
+    return Vec2{v * v * s[X0] + 2.0 * u * v * mx + u * u * s[X1], v * v * s[Y0] + 2.0 * u * v * my + u * u * s[Y1]}
+
+func arrow(p: *Painter, a: Vec2, b: Vec2, width_px: f32, color: u32, opacity: f32) -> Box:
+    l := p.canvas
+    extent := distance_to(a, b)
+    if extent < 0.5:
+        return Box{}
+    tip := min(width_px * 4.5, extent)
+    dx := (b.x - a.x) / extent
+    dy := (b.y - a.y) / extent
+    c := Vec2{b.x - dx * tip, b.y - dy * tip}
+    touched := draw_line(p, a, Vec2{b.x - dx * tip * 0.9, b.y - dy * tip * 0.9}, width_px, 0.0, color, opacity)
+    clear(l.sides)
+    triangle(l, b, Vec2{c.x - dy * tip * 0.42, c.y + dx * tip * 0.42}, Vec2{c.x + dy * tip * 0.42, c.y - dx * tip * 0.42})
+    return union_box(touched, paint(l, color, opacity))
+
+priv func paint_photo(p: *Painter, e: *SceneGraph, photo: i64, x0: f32, y0: f32, x1: f32, y1: f32, opacity: f32, zoom: f32) -> Box: # Cache the stationary camera image and stretch it during zoom.
+    w := i64((x1 - x0) / zoom + 0.5)
+    h := i64((y1 - y0) / zoom + 0.5)
+    if w < 1 or h < 1:
+        return Box{}
+    complete := p.photos[{photo, w, h}]
+    small: &list[u32] = heap([])
+    if complete is &list[u32]:
+        small = complete
+    else:
+        o := ptr(e.photos[photo])
+        reserve(small, w * h)
+        ow := i64(o.width)
+        for y in 0..h:
+            y_a := y * i64(o.height) / h
+            yb := max((y + 1) * i64(o.height) / h, y_a + 1)
+            for x in 0..w:
+                xa := x * ow / w
+                xb := max((x + 1) * ow / w, xa + 1)
+                sum_of: array[i64, 3]
+                for j in y_a..yb:
+                    for i in xa..xb:
+                        for c in 0..3:
+                            sum_of[c] += o.pixels[(j * ow + i) * 4 + c]
+                n := (yb - y_a) * (xb - xa)
+                append(small, 0xff000000 or u32(sum_of[0] / n) << 16 or u32(sum_of[1] / n) << 8 or u32(sum_of[2] / n))
+        p.photos[{photo, w, h}] = small
+    l := p.canvas
+    c := Box{i64(max(x0, 0.0)), i64(max(y0, 0.0)), min(i64(max(x1, 0.0)), l.w), min(i64(max(y1, 0.0)), l.h)}
+    if empty(c):
+        return Box{}
+    a := u32(i32(opacity * 256.0 + 0.5))
+    for y in c.y0..c.y1:
+        for x in c.x0..c.x1:
+            q := ptr(l.surface_pixels[y * l.w + x])
+            if zoom == 1.0:
+                q.* = blend_factor(q.*, small[min(y - i64(y0), h - 1) * w + min(x - i64(x0), w - 1)], a)
+                continue
+            u := clamp((f32(i32(x)) + 0.5 - x0) / zoom - 0.5, 0.0, f32(i32(w)) - 1.001)
+            v := clamp((f32(i32(y)) + 0.5 - y0) / zoom - 0.5, 0.0, f32(i32(h)) - 1.001)
+            i := i64(i32(u))
+            j := i64(i32(v))
+            upper_half := blend_colors(small[j * w + i], small[j * w + i + 1], u - f32(i32(i)))
+            lower_half := blend_colors(small[(j + 1) * w + i], small[(j + 1) * w + i + 1], u - f32(i32(i)))
+            q.* = blend_factor(q.*, blend_colors(upper_half, lower_half, v - f32(i32(j))), a)
+    return c
+
+priv func focus_camera(p: *Painter, e: *SceneGraph, t: f64): # The camera is the first figure.
+    s := state_at(e, 0, t)
+    p.cx = s[X0]
+    p.cy = s[Y0]
+    p.k = p.base * s[SCALE_FACTOR] if s[SCALE_FACTOR] != 1.0 else p.base
+
+func begin_frame(p: *Painter, e: *SceneGraph, start_value: f64, end_value: f64, empty_base: bool = false) -> i64: # Paint static figures into the base and return the first changing figure.
+    l := p.canvas
+    first_item := 0
+    while first_item < e.figures.len and not changes(e, first_item, start_value, end_value):
+        first_item += 1
+    # Avoid copying the full base to NV12 while only the drawing changes.
+    if empty_base and first_item == 1:
+        return first_item
+    focus_camera(p, e, end_value)
+    clear_canvas(l)
+    for background in e.backgrounds:
+        if background >= first_item and changes(e,background,start_value,end_value):
+            first_item = 0
+            break
+    if first_item > 0:
+        for background in e.backgrounds:
+            _ = paint_figure(p,e,background,end_value)
+    for f in 0..first_item:
+        if e.figures[f].shape is Drawing and e.drawings[e.figures[f].category].fullscreen:
+            continue
+        _ = paint_figure(p, e, f, end_value)
+    commit_base(l)
+    return first_item
+
+func draw_at(p: *Painter, e: *SceneGraph, first_item: i64, t: f64):
+    l := p.canvas
+    focus_camera(p, e, t)
+    restore_base(l)
+    touched := Box{}
+    if first_item == 0:
+        for background in e.backgrounds:
+            touched = union_box(touched,paint_figure(p,e,background,t))
+    for f in first_item..e.figures.len:
+        if e.figures[f].shape is Drawing and e.drawings[e.figures[f].category].fullscreen:
+            continue
+        with scratch():
+            touched = union_box(touched, paint_figure(p, e, f, t))
+    touch(l, touched)

@@ -1,0 +1,2030 @@
+# Measure, build and update script pieces.
+use fs
+use math
+use image
+use typeface
+
+# Layout
+
+priv func text_data(p: *Piece, k: i64) -> &strview:
+    return p.data_buf[k].content if k < p.data_buf.len else ""
+
+priv func misspelled(p: *Piece, as_name: &strview) -> ScriptError:
+    return ScriptError{p.source_line, tr("Use: ","se escribe: ") + as_name}
+
+func contents(g: *Scene, p: *Piece) -> (&list[&strview], &list[&strview])|ScriptError: # Panel rows and referenced columns.
+    if p.data_buf.len == 0:
+        return misspelled(p, local_word("pieces",p.category) + tr(" name = file#part, or lines in quotes"," nombre = archivo#parte, o los renglones entre comillas"))
+    if p.data_buf[0].is_quoted:
+        owned: &list[&strview] = heap([])
+        for d in p.data_buf:
+            if not d.is_quoted:
+                return excess(p.source_line, d.content, tr("lines in quotes","renglones entre comillas"))
+            append(owned, d.content)
+        return owned, heap([])
+    if p.data_buf.len > 1:
+        return excess(p.source_line, p.data_buf[1].content, tr("a file or lines in quotes","un archivo o renglones entre comillas"))
+    is_code := p.category == "code"
+    requested := p.data_buf[0].content
+    split_at := find(requested, "#" if is_code else ":") ifnull requested.len
+    filename := requested[:split_at]
+    path := g.directory+"code/"+filename
+    if not path_exists(path):
+        path = g.directory+"codigo/"+filename
+    data_buf := read_file(path)
+    if data_buf is FsError:
+        return ScriptError{p.source_line, tr("Could not read code/","no se puede leer codigo/") + filename}
+    content := heap(replace(view(data_buf), "\r", ""))
+    if is_code:
+        source_lines := read_part(content, requested[min(split_at + 1, requested.len):])
+        if source_lines.len == 0:
+            return ScriptError{p.source_line, filename + tr(" has no part named '"," no tiene la parte '") + requested[min(split_at + 1, requested.len):] + "'"}
+        return source_lines, columns_of(content)
+    end_value := parse_int(requested[min(split_at + 1, requested.len):]) ifnull 1000
+    source_lines: &list[&strview] = heap([])
+    for k, l in split(content, "\n"):
+        if k < end_value and l.len > 0:
+            append(source_lines, heap(l))
+    return source_lines, heap([])
+
+priv func rows_of(p: *Piece) -> &list[&list[&strview]]: # Slash-separated.
+    row_count: &list[&list[&strview]] = heap([])
+    append(row_count, heap([]))
+    for d in p.data_buf:
+        if d.content == "/" and not d.is_quoted:
+            append(row_count, heap([]))
+        else:
+            append(row_count[row_count.len - 1], d.content)
+    return row_count
+
+# Read positional data first, then accept only known option pairs.
+priv func valid_options(d: &listview[Token], j: i64, opts: &strview, r: i64) -> ScriptError?:
+    k := j
+    while k < d.len:
+        lookup_key := canonical("words",d[k].content)
+        if d[k].is_quoted or not contains(words(opts), lookup_key):
+            return excess(r, d[k].content, local_options(opts))
+        for i in j..k:
+            if canonical("words",d[i].content) == lookup_key:
+                return ScriptError{r, tr("Repeated '","se repite '") + local_word("words",lookup_key) + tr("'; use each option once: ","'; usa una sola vez cada opcion: ") + local_options(opts)}
+        k += 1
+        for n in 0..(3 if lookup_key == "from" else 1):
+            if k == d.len:
+                return ScriptError{r, tr("Missing value for ","falta el valor de ") + local_word("words",lookup_key) + tr("; options: ","; opciones: ") + local_options(opts)}
+            a: f64
+            b: f64
+            if contains(words("x y z"), lookup_key):
+                if not range_of(d[k].content, ptr(a), ptr(b)) or b <= a:
+                    return excess(r, d[k].content, tr("an increasing range such as -3..3","un rango creciente como -3..3"))
+            else:
+                v := parse_float(d[k].content) ifnull return excess(r, d[k].content, tr("a number after ","un numero despues de ") + local_word("words",lookup_key))
+                if (lookup_key == "every" or lookup_key == "of" or lookup_key == "size") and v <= 0.0:
+                    return excess(r, d[k].content, tr("a positive number","un numero positivo"))
+            k += 1
+    return null
+
+priv func validate_data(p: *Piece) -> ScriptError?:
+    d := p.data_buf
+    r := p.source_line
+    n := d.len
+    total_count := n
+    opts: &strview = ""
+    usage_flags: &strview = local_word("pieces",p.category) + tr(" with no additional data"," sin mas datos")
+    switch p.category:
+    case "text", "list":
+        if n == 0:
+            return misspelled(p, local_word("pieces",p.category) + tr(" name = quoted text"," nombre = texto entre comillas"))
+        for x in d:
+            if not x.is_quoted:
+                return excess(r, x.content, tr("quoted text, top left center right bottom below small big huge or color","texto entre comillas, arriba izquierda centro derecha abajo debajo chico grande enorme o color"))
+    case "formula", "image":
+        total_count = 1
+        usage_flags = tr("a quoted formula or an image file; top left center right bottom below","una formula entre comillas o un archivo de imagen; arriba izquierda centro derecha abajo debajo")
+    case "chart", "space":
+        return valid_options(d, 0, "x y" if p.category == "chart" else "x y z", r)
+    case "axis":
+        opts = "every"
+        total_count = 1
+    case "band", "range":
+        total_count = 3 if p.category == "range" and n >= 3 and d[2].is_quoted else 2
+        usage_flags = tr("axis 0..100 and a quoted label for range","eje 0..100 y para rango un rotulo entre comillas")
+    case "curve":
+        total_count = 2
+        a: f64
+        b: f64
+        if n > 2 and range_of(d[2].content, ptr(a), ptr(b)):
+            total_count += 1
+        if n > total_count and d[total_count].is_quoted:
+            total_count += 1
+        usage_flags = tr("chart function [0..1] [quoted label]","grafico funcion [0..1] [rotulo entre comillas]")
+    case "point", "trail", "ball", "vector", "cube", "sphere", "torus", "cone":
+        total_count = 2 if p.category == "point" else 3 if p.category == "trail" or p.category == "ball" and (n == 3 or canonical("words",text_data(p, 3)) == "size") else 4
+        for j in 1..min(total_count, n):
+            if parse_float(d[j].content) is null:
+                return excess(r, d[j].content, tr("numeric coordinates","coordenadas numericas"))
+        usage_flags = tr("curve and x coordinate","curva y coordenada x")
+        if p.category != "point":
+            opts = "steps pace" if p.category == "trail" else "from" if p.category == "vector" else "size" if p.category == "ball" else "size alpha"
+    case "points":
+        for j in 1..n:
+            if d[j].content != "/" and parse_float(d[j].content) is null:
+                return excess(r, d[j].content, tr("pairs of numbers separated by /","pares de numeros separados por /"))
+    case "tangent", "secant", "curve3":
+        total_count = 1 if p.category == "tangent" else 2 if p.category == "secant" else 5
+    case "surface", "area":
+        total_count = 2
+        opts = "alpha" if p.category == "surface" else "parts"
+    case "value":
+        j := 1 if n > 0 and d[0].is_quoted else 0
+        total_count = j + (1 if parse_float(text_data(p, j)) is f64 else 2)
+        opts = "decimals"
+    case "bars":
+        for j, x in d:
+            if canonical("words",x.content) == "unit" and not x.is_quoted:
+                total_count = j + 2
+                usage_flags = tr("one unit at the end","una sola unidad al final")
+                break
+    case "table", "diagram", "network", "chain":
+        if n == 0:
+            return misspelled(p, local_word("pieces",p.category) + tr(" name = data"," nombre = datos"))
+    case:
+        pass
+    if n < total_count:
+        return ScriptError{r, tr("Missing data for ","faltan datos para ") + local_word("pieces",p.category) + tr("; expected ","; se esperan ") + total_count + tr(" before the options"," antes de las opciones")}
+    if opts.len > 0:
+        return valid_options(d, total_count, opts, r)
+    if n > total_count:
+        return excess(r, d[total_count].content, usage_flags)
+    return null
+
+func measure(g: *Scene, i: i64) -> ScriptError?:
+    p := ptr(g.pieces[i])
+    if p.category == "drawing":
+        if p.data_buf.len == 0:
+            return misspelled(p,tr("drawing s = room progress 0","dibujo s = sala avance 0"))
+        p.wide = true
+        p.tall = true
+        p.w = 600*p.size_hint
+        p.h = 360*p.size_hint
+        return null
+    try validate_data(p)
+    beside := p.zone == LEFT or p.zone == RIGHT
+    switch p.category:
+    case "text":
+        size_hint := 40.0 * p.size_hint
+        for d in p.data_buf:
+            for l in lines_of(g, d.content, size_hint, SANS, 800.0 if beside else 1600.0):
+                append(p.source_lines, l)
+                p.w = max(p.w, width_of(g, l, size_hint, SANS))
+        p.h = f32(i32(p.source_lines.len)) * 1.35 * size_hint
+        if p.source_lines.len == 0:
+            return misspelled(p, tr("text name = \"what to say\"","texto nombre = \"lo que dice\""))
+    case "list":
+        size_hint := 36.0 * p.size_hint
+        for d in p.data_buf:
+            lines := lines_of(g, d.content, size_hint, SANS, 740.0 if beside else 1450.0)
+            for k, l in lines:
+                append(p.source_lines, l if k == 0 else heap("\t" + l)) # Entries after the first.
+                p.w = max(p.w, width_of(g, l, size_hint, SANS) * 1.04 + 1.2 * size_hint)
+            p.h += f32(i32(lines.len)) * 1.3 * size_hint + 0.6 * size_hint
+    case "formula":
+        if p.data_buf.len == 0 or not p.data_buf[0].is_quoted:
+            return misspelled(p, tr("formula name = \"x^2 + 1\"","formula nombre = \"x^2 + 1\""))
+        f := formula_of(p.data_buf[0].content, g.directory + "cache/tex")
+        p.w = (f.box.x1 - f.box.x0) * TEX_SCALE * p.size_hint
+        p.h = (f.box.y1 - f.box.y0) * TEX_SCALE * p.size_hint
+    case "code", "error":
+        source_lines, _ := try contents(g, p)
+        p.source_lines = source_lines
+        size_hint := based_on(p.category == "code", 34.0, 28.0) * p.size_hint
+        for l in source_lines:
+            p.w = max(p.w, width_of(g, l, size_hint, MONO) + 76.0)
+        p.h = f32(i32(source_lines.len)) * 1.5 * size_hint + 76.0 - 0.6 * size_hint
+    case "table":
+        row_count := rows_of(p)
+        for f in row_count:
+            if f.len != row_count[0].len:
+                return ScriptError{p.source_line, tr("Table rows must have ","las filas de la tabla tienen que tener ") + row_count[0].len + tr(" values to match the headings; one has "," valores, como los titulos, y hay una con ") + f.len + tr(" (separate rows with / )"," (se separan con / )")}
+        for c in 0..row_count[0].len:
+            width_px: f32 = 70.0
+            for f in row_count:
+                width_px = max(width_px, width_of(g, f[c], 30.0 * p.size_hint, MONO) + 48.0)
+            p.w += width_px
+        p.h = f32(i32(row_count.len)) * 60.0 * p.size_hint
+    case "bars":
+        n := 0
+        for d in p.data_buf:
+            n += 1 if parse_float(d.content) != null else 0
+        if n == 0:
+            return misspelled(p, tr("bars name = \"one\" 12 \"another\" 30 unit \"ms\"","barras nombre = \"una\" 12 \"otra\" 30 unidad \"ms\""))
+        p.w = 900.0
+        p.wide = true
+        p.h = f32(i32(n)) * 82.0 * p.size_hint
+    case "diagram":
+        d := try diagram_of(g, p)
+        p.w = d.w
+        p.h = d.h
+    case "network":
+        p.w = 700.0
+        p.h = 380.0
+        p.wide = true
+        p.tall = true
+    case "chart", "space":
+        p.w = 700.0
+        p.h = 420.0
+        p.wide = true
+        p.tall = true
+    case "axis":
+        p.w = 1674.0
+        p.h = 346.0
+    case "image":
+        p.w = 700.0
+        p.h = 380.0
+        p.wide = true
+        p.tall = true
+    case "strip": # Strip with explicit values or a repeated cell count.
+        width_px, n := strip_size(g, p)
+        if n == 0:
+            return misspelled(p, tr("strip t = \"name\" 1 2 3, or x24 for empty cells","tira t = \"nombre\" 1 2 3, o x24 para celdas vacias"))
+        p.w = strip_label(g, p) + width_px * f32(i32(n))
+        p.h = 62.0 * p.size_hint
+    case "chain": # Each entry gives the parent of one node.
+        p.w = 900.0
+        p.wide = true
+        p.h = 380.0 * p.size_hint
+    case "grid":
+        p.w = 700.0
+        p.h = 380.0
+        p.wide = true
+        p.tall = true
+    case "value":
+        p.w = width_of(g, text_data(p, 0) if p.data_buf.len > 0 and p.data_buf[0].is_quoted else "", 44.0 * p.size_hint, SANS) + 170.0 * p.size_hint
+        p.h = 56.0 * p.size_hint
+    case:
+        pass
+    return null
+
+priv func empty_in(d: Token) -> i64: # x24
+    if d.is_quoted or d.content.len < 2 or d.content[0] != 'x':
+        return 0
+    return parse_int(d.content[1:]) ifnull 0
+
+priv func strip_size(g: *Scene, p: *Piece) -> (f32, i64): # Cell width and count.
+    width_px: f32 = 62.0 * p.size_hint
+    n := 0
+    for j, d in p.data_buf:
+        if j == 0 and d.is_quoted:
+            continue
+        if empty_in(d) > 0:
+            n += empty_in(d)
+            continue
+        n += 1
+        width_px = max(width_px, width_of(g, d.content, 28.0 * p.size_hint, MONO) + 22.0 * p.size_hint)
+    return width_px, n
+
+priv func strip_label(g: *Scene, p: *Piece) -> f32:
+    if p.data_buf.len == 0 or not p.data_buf[0].is_quoted:
+        return 0.0
+    return max(150.0 * p.size_hint, width_of(g, p.data_buf[0].content, 30.0 * p.size_hint, SANS) + 30.0)
+
+# Layer diagrams so arrows avoid nodes.
+
+type Node:
+    id: &strview
+    content: &strview
+    layer: i64
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+    sort_order: f32
+
+type Union:
+    from_index: i64
+    a: i64
+    factor_by: &list[i64] = heap([]) # Invisible routing nodes.
+
+type Diagram:
+    graph_nodes: &list[Node] = heap([])
+    links: &list[Union] = heap([])
+    w: f32
+    h: f32
+
+priv func diagram_of(g: *Scene, p: *Piece) -> Diagram|ScriptError:
+    d := Diagram{}
+    size_hint := 30.0 * p.size_hint
+    last_value := -1
+    arrow_head := false
+    for t in p.data_buf:
+        content := t.content
+        if t.is_quoted:
+            if last_value < 0 or arrow_head:
+                return misspelled(p, tr("diagram d = a \"One\" -> b \"Two\"; a -> c \"Three\"","diagrama d = a \"Uno\" -> b \"Dos\"; a -> c \"Tres\""))
+            d.graph_nodes[last_value].content = content
+            continue
+        if content == "->":
+            if arrow_head or last_value < 0:
+                return misspelled(p, tr("diagram d = source -> target","diagrama d = origen -> destino"))
+            arrow_head = true
+            continue
+        split_here := ends_with(content, ";")
+        if split_here:
+            content = content[:content.len - 1]
+        if content.len > 0:
+            this_one := -1
+            for k, n in d.graph_nodes:
+                if n.id == content:
+                    this_one = k
+            if this_one < 0:
+                this_one = d.graph_nodes.len
+                append(d.graph_nodes, Node{id = content, content = content})
+            if arrow_head and last_value >= 0:
+                append(d.links, Union{from_index = last_value, a = this_one})
+            last_value = this_one
+        arrow_head = false
+        if split_here:
+            last_value = -1
+    if arrow_head or d.graph_nodes.len == 0:
+        return misspelled(p, tr("diagram d = source -> target","diagrama d = origen -> destino"))
+    for iteration in 0..d.graph_nodes.len: # Place each node after all its predecessors.
+        for u in d.links:
+            if d.graph_nodes[u.a].layer <= d.graph_nodes[u.from_index].layer and d.graph_nodes[u.from_index].layer + 1 < d.graph_nodes.len:
+                d.graph_nodes[u.a].layer = d.graph_nodes[u.from_index].layer + 1
+    for n in d.graph_nodes:
+        n.w = width_of(g, n.content, size_hint, SANS) + 56.0 * p.size_hint
+        n.h = 76.0 * p.size_hint
+    for u in d.links:
+        for c in d.graph_nodes[u.from_index].layer + 1..d.graph_nodes[u.a].layer:
+            append(u.factor_by, d.graph_nodes.len)
+            append(d.graph_nodes, Node{id = "", content = "", layer = c, w = 20.0, h = 20.0})
+    layers := 0
+    for n in d.graph_nodes:
+        layers = max(layers, n.layer + 1)
+    # Stack layers along one axis and group nodes near their predecessors on the other.
+    length_gap: f32 = based_on(p.alternate, 70.0, 110.0) * p.size_hint
+    width_gap: f32 = based_on(p.alternate, 60.0, 40.0) * p.size_hint
+    total_width: f32 = 0.0
+    offset_at: f32 = 0.0
+    for c in 0..layers:
+        layer_index: &list[i64] = heap([])
+        defer free(layer_index)
+        extent: f32 = 0.0
+        sum_of: f32 = -width_gap
+        for k, n in d.graph_nodes:
+            if n.layer != c:
+                continue
+            arriving: f32 = 0.0
+            total: f32 = 0.0
+            for u in d.links:
+                for j in 0..=u.factor_by.len:
+                    a := u.from_index if j == 0 else u.factor_by[j - 1]
+                    b := u.a if j == u.factor_by.len else u.factor_by[j]
+                    if b == k:
+                        arriving += 1.0
+                        total += d.graph_nodes[a].x if p.alternate else d.graph_nodes[a].y
+            n.sort_order = total / arriving if arriving > 0.0 else f32(i32(k))
+            at := layer_index.len
+            while at > 0 and d.graph_nodes[layer_index[at - 1]].sort_order > n.sort_order + 0.01:
+                at -= 1
+            insert(layer_index, at, k)
+            extent = max(extent, n.h if p.alternate else n.w)
+            sum_of += (n.w if p.alternate else n.h) + width_gap
+        side_len := -sum_of / 2.0
+        for k in layer_index:
+            n := ptr(d.graph_nodes[k])
+            if p.alternate:
+                n.x = side_len + n.w / 2.0
+                n.y = offset_at + extent / 2.0
+                side_len += n.w + width_gap
+            else:
+                n.y = side_len + n.h / 2.0
+                n.x = offset_at + extent / 2.0
+                side_len += n.h + width_gap
+        offset_at += extent + length_gap
+        total_width = max(total_width, sum_of)
+    offset_at -= length_gap
+    for n in d.graph_nodes: # Map local coordinates to a box starting at zero.
+        if p.alternate:
+            n.x += total_width / 2.0
+        else:
+            n.y += total_width / 2.0
+    d.w = total_width if p.alternate else offset_at
+    d.h = offset_at if p.alternate else total_width
+    return d
+
+priv func border_of(n: Node, toward: Vec2, k: f32) -> Vec2: # Arrow exit point on the node boundary.
+    dx := toward.x - n.x
+    dy := toward.y - n.y
+    if n.id.len == 0 or abs(dx) < 0.01 and abs(dy) < 0.01:
+        return Vec2{n.x, n.y}
+    f := min((n.w * k / 2.0 + 7.0) / max(abs(dx), 0.01), (n.h * k / 2.0 + 7.0) / max(abs(dy), 0.01))
+    return Vec2{n.x + dx * f, n.y + dy * f}
+
+# Construction
+
+priv func increment(p: *Piece) -> *&list[i64]: # Figures that appear together.
+    append(p.step_list, heap([]))
+    return ptr(p.step_list[p.step_list.len - 1])
+
+priv func part_id(p: *Piece, identifier: &strview) -> *&list[i64]:
+    for q in p.subparts:
+        if q.identifier == identifier:
+            return ptr(q.figures)
+    append(p.subparts, Part{heap(identifier), heap([])})
+    return ptr(p.subparts[p.subparts.len - 1].figures)
+
+priv func write_rich_text(g: *Scene, content: &strview, x: f32, y: f32, size_hint: f32, color: u32, align: f32, enabled: *bool) -> i64: # Emphasize text between asterisks.
+    clean := replace(content, "*", "")
+    f := write_text(g, clean, x, y, size_hint, color, SANS, align)
+    n := g.graph.figures[f].start_value
+    for c in content:
+        if c == "*":
+            enabled.* = not enabled.*
+        elif c != " ":
+            if enabled.* and n < g.graph.letters.len:
+                g.graph.letters[n].color = DATA
+            n += 1
+    return f
+
+priv func add_formula(g: *Scene, p: *Piece, tex: &strview, pause: f64) -> &list[(i64, i64)]: # One figure per symbol.
+    f := formula_of(tex, g.directory + "cache/tex")
+    zoom_factor := TEX_SCALE * p.size_hint * p.k
+    cx := p.x + p.w / 2.0 - (f.box.x0 + f.box.x1) / 2.0 * zoom_factor
+    cy := p.y + p.h / 2.0 - (f.box.y0 + f.box.y1) / 2.0 * zoom_factor
+    output_data: &list[(i64, i64)] = heap([])
+    for s in f.symbols:
+        q := put_figure(g, TextShape, cx + s.x * zoom_factor, cy + s.y * zoom_factor, 0.0, 0.0, 0)
+        color := s.color if s.color != 0 else p.color if p.color != 0 else INK
+        g.graph.figures[q].start_value = g.graph.letters.len
+        append(g.graph.letters, Letter{-1, i32(s.outline_id), 0.0, 0.0, zoom_factor, color})
+        g.graph.figures[q].end_value = g.graph.letters.len
+        g.graph.figures[q].box = Bounds{(s.box.x0 - s.x) * zoom_factor, (s.box.y0 - s.y) * zoom_factor, (s.box.x1 - s.x) * zoom_factor, (s.box.y1 - s.y) * zoom_factor}
+        append(output_data, {q, s.outline_id})
+    return output_data
+
+priv func axis_label(g: *Scene, stride_: f64, start_value: f64, end_value: f64) -> &list[f64]:
+    s: &list[f64] = heap([])
+    v := ceil(start_value / stride_ - 1e-9) * stride_
+    while v <= end_value + 1e-9:
+        append(s, 0.0 if abs(v) < 1e-9 else v)
+        v += stride_
+    return s
+
+priv func options_of(p: *Piece, identifier: &strview, a: *f64, b: *f64) -> bool: # x -3..3
+    for k in 0..p.data_buf.len - 1:
+        if canonical("words",p.data_buf[k].content) == identifier and range_of(p.data_buf[k + 1].content, a, b):
+            return true
+    return false
+
+priv func x_at(g: *Scene, axis_name: i64, val: f64) -> f32: # On a one-dimensional axis.
+    e := ptr(g.pieces[axis_name])
+    spacing := 0.13 * (e.b - e.a)
+    return e.x + f32((val - e.a + spacing) / (e.b - e.a + 2.0 * spacing)) * e.w
+
+priv func axis_y(g: *Scene, axis_name: i64) -> f32:
+    return g.pieces[axis_name].y + 196.0 * g.pieces[axis_name].k
+
+priv func tip(g: *Scene, axis_name: i64, val: f64, from_end: bool) -> f32: # Put endpoint labels beside the axis when there is room.
+    k := g.pieces[axis_name].k
+    x := x_at(g, axis_name, val)
+    side_len: f32 = 47.0 * k if from_end else -47.0 * k
+    midpoint := width_of(g, parse_number(f32(val)), 30.0 * k, MONO) / 2.0 + 8.0
+    for q in g.pieces:
+        if q.category == "range" and q.data_buf.len > 1 and q.data_buf[0].content == g.pieces[axis_name].identifier:
+            u: f64
+            v: f64
+            if range_of(q.data_buf[1].content, ptr(u), ptr(v)):
+                for limit in [x_at(g, axis_name, u), x_at(g, axis_name, v)]:
+                    if abs(limit - x - side_len) < midpoint:
+                        return x - side_len
+    return x + side_len
+
+priv func photo_dimensions(g: *Scene, p: *Piece, filename: &strview) -> (i32, i32)|ScriptError:
+    filepath := g.directory + filename
+    png := ends_with(lower(filename), ".png")
+    if g.measure_only and png: # The PNG header suffices without a sheet.
+        f := open_file(filepath)
+        if f is File:
+            defer close(f)
+            d := read_bytes(f, 33)
+            if d is &bytesview and d.len == 33 and d[0] == 137 and view(d[1:4]) == "PNG" and view(d[12:16]) == "IHDR":
+                w: i32 = 0
+                h: i32 = 0
+                for k in 0..4:
+                    w = (w << 8) or i32(d[16 + k])
+                    h = (h << 8) or i32(d[20 + k])
+                if w > 0 and h > 0:
+                    return w, h
+    data_buf := read_file(filepath)
+    if data_buf is FsError:
+        return ScriptError{p.source_line, tr("Could not read image ","no se puede leer la imagen ") + filepath}
+    photo := decode_png(data_buf) if png else decode_jpg(data_buf)
+    if photo is ImageError:
+        return ScriptError{p.source_line, filename + ": " + photo.reason}
+    append(g.graph.photos, photo)
+    return photo.width, photo.height
+
+# Value mode shows numbers. Brightness mode uses unlabeled intensities in [0,1].
+priv func grid_data(g: *Scene, data_buf: &listview[Token], n: i64, source_line: i64) -> &list[f64]|ScriptError:
+    values: &list[f64] = heap([])
+    if data_buf.len == 0:
+        return ScriptError{source_line, tr("Missing ","faltan ") + n + tr(" numbers or file data.csv"," numeros o archivo datos.csv")}
+    if canonical("words",data_buf[0].content) == "file" or ends_with(lower(data_buf[0].content), ".csv"):
+        j := 1 if canonical("words",data_buf[0].content) == "file" else 0
+        if data_buf.len != j + 1:
+            return ScriptError{source_line, tr("Use file data.csv without other arguments","usa archivo datos.csv sin otros argumentos")}
+        filepath := g.directory + data_buf[j].content
+        filename := read_file(filepath)
+        if filename is FsError:
+            return ScriptError{source_line, tr("Could not read ","no se puede leer ") + filepath}
+        for k, row_text in split(view(filename), "\n"):
+            for token in words(replace(replace(row_text, ",", " "), ";", " ")):
+                append(values, parse_float(token) ifnull return ScriptError{source_line, filepath + ":" + (k + 1) + tr(": expected a number, got ",": se esperaba un numero, dice ") + token})
+    else:
+        for d in data_buf:
+            if d.content != "/":
+                append(values, parse_float(d.content) ifnull return excess(source_line, d.content, tr("space-separated numbers or file data.csv","numeros separados por espacios o archivo datos.csv")))
+    if values.len != n:
+        return ScriptError{source_line, tr("Grid requires ","la grilla necesita ") + n + tr(" values in row order; got "," valores por filas; hay ") + values.len}
+    return values
+
+priv func cell_light(g: *Scene, cell: &listview[i64], v: f64, span: f64):
+    glow := f32(clamp(v, 0.0, 1.0)) * 0.92
+    if span == 0.0:
+        starts_at(g, cell[0], BLEND, glow)
+    else:
+        animate(g, cell[0], BLEND, glow, span)
+    if span > 0.0 and cell.len == 2:
+        animate(g, cell[1], X1, f32(v), span)
+
+func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time needed to appear.
+    p := ptr(g.pieces[i])
+    g.current = i
+    e := ptr(g.graph)
+    if p.zone >= 0:
+        for q in 0..i: # A new piece replaces the previous occupant of its zone.
+            if g.pieces[q].on_screen and g.pieces[q].zone == p.zone and g.pieces[q].generation != p.generation:
+                hide_piece(g, q, 0.4)
+    p.on_screen = true
+    if p.category == "drawing":
+        return create_drawing(g,p)
+    if not p.stacked and (p.category == "text" or p.category == "image"):
+        append(g.plates, {g.t, p.zone, p.source_line})
+    k := p.k
+    midpoint := p.x + p.w / 2.0
+    switch p.category:
+    case "text":
+        size_hint := 40.0 * p.size_hint * k
+        enabled := false
+        for j, l in p.source_lines:
+            f := write_rich_text(g, l, midpoint, p.y + (f32(i32(j)) * 1.35 + 0.98) * size_hint, size_hint, p.color if p.color != 0 else INK, 0.5, ptr(enabled))
+            starts_at(g, f, PROGRESS, 0.0)
+            animate(g, f, ALPHA, 1.0, 0.0, 0.2 * f64(j))
+            animate(g, f, PROGRESS, 1.0, time_s(g, 0.9), 0.2 * f64(j), true)
+        return time_s(g, 0.9) + 0.2 * f64(p.source_lines.len - 1)
+    case "list":
+        size_hint := 36.0 * p.size_hint * k
+        y := p.y
+        new_items: *&list[i64] = increment(p)
+        for j, l in p.source_lines:
+            follows := starts_with(l, "\t")
+            if not follows:
+                if j > 0:
+                    y += 0.6 * size_hint
+                    new_items = increment(p)
+                append(new_items, put_figure(g, Circle, p.x + 0.3 * size_hint, y + 0.73 * size_hint, 0.0, 0.14 * size_hint, p.color if p.color != 0 else DATA))
+            content := l[1:] if follows else l
+            split_at := find(content, ": ")
+            x := p.x + 1.1 * size_hint
+            if split_at is i64 and not follows:
+                lookup_key := write_text(g, content[:split_at], x, y + 0.98 * size_hint, size_hint, p.color if p.color != 0 else DATA, BOLD)
+                append(new_items, lookup_key)
+                x += width_of(g, content[:split_at] + " ", size_hint, BOLD) + 0.15 * size_hint
+                content = content[split_at + 2:]
+            enabled := false
+            append(new_items, write_rich_text(g, content, x, y + 0.98 * size_hint, size_hint, INK, 0.0, ptr(enabled)))
+            y += 1.3 * size_hint
+        for j, s in p.step_list:
+            identifier := heap("" + (j + 1))
+            for f in s:
+                append(part_id(p, identifier), f)
+        p.shown = 1
+        show_piece(g, p.step_list[0], time_s(g, 0.5))
+        return time_s(g, 0.5)
+    case "formula":
+        p.symbols = add_formula(g, p, p.data_buf[0].content, 0.0)
+        n := max(p.symbols.len - 1, 1)
+        span := time_s(g, min(0.7 + 0.03 * f64(n), 1.8))
+        for j, s in p.symbols:
+            starts_at(g, s.0, PROGRESS, 0.0)
+            pause := (span - 0.5) * f64(j) / f64(n)
+            animate(g, s.0, ALPHA, 1.0, 0.0, pause)
+            animate(g, s.0, PROGRESS, 1.0, 0.5, pause, true)
+        return span
+    case "code", "error":
+        source_lines, columns := try contents(g, p)
+        size_hint := based_on(p.category == "code", 34.0, 28.0) * p.size_hint * k
+        _ = put_figure(g, Rectangle, p.x, p.y, p.x + p.w, p.y + p.h, PANEL, 1.6, BORDER, 13.5)
+        for j, l in source_lines:
+            f := write_text(g, l, p.x + 38.0 * k, p.y + 38.0 * k + 0.7 * size_hint + f32(i32(j)) * 1.5 * size_hint, size_hint, INK, MONO)
+            append(part_id(p, "" + (j + 1)), f)
+            if p.category == "code":
+                paint_code(g, f, l, columns)
+            elif starts_with(l, "error:"):
+                for x in e.figures[f].start_value..e.figures[f].start_value + 6:
+                    e.letters[x].color = LIGHT_BAD
+        show_piece(g, p.figures, time_s(g, 0.4))
+        return time_s(g, 0.4)
+    case "table":
+        row_count := rows_of(p)
+        height_px := 60.0 * p.size_hint * k
+        size_hint := 30.0 * p.size_hint * k
+        x := p.x
+        for j in 0..row_count.len:
+            _ = increment(p)
+        for c in 0..row_count[0].len:
+            width_px: f32 = 70.0
+            for f in row_count:
+                width_px = max(width_px, width_of(g, f[c], 30.0 * p.size_hint, MONO) + 48.0)
+            width_px *= k
+            for j, f in row_count:
+                y := p.y + f32(i32(j)) * height_px
+                content := write_text(g, f[c], x + width_px / 2.0, y + height_px / 2.0 + 0.35 * size_hint, size_hint, DIM if j == 0 else INK, MONO, 0.5)
+                append(p.step_list[j], content)
+                if j == 0:
+                    append(part_id(p, f[c]), content)
+                    continue
+                box := put_figure(g, Rectangle, x, y, x + width_px, y + height_px, p.color if p.color != 0 else DIM, 1.6, BORDER if p.color == 0 else p.color)
+                e.figures[box].box.x0 = 0.10
+                append(p.step_list[j], box)
+                for identifier in ["" + j + "." + row_count[0][c], "row" + j, row_count[0][c]]:
+                    append(part_id(p, identifier), box)
+                    append(part_id(p, identifier), content)
+            x += width_px
+        return show_steps(g, p, 0.12)
+    case "bars":
+        unit_size := ""
+        identifiers: &list[&strview] = heap([])
+        values: &list[f64] = heap([])
+        for j, d in p.data_buf:
+            v := parse_float(d.content)
+            if canonical("words",d.content) == "unit" and not d.is_quoted:
+                unit_size = heap(" " + text_data(p, j + 1))
+                break
+            if v is f64 and not d.is_quoted:
+                append(values, v)
+            else:
+                append(identifiers, d.content)
+        if identifiers.len != values.len:
+            return ScriptError{p.source_line, tr("Bars require pairs of names and numbers","en las barras va un nombre y un numero, de a pares")}
+        size_hint := 30.0 * p.size_hint * k
+        left_side: f32 = 0.0
+        larger := 1e-9
+        for j in 0..identifiers.len:
+            left_side = max(left_side, width_of(g, identifiers[j], size_hint, SANS))
+            larger = max(larger, values[j])
+        x0 := p.x + left_side + 24.0
+        usable := p.x + p.w - x0 - width_of(g, format_number(larger, 0) + "00" + unit_size, size_hint, MONO) - 20.0
+        height_px := p.h / f32(i32(identifiers.len))
+        for j in 0..identifiers.len:
+            y := p.y + (f32(i32(j)) + 0.5) * height_px
+            color := p.color if p.color != 0 else DATA
+            x1 := x0 + max(usable * f32(values[j] / larger), 3.0)
+            s := increment(p)
+            identifier := write_text(g, identifiers[j], x0 - 20.0, y + 0.35 * size_hint, size_hint, INK, SANS, 1.0)
+            bar := put_figure(g, Rectangle, x0, y - height_px * 0.3, x0, y + height_px * 0.3, color, 0.0, 0, 5.0)
+            val := put_figure(g, ValueLabel, x0 + 16.0, y + 0.35 * size_hint, 0.0, f32(MONO), INK)
+            e.figures[val].radius = size_hint
+            pt := find("" + values[j], ".") ifnull 0
+            e.figures[val].dash = f32(i32(("" + values[j]).len - pt - 1)) if abs(values[j] - floor(values[j])) > 1e-9 else 0.0
+            e.figures[val].tail = unit_size
+            e.figures[val].box = Bounds{0.0, -0.7 * size_hint, width_of(g, "0000" + unit_size, size_hint, MONO), 0.0}
+            for f in [identifier, bar, val]:
+                append(s, f)
+                append(part_id(p, identifiers[j]), f)
+                append(part_id(p, "" + (j + 1)), f)
+            pause := 0.0 if p.one_at_a_time else 0.15 * f64(j)
+            if p.race: # Start together at the same speed so each duration reflects the value.
+                span := max(time_s(g, 5.0) * values[j] / larger, 0.02)
+                animate(g, identifier, ALPHA, 1.0, 0.3)
+                animate(g, bar, ALPHA, 1.0, 0.0)
+                animate(g, bar, X1, x1, span, 0.3, true)
+                animate(g, val, ALPHA, 1.0, 0.2)
+                animate(g, val, X0, x1 + 16.0, span, 0.3, true)
+                animate(g, val, X1, f32(values[j]), span, 0.3, true)
+            elif not p.one_at_a_time or j == 0:
+                grow_bar(g, p, j, x1, values[j], pause)
+        append(p.symbols, {0, 0})
+        p.shown = 1 if p.one_at_a_time else identifiers.len
+        p.a = f64(usable)
+        p.b = larger
+        if p.race:
+            return time_s(g, 5.0) + 0.3
+        return time_s(g, 0.9) + (0.0 if p.one_at_a_time else 0.15 * f64(identifiers.len - 1))
+    case "diagram":
+        d := try diagram_of(g, p)
+        for n in d.graph_nodes:
+            n.x = p.x + n.x * k
+            n.y = p.y + n.y * k
+        size_hint := 30.0 * p.size_hint * k
+        color := p.color if p.color != 0 else MEMORY
+        processed: &list[i64] = heap([])
+        for j, n in d.graph_nodes:
+            if n.id.len == 0:
+                continue
+            s := increment(p)
+            append(processed, j)
+            for u in d.links:
+                other := u.from_index if u.a == j else u.a if u.from_index == j else -1
+                if other < 0 or not contains(processed, other) or other == j:
+                    continue
+                prior_value := d.graph_nodes[u.from_index]
+                identifier := heap(d.graph_nodes[u.from_index].id + "->" + d.graph_nodes[u.a].id)
+                for m in 0..=u.factor_by.len:
+                    b := d.graph_nodes[u.a if m == u.factor_by.len else u.factor_by[m]]
+                    a0 := border_of(prior_value, Vec2{b.x, b.y}, k)
+                    b0 := border_of(b, Vec2{prior_value.x, prior_value.y}, k)
+                    f := put_figure(g, Arrow if m == u.factor_by.len else Line, a0.x, a0.y, b0.x, b0.y, DIM, 4.0)
+                    append(s, f)
+                    append(part_id(p, identifier), f)
+                    prior_value = b
+            box := put_figure(g, Rectangle, n.x - n.w * k / 2.0, n.y - n.h * k / 2.0, n.x + n.w * k / 2.0, n.y + n.h * k / 2.0, color, 2.6, color, 12.0)
+            e.figures[box].box.x0 = 0.16
+            content := write_text(g, n.content, n.x, n.y + 0.35 * size_hint, size_hint, INK, SANS, 0.5)
+            for f in [box, content]:
+                append(s, f)
+                append(part_id(p, n.id), f)
+        return show_steps(g, p, 0.22)
+    case "strip":
+        interval, n := strip_size(g, p)
+        interval *= k
+        size_hint := 28.0 * p.size_hint * k
+        x := p.x + strip_label(g, p) * k
+        color := p.color if p.color != 0 else DIM
+        if p.data_buf[0].is_quoted:
+            animate(g, write_text(g, p.data_buf[0].content, x - 18.0 * k, p.y + p.h / 2.0 + 0.35 * size_hint, 30.0 * p.size_hint * k, p.color if p.color != 0 else DIM, SANS, 1.0), ALPHA, 1.0, 0.4)
+        c := 0
+        for j, d in p.data_buf:
+            if j == 0 and d.is_quoted:
+                continue
+            for m in 0..max(empty_in(d), 1):
+                box := put_figure(g, Rectangle, x + 2.0, p.y, x + interval - 2.0, p.y + p.h, color, 1.6, color, 4.0)
+                e.figures[box].box.x0 = 0.10
+                c += 1
+                append(part_id(p, "" + c), box)
+                animate(g, box, ALPHA, 1.0, 0.3, 0.4 * f64(c) / f64(n))
+                if empty_in(d) == 0 and d.content.len > 0:
+                    f := write_text(g, d.content, x + interval / 2.0, p.y + p.h / 2.0 + 0.35 * size_hint, size_hint, INK, MONO, 0.5)
+                    append(part_id(p, "" + c), f)
+                    animate(g, f, ALPHA, 1.0, 0.3, 0.4 * f64(c) / f64(n))
+                x += interval
+        return time_s(g, 0.7)
+    case "chain":
+        n := p.data_buf.len
+        interval := min(p.w / f32(i32(n)), 200.0 * k)
+        r := min(interval * 0.27, 40.0 * k)
+        y := p.y + p.h - r - 4.0
+        x0 := midpoint - interval * f32(i32(n - 1)) / 2.0
+        for j in 0..n: # Draw arrows beneath nodes.
+            parent_frame := parse_int(p.data_buf[j].content) ifnull return misspelled(p, tr("chain c = 0 0 1 2 3, the parent of each node","cadena c = 0 0 1 2 3, el padre de cada nodo"))
+            if parent_frame < 0 or parent_frame >= n:
+                return ScriptError{p.source_line, tr("Invalid parent ","el padre ") + parent_frame + tr("; nodes range from 0 to "," no existe: hay nodos de 0 a ") + (n - 1)}
+            f := put_figure(g, Arc, x0 + interval * f32(i32(j)), y - r - 4.0, x0 + interval * f32(i32(parent_frame)), y - r - 4.0, DIM, 4.0)
+            append(p.symbols, {f, parent_frame})
+            if parent_frame != j:
+                starts_at(g, f, PROGRESS, 0.0)
+                animate(g, f, ALPHA, 1.0, 0.0, 0.5 + 0.06 * f64(j))
+                animate(g, f, PROGRESS, 1.0, 0.4, 0.5 + 0.06 * f64(j))
+        for j in 0..n:
+            x := x0 + interval * f32(i32(j))
+            color := p.color if p.color != 0 else MEMORY
+            node := put_figure(g, Circle, x, y, 0.0, r, blend_colors(BACKGROUND, color, 0.3), 3.0, color)
+            content := write_text(g, "" + j, x, y + 0.3 * r, 0.85 * r, INK, MONO, 0.5)
+            for f in [node, content]:
+                append(part_id(p, "" + j), f)
+                animate(g, f, ALPHA, 1.0, 0.3, 0.05 * f64(j))
+        return time_s(g, 0.9 + 0.06 * f64(n))
+    case "grid":
+        columns := parse_int(text_data(p, 0)) ifnull return misspelled(p, tr("grid g = 24 8 \"cells\" \"steps\"","grilla g = 24 8 \"celdas\" \"pasos\""))
+        row_count := parse_int(text_data(p, 1)) ifnull return misspelled(p, tr("grid g = 24 8 \"cells\" \"steps\"","grilla g = 24 8 \"celdas\" \"pasos\""))
+        if columns < 1 or row_count < 1 or columns > 500 or row_count > 500:
+            return misspelled(p, tr("grid g = columns rows (1 to 500)","grilla g = columnas filas (de 1 a 500)"))
+        j := 2
+        while j < min(4, p.data_buf.len) and p.data_buf[j].is_quoted:
+            j += 1
+        mode_id := canonical("words",text_data(p, j))
+        numbers := mode_id == "values"
+        data_buf: &list[f64] = heap([])
+        if j < p.data_buf.len:
+            if mode_id != "brightness" and mode_id != "file" and not numbers:
+                return excess(p.source_line, mode_id, tr("values brightness file","valores brillo archivo"))
+            data_buf = try grid_data(g, p.data_buf[j + (0 if mode_id == "file" else 1):], columns * row_count, p.source_line)
+        lhs: f32 = 170.0 if j > 3 else 0.0
+        ceiling: f32 = 50.0 if j > 2 else 0.0
+        interval := min(min((p.w - lhs * 2.0) / f32(i32(columns)), (p.h - ceiling) / f32(i32(row_count))), 210.0 * p.size_hint)
+        x0 := midpoint - interval * f32(i32(columns)) / 2.0
+        y0 := p.y + ceiling + (p.h - ceiling - interval * f32(i32(row_count))) / 2.0
+        if j > 2:
+            animate(g, write_text(g, p.data_buf[2].content + " →", x0, y0 - 18.0, 30.0, DIM, SANS), ALPHA, 1.0, 0.4)
+        if j > 3:
+            animate(g, write_text(g, p.data_buf[3].content + " ↓", x0 - 24.0, y0 + 0.65 * interval, 30.0, DIM, SANS, 1.0), ALPHA, 1.0, 0.4)
+        p.a = f64(columns)
+        p.b = f64(row_count)
+        for f in 0..row_count:
+            for c in 0..columns:
+                box := put_figure(g, Rectangle, x0 + interval * f32(i32(c)) + 1.5, y0 + interval * f32(i32(f)) + 1.5, x0 + interval * f32(i32(c + 1)) - 1.5, y0 + interval * f32(i32(f + 1)) - 1.5, p.color if p.color != 0 else MEMORY if data_buf.len > 0 else DIM, 1.0, BORDER, 3.0)
+                e.figures[box].box.x0 = 0.08
+                cell: &list[i64] = heap([box])
+                if data_buf.len > 0:
+                    v := data_buf[f * columns + c]
+                    if numbers:
+                        size_hint := min(52.0, interval * 0.34)
+                        val := put_figure(g, ValueLabel, x0 + interval * (f32(i32(c)) + 0.5), y0 + interval * (f32(i32(f)) + 0.5) + 0.35 * size_hint, f32(v), f32(MONO), INK)
+                        e.figures[val].radius = size_hint
+                        e.figures[val].dash = -1.0
+                        e.figures[val].box = Bounds{-interval * 0.45, -0.7 * size_hint, interval * 0.45, 0.0}
+                        append(cell, val)
+                        animate(g, val, ALPHA, 1.0, 0.3, 0.3 * f64(f) / f64(row_count))
+                    cell_light(g, cell, v, 0.0)
+                append(p.subparts, Part{heap("" + (f + 1) + "." + (c + 1)), cell})
+                animate(g, box, ALPHA, 1.0, 0.3, 0.3 * f64(f) / f64(row_count))
+        return time_s(g, 0.6)
+    case "network":
+        layers: &list[i64] = heap([])
+        larger := 1
+        for d in p.data_buf:
+            append(layers, parse_int(d.content) ifnull return misspelled(p, tr("network name = 3 4 2","red nombre = 3 4 2")))
+            larger = max(larger, layers[layers.len - 1])
+        r := min(min(48.0 * p.size_hint, p.h / (f32(i32(larger)) * 2.7)), p.w / (f32(i32(layers.len)) * 3.0))
+        dx := min((p.w - 2.0 * r) / f32(i32(max(layers.len - 1, 1))), 420.0 * p.size_hint)
+        x0 := midpoint - dx * f32(i32(layers.len - 1)) / 2.0
+        color := p.color if p.color != 0 else MEMORY
+        dy := min(p.h / f32(i32(larger)), 3.4 * r)
+        for j in 0..layers.len - 1:
+            for a in 0..layers[j]:
+                for b in 0..layers[j + 1]:
+                    already := p.y + p.h / 2.0 + (f32(i32(a)) - f32(i32(layers[j] - 1)) / 2.0) * dy
+                    yb := p.y + p.h / 2.0 + (f32(i32(b)) - f32(i32(layers[j + 1] - 1)) / 2.0) * dy
+                    f := put_figure(g, Line, x0 + dx * f32(i32(j)), already, x0 + dx * f32(i32(j + 1)), yb, DIM, 2.0)
+                    append(part_id(p, "between" + (j + 1)), f)
+                    starts_at(g, f, PROGRESS, 0.0)
+                    animate(g, f, ALPHA, 0.45, 0.0, 0.3 + 0.2 * f64(j))
+                    animate(g, f, PROGRESS, 1.0, 0.6, 0.3 + 0.2 * f64(j))
+        for j in 0..layers.len:
+            for a in 0..layers[j]:
+                f := put_figure(g, Circle, x0 + dx * f32(i32(j)), p.y + p.h / 2.0 + (f32(i32(a)) - f32(i32(layers[j] - 1)) / 2.0) * dy, 0.0, r, blend_colors(BACKGROUND, color, 0.3), 3.0, color)
+                append(part_id(p, "layer" + (j + 1)), f)
+                append(part_id(p, "" + (j + 1) + "." + (a + 1)), f)
+                animate(g, f, ALPHA, 1.0, 0.4, 0.2 * f64(j) + 0.03 * f64(a))
+        return 0.9 + 0.2 * f64(layers.len - 1)
+    case "chart":
+        a: f64 = -5.0
+        b: f64 = 5.0
+        c: f64 = -3.0
+        d: f64 = 3.0
+        _ = options_of(p, "x", ptr(a), ptr(b))
+        _ = options_of(p, "y", ptr(c), ptr(d))
+        if b <= a or d <= c:
+            return misspelled(p, tr("chart g = x -3..3 y -1..9","grafico g = x -3..3 y -1..9"))
+        q := Plot{p.x + 50.0, p.y + 16.0, p.x + p.w - 30.0, p.y + p.h - 40.0, a, b, c, d, 0.0, 0.0}
+        append(e.plots, q)
+        p.plot = e.plots.len - 1
+        ye := plot_y(q, clamp(0.0, c, d))
+        xe := plot_x(q, clamp(0.0, a, b))
+        for v in axis_label(g, nice_step((b - a) / 9.0), a, b):
+            x := plot_x(q, v)
+            _ = put_figure(g, Line, x, ye - 7.0, x, ye + 7.0, DIM, 2.6)
+            if abs(x - xe) > 4.0 or c >= 0.0:
+                _ = write_text(g, parse_number(f32(v)), x, ye + 34.0, 22.0, DIM, MONO, 0.5)
+        for v in axis_label(g, nice_step((d - c) / 6.0), c, d):
+            y := plot_y(q, v)
+            _ = put_figure(g, Line, xe - 7.0, y, xe + 7.0, y, DIM, 2.6)
+            if abs(y - ye) > 4.0:
+                _ = write_text(g, parse_number(f32(v)), xe - 14.0, y + 8.0, 22.0, DIM, MONO, 1.0)
+        show_piece(g, p.figures, 0.5, 0.3)
+        p.base = put_figure(g, Line, q.x0, ye, q.x1, ye, DIM, 3.2)
+        other := put_figure(g, Line, xe, q.y1, xe, q.y0, DIM, 3.2)
+        show_piece(g, ptr([p.base, other]), time_s(g, 0.8))
+        return time_s(g, 0.8)
+    case "space":
+        q := Plot{p.x, p.y, p.x + p.w, p.y + p.h, -3.0, 3.0, -3.0, 3.0, 0.0, 4.0}
+        _ = options_of(p, "x", ptr(q.a), ptr(q.b))
+        _ = options_of(p, "y", ptr(q.c), ptr(q.d))
+        _ = options_of(p, "z", ptr(q.z0), ptr(q.z1))
+        append(e.plots, q)
+        p.plot = e.plots.len - 1
+        p.base = put_figure(g, Space, -60.0, 24.0, 0.0, 0.0, 0)
+        e.figures[p.base].plot = p.plot
+        e.figures[p.base].category = 1 if p.alternate else 0
+        animate(g, p.base, ALPHA, 1.0, time_s(g, 0.6))
+        return time_s(g, 0.6)
+    case "image":
+        filename := text_data(p, 0)
+        width_px, height_px := try photo_dimensions(g, p, filename)
+        f := min(p.w / f32(width_px), p.h / f32(height_px))
+        w := f32(width_px) * f
+        h := f32(height_px) * f
+        p.base = put_figure(g, Photo, midpoint - w / 2.0, p.y + (p.h - h) / 2.0, midpoint + w / 2.0, p.y + (p.h + h) / 2.0, 0)
+        e.figures[p.base].category = e.photos.len - 1
+        animate(g, p.base, ALPHA, 1.0, time_s(g, 0.6))
+        return time_s(g, 0.6)
+    case "value":
+        j := 1 if p.data_buf.len > 0 and p.data_buf[0].is_quoted else 0
+        message := canonical("words",text_data(p, j))
+        size_hint := 44.0 * p.size_hint * k
+        p.base = put_figure(g, ValueLabel, p.x, p.y + 0.95 * size_hint, 0.0, f32(SANS), p.color if p.color != 0 else INK)
+        e.figures[p.base].radius = size_hint
+        e.figures[p.base].dash = 2.0
+        e.figures[p.base].note = p.data_buf[0].content if j == 1 else ""
+        e.figures[p.base].box = Bounds{0.0, -0.7 * size_hint, p.w, 0.0}
+        for m in j..p.data_buf.len - 1:
+            if canonical("words",p.data_buf[m].content) == "decimals":
+                e.figures[p.base].dash = f32(parse_float(p.data_buf[m + 1].content) ifnull 2.0)
+        category := 1 if message == "slope" else 2 if message == "x" else 3 if message == "y" else 4 if message == "area" else 5 if message == "z" else 0
+        if category == 0:
+            starts_at(g, p.base, X1, f32(parse_float(text_data(p, j + 1 if message == "number" else j)) ifnull return misspelled(p, tr("value v = \"slope: \" slope p, or x, y, area, z, or number 12","valor v = \"pendiente: \" pendiente p, o x, y, area, z, o numero 12"))))
+        else:
+            another := try find_piece(g, text_data(p, j + 1), p.source_line)
+            e.figures[p.base].ref[0] = g.pieces[another].base
+        e.figures[p.base].category = category
+        animate(g, p.base, ALPHA, 1.0, time_s(g, 0.4))
+        return time_s(g, 0.4)
+    case "axis":
+        if not range_of(text_data(p, 0), ptr(p.a), ptr(p.b)):
+            return misspelled(p, tr("axis name = 0..100 every 20","eje nombre = 0..100 cada 20"))
+        if p.b <= p.a:
+            return misspelled(p, tr("axis name = 0..100 with increasing endpoints","eje nombre = 0..100 con extremos crecientes"))
+        interval := parse_float(text_data(p, 2)) ifnull nice_step((p.b - p.a) / 6.0)
+        y := axis_y(g, i)
+        p.base = put_figure(g, Line, p.x, y, p.x + p.w, y, DIM, 3.4)
+        show_piece(g, ptr([p.base]), time_s(g, 0.9))
+        for v in axis_label(g, interval, p.a, p.b):
+            x := x_at(g, i, v)
+            pause := 0.5 * (v - p.a) / (p.b - p.a)
+            animate(g, put_figure(g, Line, x, y - 12.0 * k, x, y + 12.0 * k, DIM, 3.4), ALPHA, 1.0, 0.4, pause)
+            animate(g, write_text(g, parse_number(f32(v)), x, y + 58.0 * k, 26.0 * k, DIM, MONO, 0.5), ALPHA, 1.0, 0.4, pause)
+        return time_s(g, 0.9)
+    case "band", "range":
+        p.inside = try find_piece(g, text_data(p, 0), p.source_line)
+        if g.pieces[p.inside].category != "axis" or not range_of(text_data(p, 1), ptr(p.a), ptr(p.b)):
+            return misspelled(p, local_word("pieces",p.category) + tr(" name = axis 0..100"," nombre = eje 0..100"))
+        z := g.pieces[p.inside].k
+        y := axis_y(g, p.inside)
+        x0 := x_at(g, p.inside, p.a)
+        x1 := x_at(g, p.inside, p.b)
+        if p.category == "range":
+            color := p.color if p.color != 0 else CACHE
+            for x in [x0, x1]:
+                _ = put_figure(g, Line, x, y + 13.0 * z, x, y - 196.0 * z, color, 4.0, dash = 6.75)
+            show_piece(g, p.figures, 0.7)
+            bottom_y := put_figure(g, Line, x0, y + 97.0 * z, x0, y + 97.0 * z, color, 6.75)
+            animate(g, bottom_y, ALPHA, 1.0, 0.0)
+            animate(g, bottom_y, X1, x1, 0.7)
+            if p.data_buf.len > 2:
+                animate(g, write_text(g, p.data_buf[2].content, (x0 + x1) / 2.0, y + 143.0 * z, 29.0 * z, color, SANS, 0.5), ALPHA, 1.0, 0.7)
+            return 0.7
+        attached := false # Share one endpoint to mark part of another interval.
+        for j, another in g.pieces:
+            if j != i and another.category == "band" and another.on_screen and another.inside == p.inside and (another.a == p.a or another.b == p.b):
+                attached = true
+        p.base = put_figure(g, Rectangle, x0, y - 114.0 * z, x1 if attached else x0, y - 30.0 * z, p.color if p.color != 0 else DATA)
+        if attached:
+            animate(g, p.base, ALPHA, 0.9, 0.3)
+            return 0.3
+        animate(g, p.base, ALPHA, 0.85, 0.0)
+        animate(g, p.base, X1, x1, time_s(g, 0.9))
+        p.tip_a = write_text(g, parse_number(f32(p.a)), tip(g, p.inside, p.a, false), y - 127.0 * z, 30.0 * z, INK, MONO, 0.5)
+        p.tip_b = write_text(g, parse_number(f32(p.b)), tip(g, p.inside, p.b, true), y - 127.0 * z, 30.0 * z, INK, MONO, 0.5)
+        for f in [p.tip_a, p.tip_b]:
+            animate(g, f, ALPHA, 1.0, 0.3, time_s(g, 0.9))
+        return time_s(g, 0.9) + 0.3
+    case:
+        return create_child(g, i)
+
+priv func grow_bar(g: *Scene, p: *Piece, j: i64, x1: f32, val: f64, pause: f64):
+    s := p.step_list[j]
+    span := time_s(g, 0.9)
+    animate(g, s[0], ALPHA, 1.0, 0.3, pause)
+    animate(g, s[1], ALPHA, 1.0, 0.0, pause)
+    animate(g, s[1], X1, x1, span, pause)
+    animate(g, s[2], ALPHA, 1.0, 0.2, pause)
+    animate(g, s[2], X0, x1 + 16.0, span, pause)
+    animate(g, s[2], X1, f32(val), span, pause)
+
+priv func show_steps(g: *Scene, p: *Piece, delay: f64) -> f64: # Show everything unless stepping one item at a time.
+    if p.one_at_a_time:
+        show_piece(g, p.step_list[0], time_s(g, 0.4))
+        p.shown = 1
+        return time_s(g, 0.4)
+    for j, s in p.step_list:
+        show_piece(g, s, 0.4, delay * f64(j))
+    p.shown = p.step_list.len
+    return 0.4 + delay * f64(p.step_list.len - 1)
+
+priv func expression_of(g: *Scene, content: &strview, source_line: i64) -> i64|ScriptError:
+    c := expression(content)
+    if c is ExpressionError:
+        return ScriptError{source_line, heap(c.message)}
+    append(g.graph.expressions, c)
+    return g.graph.expressions.len - 1
+
+priv func number_data(p: *Piece, k: i64, otherwise: f64) -> f64:
+    return parse_float(text_data(p, k)) ifnull otherwise
+
+priv func option_of(p: *Piece, identifier: &strview, otherwise: f64) -> f64:
+    for k in 0..p.data_buf.len - 1:
+        if canonical("words",p.data_buf[k].content) == identifier and not p.data_buf[k].is_quoted:
+            return parse_float(p.data_buf[k + 1].content) ifnull otherwise
+    return otherwise
+
+priv func create_child(g: *Scene, i: i64) -> f64|ScriptError: # Children of a plot or 3D space
+    p := ptr(g.pieces[i])
+    e := ptr(g.graph)
+    p.inside = try find_piece(g, text_data(p, 0), p.source_line)
+    container := ptr(g.pieces[p.inside])
+    p.plot = container.plot
+    color := p.color if p.color != 0 else DATA
+    if p.plot < 0:
+        return ScriptError{p.source_line, "'" + local_word("pieces",p.category) + tr("' requires a chart or space, and '","' va en un grafico o en un espacio, y '") + container.identifier + tr("' is ","' es ") + local_word("pieces",container.category)}
+    q := e.plots[p.plot]
+    in_plot := contains(" curve point points tangent secant area ", " " + p.category + " ")
+    root_id := p.inside # Outermost plot or space.
+    while g.pieces[root_id].inside >= 0:
+        root_id = g.pieces[root_id].inside
+    if (g.pieces[root_id].category == "chart") != in_plot:
+        return ScriptError{p.source_line, "'" + local_word("pieces",p.category) + tr("' requires a ","' va en un ") + ("chart" if in_plot else "space")}
+    span := time_s(g, 1.0)
+    switch p.category:
+    case "curve":
+        if p.data_buf.len < 2:
+            return misspelled(p, tr("curve f = chart \"x^2\"","curva f = grafico \"x^2\""))
+        c := try expression_of(g, p.data_buf[1].content, p.source_line)
+        p.base = put_figure(g, FunctionPlot, f32(q.a), 0.0, f32(q.b), 0.0, color, 6.0)
+        if p.data_buf.len > 2 and range_of(p.data_buf[2].content, ptr(p.a), ptr(p.b)):
+            starts_at(g, p.base, X0, f32(p.a))
+            starts_at(g, p.base, X1, f32(p.b))
+        e.figures[p.base].expressions[0] = c
+        if p.data_buf[p.data_buf.len - 1].is_quoted and p.data_buf.len > 2: # Place the label where the curve leaves the plot.
+            x := q.b
+            while x > q.a:
+                v := evaluate(e.expressions[c], x)
+                if v > q.c + (q.d - q.c) * 0.06 and v < q.d - (q.d - q.c) * 0.08:
+                    break
+                x -= (q.b - q.a) / 200.0
+            v := evaluate(e.expressions[c], x)
+            f := write_text(g, p.data_buf[p.data_buf.len - 1].content, plot_x(q, x) - 16.0, plot_y(q, v) - 18.0, 32.0, color, SANS, 1.0)
+            animate(g, f, ALPHA, 1.0, 0.4, span * 0.8)
+        show_piece(g, ptr([p.base]), span)
+    case "point":
+        p.base = put_figure(g, PointOn, f32(number_data(p, 1, 0.0)), 0.0, 0.0, 11.0, p.color if p.color != 0 else INK)
+        e.figures[p.base].ref[0] = container.base
+        animate(g, p.base, ALPHA, 1.0, 0.3)
+        span = 0.3
+    case "points":
+        numbers: &list[f64] = heap([])
+        for d in p.data_buf[1:]:
+            v := parse_float(d.content)
+            if v is f64:
+                append(numbers, v)
+        if numbers.len < 2 or numbers.len % 2 != 0:
+            return misspelled(p, tr("points d = chart 1 1.2 / 2 1.9 / 3 3.2","puntos d = grafico 1 1.2 / 2 1.9 / 3 3.2"))
+        for j in 0..numbers.len / 2:
+            f := put_figure(g, Circle, plot_x(q, numbers[2 * j]), plot_y(q, numbers[2 * j + 1]), 0.0, 9.0, p.color if p.color != 0 else INK)
+            append(part_id(p, "" + (j + 1)), f)
+            animate(g, f, ALPHA, 1.0, 0.25, 0.06 * f64(j))
+            p.base = f
+        span = 0.25 + 0.06 * f64(numbers.len / 2 - 1)
+    case "tangent", "secant":
+        p.base = put_figure(g, Tangent if p.category == "tangent" else Secant, 0.0, 0.0, 260.0, 0.0, p.color if p.color != 0 else CACHE, 5.0)
+        e.figures[p.base].ref[0] = container.base
+        if p.category == "secant":
+            e.figures[p.base].ref[1] = g.pieces[try find_piece(g, text_data(p, 1), p.source_line)].base
+        show_piece(g, ptr([p.base]), span)
+    case "area":
+        if not range_of(text_data(p, 1), ptr(p.a), ptr(p.b)):
+            return misspelled(p, tr("area a = curve 0..2, or use rectangles: parts 8","area a = curva 0..2, o con rectangulos: partes 8"))
+        p.base = put_figure(g, Area, f32(p.a), f32(option_of(p, "parts", 0.0)), f32(p.a), 0.0, p.color if p.color != 0 else MEMORY)
+        e.figures[p.base].ref[0] = container.base
+        if e.figures[p.base].final_state[Y0] > 0.5: # Reveal rectangles gradually at full size.
+            starts_at(g, p.base, X1, f32(p.b))
+            animate(g, p.base, ALPHA, 0.55, span * 0.6)
+        else:
+            animate(g, p.base, ALPHA, 0.45, 0.0)
+            animate(g, p.base, X1, f32(p.b), span)
+    case:
+        p.base = put_figure(g, Body, 0.0, 0.0, 0.0, 0.1, color)
+        c := ptr(e.figures[p.base])
+        c.ref[0] = g.pieces[root_id].base
+        c.plot = p.plot
+        switch p.category:
+        case "surface":
+            c.category = SURFACE
+            c.color = p.color
+            c.expressions[0] = try expression_of(g, text_data(p, 1), p.source_line)
+            starts_at(g, p.base, PROGRESS, 0.0)
+            animate(g, p.base, ALPHA, f32(option_of(p, "alpha", 1.0)), 0.3)
+            span = time_s(g, 1.4)
+            animate(g, p.base, PROGRESS, 1.0, span)
+        case "curve3":
+            c.category = CURVE
+            if p.data_buf.len < 5 or not range_of(p.data_buf[4].content, ptr(p.a), ptr(p.b)):
+                return misspelled(p, tr("curve3 c = space \"cos(t)\" \"sin(t)\" \"t/4\" 0..12","curva3 c = espacio \"cos(t)\" \"sin(t)\" \"t/4\" 0..12"))
+            c.box = Bounds{f32(p.a), f32(p.b), 0.0, 0.0}
+            for j in 0..3:
+                e.figures[p.base].expressions[j] = try expression_of(g, p.data_buf[j + 1].content, p.source_line)
+            starts_at(g, p.base, PROGRESS, 0.0)
+            animate(g, p.base, ALPHA, 1.0, 0.0)
+            span = time_s(g, 2.0)
+            animate(g, p.base, PROGRESS, 1.0, span, 0.0, true)
+        case "trail":
+            if container.category != "surface":
+                return misspelled(p, tr("trail c = surface 2 2 steps 30 pace 0.1","camino c = superficie 2 2 pasos 30 ritmo 0.1"))
+            c.category = PATH3
+            c.ref[1] = container.base
+            c.box = Bounds{f32(number_data(p, 1, 0.0)), f32(number_data(p, 2, 0.0)), f32(option_of(p, "steps", 30.0)), f32(option_of(p, "pace", 0.1))}
+            starts_at(g, p.base, PROGRESS, 0.0)
+            animate(g, p.base, ALPHA, 1.0, 0.0)
+            span = time_s(g, 2.5)
+            animate(g, p.base, PROGRESS, 1.0, span)
+            for j in 0..i: # A ball at the same position on this surface follows the descent.
+                another := ptr(g.pieces[j])
+                if another.category == "ball" and another.on_screen and another.inside == p.inside:
+                    s := e.figures[another.base].final_state
+                    if abs(s[X0] - c.box.x0) < 0.01 and abs(s[Y0] - c.box.y0) < 0.01:
+                        e.figures[another.base].ref[2] = p.base
+                        starts_at(g, another.base, PROGRESS, 0.0)
+                        animate(g, another.base, PROGRESS, 1.0, span)
+        case "ball":
+            c.category = BALL
+            c.color = p.color if p.color != 0 else INK
+            c.initial[X0] = f32(number_data(p, 1, 0.0))
+            c.initial[Y0] = f32(number_data(p, 2, 0.0))
+            c.initial[X1] = f32(number_data(p, 3, 0.0))
+            c.initial[Y1] = f32(option_of(p, "size", 0.075))
+            c.final_state = c.initial
+            if container.category == "surface":
+                c.ref[1] = container.base
+            elif container.category == "trail":
+                c.ref[2] = container.base
+            span = time_s(g, 0.4)
+            animate(g, p.base, ALPHA, 1.0, span)
+        case "vector":
+            c.category = VECTOR
+            for j in 0..p.data_buf.len:
+                if canonical("words",p.data_buf[j].content) == "from":
+                    c.box = Bounds{f32(number_data(p, j + 1, 0.0)), f32(number_data(p, j + 2, 0.0)), f32(number_data(p, j + 3, 0.0)), 0.0}
+            c.initial[X0] = f32(number_data(p, 1, 0.0))
+            c.initial[Y0] = f32(number_data(p, 2, 0.0))
+            c.initial[X1] = f32(number_data(p, 3, 0.0))
+            c.initial[PROGRESS] = 0.0
+            c.final_state = c.initial
+            animate(g, p.base, ALPHA, 1.0, 0.0)
+            span = time_s(g, 0.8)
+            animate(g, p.base, PROGRESS, 1.0, span)
+        case:
+            c.category = CUBE if p.category == "cube" else TORUS if p.category == "torus" else CONE if p.category == "cone" else BALL
+            c.initial[X0] = f32(number_data(p, 1, 0.0))
+            c.initial[Y0] = f32(number_data(p, 2, 0.0))
+            c.initial[X1] = f32(number_data(p, 3, 0.0))
+            c.initial[Y1] = f32(option_of(p, "size", 1.0)) * (f32(2.0 / max(q.b - q.a, q.d - q.c)) if c.category == BALL else 1.0)
+            c.initial[SCALE_FACTOR] = 0.01
+            c.final_state = c.initial
+            animate(g, p.base, ALPHA, f32(option_of(p, "alpha", 1.0)), 0.2)
+            span = time_s(g, 0.8)
+            animate(g, p.base, SCALE_FACTOR, 1.0, span)
+    e.figures[p.base].plot = p.plot
+    return span
+
+# Actions
+
+priv func validate_verb(g: *Scene, t: &listview[Token], r: i64) -> ScriptError?:
+    v := canonical("verbs",t[0].content)
+    n := t.len
+    limit := n
+    usage_flags: &strview = local_word("verbs",v) + tr(" name"," nombre")
+    switch v:
+    case "unzoom":
+        limit = 1
+        usage_flags = tr("unzoom for seconds","aleja durante segundos")
+    case "zoom", "jump":
+        limit = 2
+    case "wait":
+        limit = 2
+        usage_flags = tr("wait seconds","espera segundos")
+        if n > 1 and (parse_float(t[1].content) ifnull -1.0) < 0.0:
+            return excess(r, t[1].content, usage_flags)
+    case "focus", "rotate":
+        limit = 3
+        usage_flags = local_word("verbs",v) + tr(" name number"," nombre numero")
+    case "look":
+        limit = 5
+        usage_flags = tr("look space turn height [zoom]","mira espacio giro altura [zoom]")
+        for j in 2..n:
+            if parse_float(t[j].content) is null:
+                return excess(r, t[j].content, usage_flags)
+    case "walk":
+        limit = 4 if n >= 4 and canonical("words",t[3].content) == "shortening" else 3
+        usage_flags = tr("walk chain node shortening","camina cadena nodo acortando")
+    case "pulse":
+        if n >= 2:
+            p := ptr(g.pieces[try find_piece(g, t[1].content, r)])
+            if p.category == "network":
+                limit = 2
+                usage_flags = tr("pulse network","pulso red")
+            elif p.category != "diagram" or n < 4:
+                return ScriptError{r, tr("Use pulse network or pulse diagram source target","usa pulso red o pulso diagrama origen destino")}
+    case "fly", "underline", "sum":
+        limit = 3 if v == "fly" else 2
+        if v == "sum":
+            limit = n
+            for j, d in t:
+                if canonical("words",d.content) == "into":
+                    limit = j + 3
+                    break
+        usage_flags = tr("color: data orange cache green bad pink memory blue thread violet ink dim #rrggbb","color: dato naranja cache verde mal rosa memoria azul hilo violeta tinta tenue #rrggbb")
+        if n > limit and named_color(t[limit].content) is u32:
+            limit += 1
+    case "sweep":
+        if n < 3:
+            return ScriptError{r, tr("Use sweep strip 1..3 or sweep grid rows","usa recorre tira 1..3 o recorre grilla filas")}
+        grid := g.pieces[try find_piece(g, t[1].content, r)].category == "grid"
+        j := 4 if grid and canonical("words",t[2].content) == "blocks" else 3
+        color := false
+        group_names := false
+        while j < n:
+            if not color and named_color(t[j].content) is u32:
+                color = true
+            elif not grid and not group_names and canonical("words",t[j].content) == "of" and j + 1 < n and (parse_int(t[j + 1].content) ifnull 0) > 0:
+                group_names = true
+                j += 1
+            else:
+                return excess(r, t[j].content, tr("rows or blocks 6 and color","filas o bloques 6 y color") if grid else tr("a color and of 8","un color y de 8"))
+            j += 1
+    case:
+        pass
+    if n > limit:
+        return excess(r, t[limit].content, usage_flags)
+    return null
+
+func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptError:
+    verb := canonical("verbs",canonical("pieces",t[0].content))
+    if t.len > 1 and t[1].content == "->" and not t[1].is_quoted:
+        return change_to(g, t, source_line)
+    if creates_piece(verb):
+        k := g.upcoming
+        g.upcoming += 1
+        if k >= g.pieces.len:
+            return ScriptError{source_line, "'" + verb + tr("' has no space on the page; put it on a separate line","' quedo sin lugar en la pagina; ponelo en su propio renglon")}
+        return create_piece(g, k)
+    try validate_verb(g, t, source_line)
+    g.current = -1
+    if t.len > 2 and contains(" remove next follow flash mark paint fade brighten clean ", " " + verb + " "): # Apply a single color to multiple targets.
+        color := verb == "paint" or verb == "mark" and named_color(t[t.len - 1].content) is u32
+        end_value := t.len - (1 if color else 0)
+        if end_value > 2:
+            span := 0.0
+            for x in t[1:end_value]:
+                one: &list[Token] = heap([t[0], x])
+                if color:
+                    append(one, t[t.len - 1])
+                span = max(span, try perform(g, one, source_line))
+            return span
+    owner := t[1].content if t.len > 1 else ""
+    if find(owner,".") is i64 and contains(words("flash mark zoom next follow fade brighten"),verb):
+        k := try find_piece(g,owner,source_line)
+        if g.pieces[k].category == "drawing" and t[0].content != "next":
+            return group_action(g,k,t)
+    switch verb:
+    case "wait":
+        return time_s(g, parse_float(owner) ifnull 1.0)
+    case "remove":
+        if find(owner, ".") is i64:
+            for f in try figures_of(g, owner, source_line):
+                animate(g, f, ALPHA, 0.0, time_s(g, 0.3))
+        else:
+            hide_piece(g, try find_piece(g, owner, source_line), time_s(g, 0.3))
+        return time_s(g, 0.3)
+    case "next": # Advance a list, table, diagram or bar chart by one step.
+        k := try find_piece(g, owner, source_line)
+        p := ptr(g.pieces[k])
+        if find(owner, ".") is i64:
+            return excess(source_line, owner, tr("next ","sigue ") + p.identifier)
+        if p.shown >= p.step_list.len:
+            return ScriptError{source_line, "'" + owner + tr("' has already shown all ","' ya mostro todo: tiene ") + p.step_list.len + tr(" parts"," partes")}
+        g.current = k
+        if p.category == "bars":
+            val := 0.0
+            n := 0
+            for d in p.data_buf:
+                v := parse_float(d.content)
+                if v is f64 and not d.is_quoted:
+                    if n == p.shown:
+                        val = v
+                    n += 1
+            grow_bar(g, p, p.shown, g.graph.figures[p.step_list[p.shown][1]].final_state[X0] + max(f32(p.a * val / p.b), 3.0), val, 0.0)
+            p.shown += 1
+            return time_s(g, 0.9)
+        show_piece(g, p.step_list[p.shown], time_s(g, 0.5))
+        p.shown += 1
+        return time_s(g, 0.5)
+    case "flash":
+        figures := try figures_of(g, owner, source_line)
+        k := try find_piece(g, owner, source_line)
+        g.current = k
+        base := g.pieces[k].base
+        if base >= 0 and figures.len <= 2 and g.graph.figures[base].shape is PointOn|Body|Circle:
+            animate(g, base, SCALE_FACTOR, 1.7, 0.3)
+            animate(g, base, SCALE_FACTOR, 1.0, 0.4, 0.35)
+            return 0.75
+        m := figure_bounds(g, figures)
+        frame_data := put_figure(g, Rectangle, m.x0 - 12.0, m.y0 - 12.0, m.x1 + 12.0, m.y1 + 12.0, 0, 5.0, g.pieces[k].color if g.pieces[k].color != 0 else DATA, 8.0)
+        animate(g, frame_data, ALPHA, 1.0, 0.25)
+        animate(g, frame_data, ALPHA, 0.0, 0.35, time_s(g, 1.0) - 0.35)
+        return time_s(g, 1.0)
+    case "mark": # Keep the result visible.
+        figures := try figures_of(g, owner, source_line)
+        k := try find_piece(g, owner, source_line)
+        g.current = k
+        if g.pieces[k].category == "range":
+            for f in figures:
+                if g.graph.figures[f].shape is Line:
+                    animate(g, f, STROKE_WIDTH, g.graph.figures[f].final_state[STROKE_WIDTH] * 1.7, 0.5)
+            return 0.5
+        color := named_color(t[2].content if t.len > 2 else "data") ifnull DATA
+        m := figure_bounds(g, figures)
+        if g.pieces[k].tip_a >= 0 and g.pieces[k].category != "band": # Move the highlight.
+            f := g.pieces[k].tip_a
+            animate(g, f, ALPHA, 1.0, 0.2)
+            if t.len > 2:
+                style_of(g, f, color, time_s(g, 0.4))
+            for z in [{X0, m.x0 - 8.0}, {Y0, m.y0 - 8.0}, {X1, m.x1 + 8.0}, {Y1, m.y1 + 8.0}]:
+                animate(g, f, z.0, z.1, time_s(g, 0.4))
+            return time_s(g, 0.4)
+        frame_data := put_figure(g, Rectangle, m.x0 - 8.0, m.y0 - 8.0, m.x1 + 8.0, m.y1 + 8.0, 0, 4.0, color, 8.0)
+        if g.pieces[k].category != "band":
+            g.pieces[k].tip_a = frame_data
+        animate(g, frame_data, ALPHA, 1.0, time_s(g, 0.4))
+        return time_s(g, 0.4)
+    case "focus":
+        k := try find_piece(g, owner, source_line)
+        p := ptr(g.pieces[k])
+        a: f64
+        b: f64
+        interval_range := t[2].content if t.len > 2 else ""
+        if not range_of(interval_range, ptr(a), ptr(b)):
+            a = parse_float(interval_range) ifnull return ScriptError{source_line, tr("Use: focus code 2, or focus code 2..3","se escribe: foco codigo 2, o foco codigo 2..3")}
+            b = a
+        if p.category != "code" or a < 1.0 or b > f64(p.source_lines.len) or b < a:
+            return ScriptError{source_line, "'" + owner + tr("' has ","' tiene ") + p.source_lines.len + tr(" lines"," renglones")}
+        size_hint := 34.0 * p.size_hint * p.k
+        y0 := p.y + 38.0 * p.k + (f32(a) - 1.0) * 1.5 * size_hint - 0.4 * size_hint
+        y1 := p.y + 38.0 * p.k + (f32(b) - 1.0) * 1.5 * size_hint + 1.1 * size_hint
+        g.current = k
+        for j in 0..p.source_lines.len: # Dim the rest.
+            within := f64(j + 1) >= a and f64(j + 1) <= b
+            for x in p.subparts[j].figures:
+                animate(g, x, ALPHA, 1.0 if within else 0.35, time_s(g, 0.4))
+        if p.tip_a < 0:
+            p.tip_a = put_figure(g, Rectangle, p.x + 6.0, y0, p.x + p.w - 6.0, y1, 0, 2.4, DATA, 8.0)
+            animate(g, p.tip_a, ALPHA, 0.8, time_s(g, 0.4))
+        else:
+            animate(g, p.tip_a, ALPHA, 0.8, time_s(g, 0.4))
+            animate(g, p.tip_a, Y0, y0, time_s(g, 0.4))
+            animate(g, p.tip_a, Y1, y1, time_s(g, 0.4))
+        return time_s(g, 0.4)
+    case "paint":
+        figures := try figures_of(g, owner, source_line)
+        color := named_color(t[2].content if t.len > 2 else "") ifnull return excess(source_line, t[2].content if t.len > 2 else "", tr("data orange cache green bad pink memory blue thread violet ink dim #rrggbb","dato naranja cache verde mal rosa memoria azul hilo violeta tinta tenue #rrggbb"))
+        for f in figures:
+            q := g.graph.figures[f]
+            if q.color == PANEL or q.shape is Photo|Space or q.shape is Body or q.shape is ValueLabel and q.dash < 0.0:
+                continue
+            style_of(g, f, color, time_s(g, 0.4))
+            if q.shape is Rectangle and q.piece >= 0 and g.pieces[q.piece].category == "grid":
+                animate(g, f, BLEND, max(q.final_state[BLEND], 0.45), time_s(g, 0.4))
+            elif q.shape is Rectangle and q.box.x0 > 0.0:
+                animate(g, f, BLEND, 0.12 if q.final_state[BLEND] < 0.2 else 0.85, time_s(g, 0.4)) # Maintain contrast over an existing color.
+        return time_s(g, 0.4)
+    case "fade", "brighten":
+        figures := try figures_of(g, owner, source_line)
+        for f in figures:
+            if g.graph.figures[f].final_state[ALPHA] > 0.01:
+                animate(g, f, ALPHA, g.graph.figures[f].final_state[ALPHA] * 0.25 if verb == "fade" else min(g.graph.figures[f].final_state[ALPHA] * 4.0, 1.0), time_s(g, 0.4))
+        return time_s(g, 0.4)
+    case "underline": # Most recently written text.
+        for k in reverse 0..g.pieces.len:
+            p := ptr(g.pieces[k])
+            if not p.on_screen or p.category != "code" and p.category != "error" and p.category != "text":
+                continue
+            font_id := SANS if p.category == "text" else MONO
+            size_hint := based_on(p.category == "text", 40.0, based_on(p.category == "code", 34.0, 28.0)) * p.size_hint * p.k
+            for j, l in p.source_lines:
+                offset_at := find(l, owner)
+                if offset_at is i64:
+                    f := p.figures[j + (0 if p.category == "text" else 1)]
+                    s := g.graph.figures[f].final_state
+                    x := s[X0] + g.graph.figures[f].box.x0
+                    y := s[Y0] + 0.45 * size_hint
+                    g.current = k
+                    line_origin := put_figure(g, Line, x + width_of(g, l[:offset_at], size_hint, font_id), y, x + width_of(g, l[:offset_at + owner.len], size_hint, font_id), y, named_color(t[2].content if t.len > 2 else "bad") ifnull BAD, 6.0)
+                    show_piece(g, ptr([line_origin]), time_s(g, 0.5))
+                    return time_s(g, 0.5)
+        return ScriptError{source_line, tr("No visible text contains '","nada en la pantalla dice '") + owner + "'"}
+    case "pulse":
+        k := try find_piece(g, owner, source_line)
+        p := ptr(g.pieces[k])
+        g.current = k
+        if p.category == "network":
+            t0 := 0.0
+            for j in 1..100:
+                has_any := false
+                for q in p.subparts:
+                    if q.identifier == "between" + j:
+                        has_any = true
+                        lines := q.figures
+                        for f in lines:
+                            ball := put_figure(g, Pulse, 0.0, 0.0, 0.0, 6.0, DATA)
+                            g.graph.figures[ball].ref[0] = f
+                            starts_at(g, ball, PROGRESS, 0.0)
+                            animate(g, ball, ALPHA, 1.0, 0.0, t0)
+                            animate(g, ball, PROGRESS, 1.0, 0.6, t0)
+                            animate(g, ball, ALPHA, 0.0, 0.0, t0 + 0.6)
+                        break
+                if not has_any:
+                    break
+                t0 += 0.6
+                for q in p.subparts:
+                    if q.identifier == "layer" + (j + 1):
+                        for f in q.figures:
+                            color := g.graph.figures[f].color
+                            style_of(g, f, DATA, 0.12, t0 - 0.1)
+                            style_of(g, f, color, 0.4, t0 + 0.1)
+            return t0 + 0.4
+        t0 := 0.0
+        for j in 2..t.len - 1:
+            identifier := t[j].content + "->" + t[j + 1].content
+            has_any := false
+            for q in p.subparts:
+                if q.identifier == identifier:
+                    has_any = true
+                    spans := q.figures
+                    for f in spans:
+                        ball := put_figure(g, Pulse, 0.0, 0.0, 0.0, 9.0, DATA)
+                        g.graph.figures[ball].ref[0] = f
+                        starts_at(g, ball, PROGRESS, 0.0)
+                        animate(g, ball, ALPHA, 1.0, 0.0, t0)
+                        animate(g, ball, PROGRESS, 1.0, 0.6 / f64(spans.len), t0)
+                        animate(g, ball, ALPHA, 0.0, 0.0, t0 + 0.6 / f64(spans.len))
+                        t0 += 0.6 / f64(spans.len)
+                    break
+            if not has_any:
+                return ScriptError{source_line, tr("In '","en '") + owner + tr("' there is no arrow ","' no hay una flecha ") + identifier}
+        return t0
+    case "sweep": # Traverse individual cells, rows or blocks.
+        k := try find_piece(g, owner, source_line)
+        p := ptr(g.pieces[k])
+        g.current = k
+        mode_id := canonical("words",t[2].content) if t.len > 2 else ""
+        color := 0 as u32
+        for x in t[2:]:
+            color = named_color(x.content) ifnull color
+        span := time_s(g, 2.0)
+        if p.category == "grid":
+            columns := i64(p.a)
+            row_count := i64(p.b)
+            passes: array[u32, 5] = [DATA, CACHE, THREAD, MEMORY, BAD]
+            width_px := parse_int(t[3].content if t.len > 3 else "") ifnull 0
+            if mode_id != "rows" and (mode_id != "blocks" or width_px < 1):
+                return ScriptError{source_line, tr("Use: sweep grid rows, or sweep grid blocks 6","se escribe: recorre grilla filas, o recorre grilla bloques 6")}
+            total := f64(columns * row_count)
+            completed := 0
+            blocks := 1 if mode_id == "rows" else (columns + row_count + width_px - 1) / width_px
+            for b in 0..blocks:
+                for f in 0..row_count:
+                    start_value := 0 if mode_id == "rows" else max(b * width_px - f, 0)
+                    end_value := columns if mode_id == "rows" else min(b * width_px - f + width_px, columns)
+                    for c in start_value..end_value:
+                        box := p.subparts[f * columns + c].figures[0]
+                        pause := span * f64(completed) / total
+                        style_of(g, box, color if color != 0 else passes[(f if mode_id == "rows" else b) % 5], 0.12, pause)
+                        animate(g, box, BLEND, 0.75, 0.12, pause)
+                        completed += 1
+            return span
+        a: f64
+        b: f64
+        if not range_of(mode_id, ptr(a), ptr(b)) or a < 1.0 or b > f64(p.subparts.len) or b < a:
+            return ScriptError{source_line, tr("Use: sweep ","se escribe: recorre ") + owner + " 1.." + p.subparts.len}
+        n := b - a + 1.0
+        width_px := 1 # Jump by the specified stride.
+        for j in 2..t.len - 1:
+            if canonical("words",t[j].content) == "of":
+                width_px = parse_int(t[j + 1].content) ifnull 1
+        if width_px > 1:
+            group_names := (i64(n) + width_px - 1) / width_px
+            interval := span / f64(group_names)
+            comb := -1
+            for q in 0..group_names:
+                start_value := i64(a) - 1 + q * width_px
+                end_value := min(start_value + width_px, i64(b))
+                m0 := g.graph.figures[p.subparts[start_value].figures[0]].final_state
+                m1 := g.graph.figures[p.subparts[end_value - 1].figures[0]].final_state
+                offset_at := interval * f64(q)
+                if comb < 0:
+                    comb = put_figure(g, Rectangle, m0[X0] - 4.0, m0[Y0] - 8.0, m1[X1] + 4.0, m1[Y1] + 8.0, 0, 5.0, INK, 6.0)
+                    animate(g, comb, ALPHA, 1.0, 0.1)
+                else:
+                    animate(g, comb, X0, m0[X0] - 4.0, min(interval * 0.4, 0.25), offset_at)
+                    animate(g, comb, X1, m1[X1] + 4.0, min(interval * 0.4, 0.25), offset_at)
+                for j in start_value..end_value:
+                    for f in p.subparts[j].figures:
+                        if g.graph.figures[f].shape is Rectangle:
+                            style_of(g, f, color if color != 0 else DATA, 0.12, offset_at + min(interval * 0.4, 0.25))
+                            animate(g, f, BLEND, 0.35, 0.12, offset_at + min(interval * 0.4, 0.25))
+            animate(g, comb, ALPHA, 0.0, 0.2, span)
+            return span + 0.1
+        first_item := p.subparts[i64(a) - 1].figures[0]
+        s := g.graph.figures[first_item].final_state
+        last_item := g.graph.figures[p.subparts[i64(b) - 1].figures[0]].final_state
+        cursor := put_figure(g, Rectangle, s[X0] - 3.0, s[Y0] - 6.0, s[X1] + 3.0, s[Y1] + 6.0, 0, 4.0, INK, 5.0)
+        animate(g, cursor, ALPHA, 1.0, 0.1)
+        animate(g, cursor, X0, last_item[X0] - 3.0, span, 0.0, true)
+        animate(g, cursor, X1, last_item[X1] + 3.0, span, 0.0, true)
+        animate(g, cursor, ALPHA, 0.0, 0.2, span)
+        for j in i64(a) - 1..i64(b):
+            for f in p.subparts[j].figures:
+                if g.graph.figures[f].shape is Rectangle:
+                    pause := span * (f64(j) - a + 1.0) / n
+                    style_of(g, f, color if color != 0 else DATA, 0.15, pause)
+                    animate(g, f, BLEND, 0.35, 0.15, pause)
+        return span + 0.1
+    case "fly": # Move a cell value to its new location and keep it there.
+        source_pos := try figures_of(g, owner, source_line)
+        target_index := t[2].content if t.len > 2 else ""
+        destination := try figures_of(g, target_index, source_line)
+        if source_pos.len < 2 or destination.len < 1:
+            return ScriptError{source_line, tr("Use: fly strip.3 other.5; the first cell must have a value","se escribe: vuela tira.3 otra.5; la primera tiene que tener un valor")}
+        g.current = try find_piece(g, target_index, source_line)
+        leaving := g.graph.figures[source_pos[0]].final_state
+        arrives := g.graph.figures[destination[0]].final_state
+        f := clone_figure(g, source_pos[source_pos.len - 1])
+        span := time_s(g, 0.8)
+        color := named_color(t[3].content if t.len > 3 else "")
+        if color is u32:
+            style_of(g, f, color, 0.2)
+        where_at := g.graph.figures[f].final_state
+        animate(g, f, ALPHA, 1.0, 0.0)
+        animate(g, f, X0, where_at[X0] + (arrives[X0] + arrives[X1] - leaving[X0] - leaving[X1]) / 2.0, span)
+        animate(g, f, Y0, where_at[Y0] + (arrives[Y0] + arrives[Y1] - leaving[Y0] - leaving[Y1]) / 2.0, span)
+        for x in destination[1:]: # Remove the old contents.
+            animate(g, x, ALPHA, 0.0, 0.2, max(span - 0.2, 0.0))
+        for q in g.pieces[g.current].subparts:
+            if q.figures.len > 0 and q.figures[0] == destination[0]:
+                append(q.figures, f)
+        return span
+    case "sum": # Bring the operands together in the destination cell and show the result.
+        k := 1
+        while k < t.len and canonical("words",t[k].content) != "into":
+            k += 1
+        if k < 2 or k + 2 >= t.len:
+            return ScriptError{source_line, tr("Use: sum a.1 a.3 into d.2 7","se escribe: suma a.1 a.3 en d.2 7")}
+        target_index := t[k + 1].content
+        color := named_color(t[k + 3].content if t.len > k + 3 else "") ifnull DATA
+        span := time_s(g, 1.1)
+        travel := span * 0.65
+        destination := try figures_of(g, target_index, source_line)
+        arrives := g.graph.figures[destination[0]].final_state
+        for j in 1..k:
+            source_pos := try figures_of(g, t[j].content, source_line)
+            if source_pos.len < 2:
+                return ScriptError{source_line, "'" + t[j].content + tr("' has no value","' no tiene un valor")}
+            g.current = try find_piece(g, target_index, source_line)
+            leaving := g.graph.figures[source_pos[0]].final_state
+            f := clone_figure(g, source_pos[source_pos.len - 1])
+            style_of(g, f, color, 0.15)
+            style_of(g, source_pos[0], color, 0.15)
+            where_at := g.graph.figures[f].final_state
+            animate(g, f, ALPHA, 1.0, 0.0)
+            adjacent := (f32(i32(j)) - f32(i32(k)) / 2.0) * 0.5 * (arrives[X1] - arrives[X0]) # Arrive side by side.
+            animate(g, f, X0, where_at[X0] + (arrives[X0] + arrives[X1] - leaving[X0] - leaving[X1]) / 2.0 + adjacent, travel)
+            animate(g, f, Y0, where_at[Y0] + (arrives[Y0] + arrives[Y1] - leaving[Y0] - leaving[Y1]) / 2.0, travel)
+            animate(g, f, ALPHA, 0.0, 0.15, travel - 0.15)
+        g.current = try find_piece(g, target_index, source_line)
+        q := ptr(g.pieces[g.current])
+        size_hint := 28.0 * q.size_hint * q.k
+        replacement := write_text(g, t[k + 2].content, (arrives[X0] + arrives[X1]) / 2.0, (arrives[Y0] + arrives[Y1]) / 2.0 + 0.35 * size_hint, size_hint, INK, MONO, 0.5)
+        for x in destination[1:]:
+            animate(g, x, ALPHA, 0.0, 0.15, max(travel - 0.2, 0.0))
+        animate(g, replacement, ALPHA, 1.0, 0.25, travel)
+        for z in q.subparts:
+            if z.figures.len > 0 and z.figures[0] == destination[0]:
+                append(z.figures, replacement)
+        return span
+    case "visit": # Jump between cells in the given order.
+        k := try find_piece(g, owner, source_line)
+        p := ptr(g.pieces[k])
+        g.current = k
+        places: &list[i64] = heap([])
+        color := DATA
+        with_color := false
+        for x in t[2:]:
+            j := parse_int(x.content)
+            if j is i64 and j >= 1 and j <= p.subparts.len:
+                append(places, j - 1)
+            else:
+                if with_color:
+                    return excess(source_line, x.content, tr("one color option","una sola opcion de color"))
+                color = named_color(x.content) ifnull return excess(source_line, x.content, tr("an existing cell or a color","una celda existente o un color"))
+                with_color = true
+        if p.category != "strip" or places.len == 0:
+            return ScriptError{source_line, tr("Use: visit strip 7 2 11 4","se escribe: visita tira 7 2 11 4")}
+        span := time_s(g, 0.6 * f64(places.len))
+        interval := span / f64(places.len)
+        for j, l in places:
+            box := p.subparts[l].figures[0]
+            s := g.graph.figures[box].final_state
+            offset_at := interval * f64(j)
+            if j > 0:
+                prior_value := g.graph.figures[p.subparts[places[j - 1]].figures[0]].final_state
+                arc := put_figure(g, Arc, (prior_value[X0] + prior_value[X1]) / 2.0, prior_value[Y0] - 6.0, (s[X0] + s[X1]) / 2.0, s[Y0] - 6.0, color, 4.0)
+                starts_at(g, arc, PROGRESS, 0.0)
+                animate(g, arc, ALPHA, 0.8, 0.0, offset_at)
+                animate(g, arc, PROGRESS, 1.0, interval * 0.8, offset_at)
+            style_of(g, box, color, 0.12, offset_at + interval * 0.8)
+            animate(g, box, BLEND, 0.4, 0.12, offset_at + interval * 0.8)
+        return span + 0.1
+    case "sort": # Reorder cells and move the other strips with them.
+        k := try find_piece(g, owner, source_line)
+        p := ptr(g.pieces[k])
+        n := p.subparts.len
+        caption := 1 if p.data_buf.len > 0 and p.data_buf[0].is_quoted else 0
+        if p.category != "strip" or p.data_buf.len - caption != n:
+            return ScriptError{source_line, tr("Sort requires a strip of numbers","se ordena una tira con numeros")}
+        sort_order: &list[i64] = heap([])
+        for j in 0..n:
+            append(sort_order, j)
+        for a in 1..n: # Place one item at a time to preserve the order of equal values.
+            b := a
+            while b > 0 and (parse_float(p.data_buf[caption + sort_order[b - 1]].content) ifnull 0.0) > (parse_float(p.data_buf[caption + sort_order[b]].content) ifnull 0.0):
+                x := sort_order[b]
+                sort_order[b] = sort_order[b - 1]
+                sort_order[b - 1] = x
+                b -= 1
+        span := time_s(g, 1.6)
+        for m in 1..t.len:
+            q := ptr(g.pieces[try find_piece(g, t[m].content, source_line)])
+            if q.category != "strip" or q.subparts.len != n:
+                return ScriptError{source_line, "'" + t[m].content + tr("' has a different number of cells","' no tiene la misma cantidad de celdas")}
+            marker_id := 1 if q.data_buf.len > 0 and q.data_buf[0].is_quoted else 0
+            places: &list[f32] = heap([])
+            figures: &list[&list[i64]] = heap([])
+            data_buf: &list[Token] = heap([])
+            for j in 0..n:
+                append(places, g.graph.figures[q.subparts[j].figures[0]].final_state[X0])
+                append(figures, q.subparts[sort_order[j]].figures)
+                append(data_buf, q.data_buf[marker_id + sort_order[j]])
+            for j in 0..n:
+                moving := places[j] - places[sort_order[j]]
+                for f in figures[j]:
+                    s := g.graph.figures[f].final_state
+                    if moving != 0.0:
+                        animate(g, f, X0, s[X0] + moving, span)
+                        if g.graph.figures[f].shape is Rectangle:
+                            animate(g, f, X1, s[X1] + moving, span)
+                q.subparts[j].figures = figures[j]
+                q.data_buf[marker_id + j] = data_buf[j]
+        return span
+    case "clean": # Reset colors. For a whole piece also remove highlighting and focus.
+        k := try find_piece(g, owner, source_line)
+        p := ptr(g.pieces[k])
+        if find(owner, ".") is null and p.tip_a >= 0 and p.category != "band":
+            animate(g, p.tip_a, ALPHA, 0.0, time_s(g, 0.4))
+            if p.category == "code":
+                for q in p.subparts:
+                    for x in q.figures:
+                        animate(g, x, ALPHA, 1.0, time_s(g, 0.4))
+        for f in try figures_of(g, owner, source_line):
+            q := g.graph.figures[f]
+            if q.final_state[TINT] >= 0.0 and q.shape is Rectangle|TextShape|Circle:
+                own := g.graph.letters[q.start_value].color if q.shape is TextShape and q.end_value > q.start_value else q.color
+                style_of(g, f, own, time_s(g, 0.4))
+                if q.shape is Rectangle:
+                    animate(g, f, BLEND, 0.0, time_s(g, 0.4))
+        return time_s(g, 0.4)
+    case "jump": # Replace every parent with its parent simultaneously.
+        k := try find_piece(g, owner, source_line)
+        p := ptr(g.pieces[k])
+        if p.category != "chain":
+            return ScriptError{source_line, "'" + owner + tr("' is not a chain","' no es una cadena")}
+        new_values: &list[i64] = heap([])
+        for x in p.symbols:
+            append(new_values, p.symbols[x.1].1)
+        span := time_s(g, 1.0)
+        for j in 0..new_values.len:
+            if new_values[j] != p.symbols[j].1:
+                x := g.graph.figures[p.subparts[new_values[j]].figures[0]].final_state[X0]
+                animate(g, p.symbols[j].0, X1, x, span)
+                p.symbols[j].1 = new_values[j]
+        return span
+    case "walk": # Follow parent links to the root.
+        k := try find_piece(g, owner, source_line)
+        p := ptr(g.pieces[k])
+        x := parse_int(t[2].content if t.len > 2 else "") ifnull -1
+        if p.category != "chain" or x < 0 or x >= p.symbols.len:
+            return ScriptError{source_line, tr("Use: walk chain 7, or walk chain 7 shortening","se escribe: camina cadena 7, o camina cadena 7 acortando")}
+        g.current = k
+        shorten := t.len > 3 and canonical("words",t[3].content) == "shortening"
+        step_list := 0
+        y := x
+        while p.symbols[y].1 != y and step_list < 100:
+            y = p.symbols[p.symbols[y].1].1 if shorten else p.symbols[y].1
+            step_list += 1
+        interval := time_s(g, 0.8 * f64(max(step_list, 1))) / f64(max(step_list, 1))
+        offset_at := 0.0
+        style_of(g, p.subparts[x].figures[0], DATA, 0.2)
+        if p.symbols[y].1 != y:
+            return ScriptError{source_line, tr("The chain does not reach the root; check the parents or use fewer than 100 steps","la cadena no llega a la raiz; revisa los padres o usa menos de 100 pasos")}
+        while p.symbols[x].1 != x:
+            f := p.symbols[x].0
+            if shorten:
+                grandparent := p.symbols[p.symbols[x].1].1
+                animate(g, f, X1, g.graph.figures[p.subparts[grandparent].figures[0]].final_state[X0], interval * 0.4, offset_at)
+                p.symbols[x].1 = grandparent
+            style_of(g, f, DATA, 0.1, offset_at)
+            ball := put_figure(g, Pulse, 0.0, 0.0, 0.0, 13.0, DATA)
+            g.graph.figures[ball].ref[0] = f
+            starts_at(g, ball, PROGRESS, 0.0)
+            leaving := offset_at + (interval * 0.45 if shorten else 0.0)
+            elapsed := interval * (0.55 if shorten else 1.0)
+            animate(g, ball, ALPHA, 1.0, 0.0, leaving)
+            animate(g, ball, PROGRESS, 1.0, elapsed, leaving)
+            animate(g, ball, ALPHA, 0.0, 0.0, leaving + elapsed)
+            x = p.symbols[x].1
+            offset_at += interval
+            style_of(g, p.subparts[x].figures[0], DATA, 0.15, offset_at - 0.1)
+        return offset_at
+    case "rotate", "look":
+        k := try find_piece(g, owner, source_line)
+        if g.pieces[k].category != "space":
+            return ScriptError{source_line, "'" + owner + tr("' is not a space","' no es un espacio")}
+        base := g.pieces[k].base
+        span := time_s(g, 2.0)
+        a := parse_float(t[2].content if t.len > 2 else "") ifnull return ScriptError{source_line, tr("Use: rotate space 90, or look space turn height [zoom]","se escribe: gira espacio 90, o mira espacio giro altura [acercamiento]")}
+        if verb == "rotate":
+            animate(g, base, X0, g.graph.figures[base].final_state[X0] + f32(a), span, 0.0, g.during >= 4.0)
+            return span
+        animate(g, base, X0, f32(a), span)
+        if t.len > 3:
+            animate(g, base, Y0, f32(parse_float(t[3].content) ifnull 24.0), span)
+        if t.len > 4:
+            animate(g, base, SCALE_FACTOR, f32(parse_float(t[4].content) ifnull 1.0), span)
+        return span
+    case "zoom", "unzoom":
+        release_group(g,time_s(g,1.0))
+        x: f32 = 960.0
+        y: f32 = 540.0
+        amount: f32 = 1.0
+        if verb == "zoom":
+            m := figure_bounds(g, try figures_of(g, owner, source_line))
+            x = (m.x0 + m.x1) / 2.0
+            y = (m.y0 + m.y1) / 2.0
+            amount = clamp(min(1500.0 / max(m.x1 - m.x0, 1.0), 800.0 / max(m.y1 - m.y0, 1.0)), 1.0, 3.0)
+        for z in [{X0, x}, {Y0, y}, {SCALE_FACTOR, amount}]:
+            animate(g, 0, z.0, z.1, time_s(g, 1.0))
+        return time_s(g, 1.0)
+    case:
+        return excess(source_line, verb, tr("drawing text image list formula code error table bars diagram network strip chain grid space chart axis band range curve point points tangent secant area ball cube sphere vector surface curve3 torus cone trail value wait remove next follow flash mark focus paint fade brighten underline pulse sweep fly sum visit sort clean jump walk rotate look zoom unzoom clear","texto imagen lista formula codigo tabla barras diagrama red tira grilla espacio grafico curva punto bola cubo esfera vector superficie valor espera saca sigue señala marca foco pinta atenua aviva subraya pulso recorre vuela suma visita ordena borra salta camina gira mira acerca aleja limpia"))
+
+priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptError: # Replace a named value.
+    if t.len < 3:
+        return ScriptError{source_line, tr("Missing new value for '","falta a que cambia '") + t[0].content + "'"}
+    k := try find_piece(g, t[0].content, source_line)
+    p := ptr(g.pieces[k])
+    e := ptr(g.graph)
+    g.current = k
+    replacement := t[2].content
+    span := time_s(g, 1.1)
+    if p.category == "drawing":
+        d := e.drawings[e.figures[p.base].category]
+        split_at := find(t[0].content,".") ifnull t[0].content.len
+        try assign_drawing(g,d,t[2:],t[0].content[min(split_at+1,t[0].content.len):],span)
+        return span
+    if g.linear:
+        return excess(source_line,"linear",tr("linear when animating a drawing","lineal al animar un dibujo"))
+    if p.category == "value" and e.figures[p.base].category != 0:
+        return ScriptError{source_line, tr("This value depends on another piece; change its source or use value v = number 0","este valor depende de otra pieza; cambia la fuente o usa valor v = numero 0")}
+    if p.category == "text" or p.category == "formula":
+        if not t[2].is_quoted or t.len != 3:
+            return excess(source_line, t[2].content if not t[2].is_quoted else t[3].content, p.identifier + tr(" -> one quoted string"," -> un solo texto entre comillas"))
+    if contains(words("table strip band curve surface point value"), p.category) and t.len > 3:
+        return excess(source_line, t[3].content, p.identifier + tr(" -> one value"," -> un solo valor"))
+    if contains(words("ball vector cube sphere torus cone"), p.category) and t.len > 5:
+        return excess(source_line, t[5].content, p.identifier + " -> x y z")
+    if find(t[0].content, ".") is i64 and not contains(words("table strip grid"), p.category):
+        return excess(source_line, t[0].content, p.identifier + tr(" -> value without a part name"," -> valor sin indicar una parte"))
+    switch p.category:
+    case "grid":
+        if find(t[0].content, ".") is i64:
+            cell := try figures_of(g, t[0].content, source_line)
+            if t.len != 3:
+                return excess(source_line, t[3].content, tr("one brightness value between 0 and 1","un solo brillo entre 0 y 1"))
+            v := parse_float(replacement) ifnull return excess(source_line, replacement, tr("a number such as 0.7","un numero, por ejemplo 0.7"))
+            cell_light(g, cell, v, span)
+        else:
+            data_buf := try grid_data(g, t[2:], p.subparts.len, source_line)
+            for j, cell in p.subparts:
+                cell_light(g, cell.figures, data_buf[j], span)
+    case "table":
+        figures := try figures_of(g, t[0].content, source_line)
+        if figures.len != 2:
+            return ScriptError{source_line, tr("To change a cell: ","para cambiar una celda: ") + p.identifier + tr(".row.column -> value",".fila.columna -> valor")}
+        old_value := figures[1]
+        s := e.figures[old_value].final_state
+        size_hint := 30.0 * p.size_hint * p.k
+        color := e.palette[i64(s[TINT] + 0.5)] if s[TINT] >= 0.0 else INK
+        f := write_text(g, replacement, s[X0], s[Y0], size_hint, color, MONO, 0.5)
+        for q in p.subparts: # Update the cell, row and column with the new number.
+            for x in q.figures:
+                if x == old_value:
+                    x = f
+        animate(g, old_value, ALPHA, 0.0, 0.25)
+        animate(g, f, ALPHA, 1.0, 0.3, 0.15)
+        box := figures[0]
+        prior_value := e.figures[box].border
+        style_of(g, box, DATA, 0.2)
+        style_of(g, box, prior_value, 0.6, 0.5)
+        return 0.5
+    case "strip":
+        figures := try figures_of(g, t[0].content, source_line)
+        if find(t[0].content, ".") is null or figures.len < 1 or figures.len > 9:
+            return ScriptError{source_line, tr("To change a cell: ","para cambiar una celda: ") + p.identifier + ".3 -> 7"}
+        box := e.figures[figures[0]].final_state
+        size_hint := 28.0 * p.size_hint * p.k
+        f := write_text(g, replacement, (box[X0] + box[X1]) / 2.0, (box[Y0] + box[Y1]) / 2.0 + 0.35 * size_hint, size_hint, INK, MONO, 0.5)
+        for x in figures[1:]:
+            animate(g, x, ALPHA, 0.0, 0.2)
+        animate(g, f, ALPHA, 1.0, 0.25, 0.1)
+        for q in p.subparts:
+            if q.figures.len > 0 and q.figures[0] == figures[0]:
+                append(q.figures, f)
+        return 0.35
+    case "band":
+        a: f64
+        b: f64
+        if not range_of(replacement, ptr(a), ptr(b)):
+            return ScriptError{source_line, tr("Use: band -> 0..95","se escribe: franja -> 0..95")}
+        animate(g, p.base, X0, x_at(g, p.inside, a), span)
+        animate(g, p.base, X1, x_at(g, p.inside, b), span)
+        tips := [p.tip_a, p.tip_b]
+        if a == b: # Closed.
+            animate(g, p.base, ALPHA, 0.0, 0.2, span - 0.2)
+            p.on_screen = false
+            for f in tips:
+                if f >= 0:
+                    animate(g, f, ALPHA, 0.0, span)
+        elif p.tip_a >= 0:
+            for final in [false, true]:
+                old_item := p.tip_b if final else p.tip_a
+                val := b if final else a
+                x := tip(g, p.inside, val, final)
+                from_index := e.figures[old_item].final_state[X0]
+                animate(g, old_item, X0, x, span)
+                if val == (p.b if final else p.a):
+                    continue
+                new_item := write_text(g, parse_number(f32(val)), from_index, e.figures[old_item].final_state[Y0], 30.0 * g.pieces[p.inside].k, INK, MONO, 0.5) # Fade out the previous item as the new one arrives.
+                animate(g, new_item, X0, x, span)
+                animate(g, old_item, ALPHA, 0.0, 0.35, 0.2)
+                animate(g, new_item, ALPHA, 1.0, 0.35, 0.45)
+                if final:
+                    p.tip_b = new_item
+                else:
+                    p.tip_a = new_item
+        p.a = a
+        p.b = b
+    case "curve", "surface":
+        c := try expression_of(g, replacement, source_line)
+        stride_ := i64(e.figures[p.base].final_state[BLEND]) + 1
+        if stride_ >= 12:
+            return ScriptError{source_line, "'" + p.identifier + tr("' has already changed 11 times; remove it and add another","' ya cambio 11 veces; saca esa y pone otra")}
+        e.figures[p.base].expressions[stride_] = c
+        animate(g, p.base, BLEND, f32(i32(stride_)), span)
+        for x in p.figures: # Invalidate the old label.
+            if x != p.base:
+                animate(g, x, ALPHA, 0.0, 0.3)
+    case "point":
+        animate(g, p.base, X0, f32(parse_float(replacement) ifnull return ScriptError{source_line, tr("Use: point -> 2","se escribe: punto -> 2")}), span)
+    case "area":
+        a: f64
+        b: f64
+        initial := 3 if range_of(replacement, ptr(a), ptr(b)) else 2
+        try valid_options(t, initial, "parts", source_line)
+        for j in 2..t.len:
+            if range_of(t[j].content, ptr(a), ptr(b)):
+                animate(g, p.base, X0, f32(a), span)
+                animate(g, p.base, X1, f32(b), span)
+            elif canonical("words",t[j].content) == "parts" and j + 1 < t.len:
+                animate(g, p.base, Y0, f32(parse_float(t[j + 1].content) ifnull 0.0), span)
+    case "ball", "vector", "cube", "sphere", "torus", "cone":
+        for j, property_id in [X0, Y0, X1]:
+            if 2 + j < t.len:
+                animate(g, p.base, property_id, f32(parse_float(t[2 + j].content) ifnull return ScriptError{source_line, tr("Use: ","se escribe: ") + p.identifier + " -> 1 2 3"}), span)
+    case "value":
+        animate(g, p.base, X1, f32(parse_float(replacement) ifnull return ScriptError{source_line, tr("Use: value -> 12","se escribe: valor -> 12")}), span)
+    case "text":
+        append(g.plates, {g.t, p.zone, source_line})
+        for f in p.figures:
+            if e.figures[f].final_state[ALPHA] > 0.0:
+                animate(g, f, ALPHA, 0.0, 0.3)
+        size_hint := 40.0 * p.size_hint * p.k
+        enabled := false
+        p.source_lines = lines_of(g, replacement, 40.0 * p.size_hint, SANS, 1600.0)
+        clear(p.figures)
+        for j, l in p.source_lines:
+            f := write_rich_text(g, l, p.x + p.w / 2.0, p.y + p.h / 2.0 + (f32(i32(j)) - f32(i32(p.source_lines.len)) / 2.0 + 0.72) * 1.35 * size_hint, size_hint, p.color if p.color != 0 else INK, 0.5, ptr(enabled))
+            starts_at(g, f, PROGRESS, 0.0)
+            animate(g, f, ALPHA, 1.0, 0.0, time_s(g, 1.05) * (0.25 / 1.05))
+            animate(g, f, PROGRESS, 1.0, time_s(g, 1.05) * (0.8 / 1.05), time_s(g, 1.05) * (0.25 / 1.05), true)
+        return time_s(g, 1.05)
+    case "code": # Move surviving lines into place and fade the others in or out.
+        other := g.pieces[k]
+        other.source_line = source_line
+        other.data_buf = heap([])
+        for d in t[2:]:
+            append(other.data_buf, d)
+        new_values, columns := try contents(g, ptr(other))
+        n := p.source_lines.len
+        m := new_values.len
+        extent := filled((n + 1) * (m + 1), i64(0))
+        for a in reverse 0..n:
+            for b in reverse 0..m:
+                same_as := p.source_lines[a] == new_values[b] and new_values[b].len > 0
+                extent[a * (m + 1) + b] = extent[(a + 1) * (m + 1) + b + 1] + 1 if same_as else max(extent[(a + 1) * (m + 1) + b], extent[a * (m + 1) + b + 1])
+        size_hint := 34.0 * p.size_hint * p.k
+        subparts: &list[Part] = heap([])
+        if p.tip_a >= 0: # Clear the previous focus.
+            animate(g, p.tip_a, ALPHA, 0.0, span * 0.3)
+        a := 0
+        b := 0
+        while a < n or b < m:
+            if a < n and b < m and p.source_lines[a] == new_values[b] and new_values[b].len > 0 and extent[a * (m + 1) + b] == extent[(a + 1) * (m + 1) + b + 1] + 1:
+                f := p.subparts[a].figures[0]
+                animate(g, f, Y0, p.y + 38.0 * p.k + 0.7 * size_hint + f32(i32(b)) * 1.5 * size_hint, span * 0.6, span * 0.15)
+                animate(g, f, ALPHA, 1.0, span * 0.3)
+                append(subparts, Part{heap("" + (b + 1)), p.subparts[a].figures})
+                a += 1
+                b += 1
+            elif b >= m or a < n and extent[(a + 1) * (m + 1) + b] >= extent[a * (m + 1) + b + 1]:
+                for f in p.subparts[a].figures:
+                    animate(g, f, ALPHA, 0.0, span * 0.3)
+                a += 1
+            else:
+                f := write_text(g, new_values[b], p.x + 38.0 * p.k, p.y + 38.0 * p.k + 0.7 * size_hint + f32(i32(b)) * 1.5 * size_hint, size_hint, INK, MONO)
+                paint_code(g, f, new_values[b], columns)
+                starts_at(g, f, PROGRESS, 0.0)
+                animate(g, f, ALPHA, 1.0, 0.0, span * 0.6)
+                animate(g, f, PROGRESS, 1.0, span * 0.4, span * 0.6, true)
+                own_items: &list[i64] = heap([f])
+                append(subparts, Part{heap("" + (b + 1)), own_items})
+                b += 1
+        p.subparts = subparts
+        p.source_lines = new_values
+        free(extent)
+    case "formula":
+        old_values := p.symbols
+        new_values := add_formula(g, p, replacement, 0.0)
+        # Move shared symbols in sequence order and fade the others in or out.
+        n := old_values.len
+        m := new_values.len
+        extent := filled((n + 1) * (m + 1), i64(0))
+        for a in reverse 0..n:
+            for b in reverse 0..m:
+                extent[a * (m + 1) + b] = extent[(a + 1) * (m + 1) + b + 1] + 1 if old_values[a].1 == new_values[b].1 else max(extent[(a + 1) * (m + 1) + b], extent[a * (m + 1) + b + 1])
+        a := 0
+        b := 0
+        while a < n or b < m:
+            if a < n and b < m and old_values[a].1 == new_values[b].1 and extent[a * (m + 1) + b] == extent[(a + 1) * (m + 1) + b + 1] + 1:
+                f := old_values[a].0
+                s := e.figures[new_values[b].0].final_state
+                animate(g, f, X0, s[X0], span)
+                animate(g, f, Y0, s[Y0], span)
+                color := e.letters[e.figures[new_values[b].0].start_value].color
+                if color != e.letters[e.figures[f].start_value].color or e.figures[f].final_state[TINT] >= 0.0:
+                    style_of(g, f, color, span)
+                new_values[b].0 = f
+                a += 1
+                b += 1
+            elif b >= m or a < n and extent[(a + 1) * (m + 1) + b] >= extent[a * (m + 1) + b + 1]:
+                animate(g, old_values[a].0, ALPHA, 0.0, span * 0.35)
+                a += 1
+            else:
+                starts_at(g, new_values[b].0, PROGRESS, 0.0)
+                animate(g, new_values[b].0, ALPHA, 1.0, 0.0, span * 0.55)
+                animate(g, new_values[b].0, PROGRESS, 1.0, span * 0.45, span * 0.55, true)
+                b += 1
+        p.symbols = new_values
+        clear(p.figures)
+        for s in new_values:
+            append(p.figures, s.0)
+        free(extent)
+    case:
+        return ScriptError{source_line, tr("Cannot change '","no se como cambiar '") + p.identifier + tr("', which is a ","', que es ") + local_word("pieces",p.category)}
+    return span

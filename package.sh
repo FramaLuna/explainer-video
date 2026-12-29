@@ -15,7 +15,7 @@ git ls-files -z SKILL.md README.md README.es.md DESIGN.md CHANGELOG.md LICENSE a
     tar cf - --null -T - | tar xf - -C "$dest"
 cp "video$X" "$dest/"
 find lib -maxdepth 1 -type f -exec cp {} "$dest/lib/" \;
-cp lib/licencias/* src/letras/*-OFL.txt "$dest/licencias/"
+cp lib/licencias/* src/fonts/*-OFL.txt "$dest/licencias/"
 if [ -n "$X" ]; then
     (cd "$stage" && { zip -qr "$archive.zip" explainer-video ||
         powershell.exe -NoProfile -Command "Compress-Archive explainer-video $archive.zip"; })

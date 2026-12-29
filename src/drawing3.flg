@@ -1,0 +1,529 @@
+use math
+
+priv type Label3:
+    smaller: P3
+    larger: P3
+    group_names: &list[&strview]
+    content: DrawingText
+    appearance: Appearance3
+    font_id: i64
+
+type Layer3:
+    world: *World3
+    zone: Box
+    stack: &list[Matrix3]
+    cuts: &list[Cut3]
+    markers: &list[Label3]
+    slope_at: bool
+    painted: bool
+
+priv type Pass3:
+    copy_data: Readback3
+    pix: &list[u32] = heap([])
+    other: *Pass3
+
+shared context video3:
+    gpu: Lock[*GPU3]
+    free_slots: Lock[*Pass3]
+
+priv func acquire3() -> *Pass3:
+    with lock(video3.free_slots):
+        t := video3.free_slots.value
+        if t as u64 != 0:
+            video3.free_slots.value = t.other
+            return t
+    return heap(Pass3{})
+
+priv func release3(t: *Pass3):
+    with lock(video3.free_slots):
+        t.other = video3.free_slots.value
+        video3.free_slots.value = t
+
+priv func device3() -> *GPU3:
+    with lock(video3.gpu):
+        if video3.gpu.value as u64 == 0:
+            video3.gpu.value = open_gpu()
+        return video3.gpu.value
+
+priv func layer3(m: *VM,d: *DrawingFrame) -> *Layer3:
+    if d.three as u64 == 0:
+        p := d.brush.painter
+        h := d.viewport_box
+        z := Box{i64(round(px(p,f32(h.x0)))),i64(round(py(p,f32(h.y0)))),i64(round(px(p,f32(h.x1)))),i64(round(py(p,f32(h.y1))))}
+        d.three = arena(m.mem,Layer3{world=arena_world3(m.mem),zone=z,cuts=arena(m.mem,[]),stack=arena(m.mem,[]),markers=arena(m.mem,[])})
+        d.three.world.validate = d.validate
+    return d.three
+
+priv func label3_py(m: *VM,d: *DrawingFrame,lo: P3,hi: P3,content: DrawingText,font_id: i64):
+    c := d.three
+    r := Label3{lo,hi,arena(m.mem,[]),content,c.world.appearance,font_id}
+    for level in d.stack:
+        if level.group_name != "":
+            append(r.group_names,level.group_name)
+    append(c.markers,r)
+    c.slope_at = true
+
+priv func paste3(l: *Canvas,z: Box,pix: &listview[u32]):
+    for y in max(0,z.y0)..min(l.h,z.y1):
+        x := max(0,z.x0)
+        final_state := min(l.w,z.x1)
+        i := (y-z.y0)*(z.x1-z.x0)+x-z.x0
+        k := y*l.w+x
+        # Preserve destination alpha when compositing onto transparent layers.
+        while x+4 <= final_state:
+            v := ((ptr(pix.*) as *byte+i*4) as *simd[u32,4]).*
+            if any(v != simd[u32,4](0)):
+                p := ptr(l.surface_pixels[k]) as *simd[u32,4]
+                a := v >> 24
+                b := simd[u32,4](256)-a-(a >> 7)
+                rb := ((((p.* and 0xff00ff)*b)+0x800080) >> 8) and 0xff00ff
+                ag := ((((p.* >> 8) and 0xff00ff)*b)+0x800080) and 0xff00ff00
+                p.* = v+(rb or ag)
+            x += 4
+            i += 4
+            k += 4
+        while x < final_state:
+            a := pix[i] >> 24
+            b := 256-a-(a >> 7)
+            rb := (((l.surface_pixels[k] and 0xff00ff)*b+0x800080) >> 8) and 0xff00ff
+            ag := (((l.surface_pixels[k] >> 8) and 0xff00ff)*b+0x800080) and 0xff00ff00
+            l.surface_pixels[k] = pix[i]+(rb or ag)
+            x += 1
+            i += 1
+            k += 1
+
+func flush_3d(m: *VM):
+    if m.prepare:
+        return
+    d := m.data_buf as *DrawingFrame
+    if d.three as u64 == 0 or not d.three.slope_at or m.error != "":
+        return
+    c := d.three
+    q := c.world
+    z := c.zone
+    w := z.x1-z.x0
+    h := z.y1-z.y0
+    if w <= 0 or h <= 0:
+        return
+    if w > 8192 or h > 8192 or w*h > 10000000:
+        _ = fail_py(m, tr("3D viewport too large, reduce zoom or resolution", "el lugar del 3D es demasiado grande; reducí el zoom o la resolución"))
+        return
+    t := 0 as *Pass3
+    if not d.validate:
+        t = acquire3()
+        image3(device3(),q,w,h,ptr(t.copy_data),ptr(t.pix))
+        paste3(d.brush.painter.canvas,z,t.pix)
+        release3(t)
+        # Glows and shadows can reach any edge of the slot.
+        # Only the zoomed viewport can be copied back to the base.
+        l := d.brush.painter.canvas
+        d.output_data.box = union_box(d.output_data.box,Box{max(0,z.x0),max(0,z.y0),min(l.w,z.x1),min(l.h,z.y1)})
+    elif q.background != 0:
+        d.output_data.box = union_box(d.output_data.box,z)
+    transform := q.transform
+    q.transform = Matrix3{}
+    for r in c.markers:
+        b := Box{}
+        if r.content.size_hint > 0:
+            x,y,occluded := project3(q,r.smaller,w,h)
+            if occluded:
+                continue
+            txt := r.content
+            k := d.brush.painter.k
+            dx := measure2(d.graph,txt.content,txt.size_hint,r.font_id)*k*0.5
+            dy := txt.size_hint*k
+            b = Box{z.x0+i64(floor(x-dx)),z.y0+i64(floor(y-dy*0.48)),z.x0+i64(ceil(x+dx)),z.y0+i64(ceil(y+dy*0.55))}
+            if not d.validate:
+                pl := d.brush
+                mat := pl.m
+                unit_size := pl.unit_size
+                pl.m = Affine2{1,0,0,1,0,0}
+                pl.unit_size = 1
+                ink := text2(pl,d.graph,x+f32(z.x0),y+f32(z.y0),txt.content,txt.size_hint,r.font_id,0.5,Style2{background=Paint2{color=r.appearance.color},opacity=r.appearance.opacity})
+                d.output_data.box = union_box(d.output_data.box,ink)
+                pl.m = mat
+                pl.unit_size = unit_size
+            txt.box = b
+            txt.size_hint = dy
+            append(d.output_data.texts,txt)
+        else:
+            b = bounds3(q,r.smaller,r.larger,w,h)
+            b = Box{b.x0+z.x0,b.y0+z.y0,b.x1+z.x0,b.y1+z.y0}
+        if d.validate:
+            d.output_data.box = union_box(d.output_data.box,b)
+        for identifier in r.group_names:
+            d.output_data.group_names[identifier] = union_box(d.output_data.group_names[identifier] ifnull Box{},b)
+    q.transform = transform
+    c.slope_at = false
+    c.painted = true
+    clear(c.markers)
+
+func register_3d(p: *Program):
+    z := number_py(0)
+    u := number_py(1)
+    n := none_py()
+    register_native(p,"camera turn height distance target fov background fog",draw_3d,false,number_py(30),number_py(25),number_py(10),n,number_py(35),n,z)
+    register_native(p,"project3 x y z",draw_3d)
+    register_native(p,"light3 x y z color power",draw_3d,false,string_value(p.mem,"ink"),number_py(4))
+    register_native(p,"move3 x y z",transform_3d,true,z)
+    register_native(p,"rotate3 degrees axis",transform_3d,true,string_value(p.mem,"z"))
+    register_native(p,"scale3 kx ky kz",transform_3d,true,n,n)
+    register_native(p,"cut3 axis value color",transform_3d,true,string_value(p.mem,"orange"))
+    register_native(p,"floor3 z size color",draw_3d,false,z,number_py(10),string_value(p.mem,"#47546a"))
+    register_native(p,"axes3 length step numbers color",draw_3d,false,number_py(3),u,u,string_value(p.mem,"dim"))
+    style := " color alpha wireframe emit gloss width glow material trace"
+    polish := number_py(0.28)
+    for s in ["box3 x y z a b c","sphere3 x y z r","cone3 x y z r h","cylinder3 x y z r h","torus3 x y z R r","plane3 x y z a b","tube3 points r","line3 x0 y0 z0 x1 y1 z1","arrow3 x0 y0 z0 x1 y1 z1","model3 file"]:
+        register_native(p,s+style,draw_3d,false,n,u,z,z,polish,number_py(6 if starts_with(s,"arrow") else 3),z,n,u)
+    register_native(p,"mesh3 vertices faces colors per_face"+style,draw_3d,false,n,z,n,u,z,z,polish,number_py(3),z,n,u)
+    register_native(p,"cubes3 cubes side"+style,draw_3d,false,u,n,u,z,z,polish,number_py(3),z,n,u)
+    register_native(p,"surface3 f x0 x1 y0 y1 colors n"+style+" grid",draw_3d,false,n,number_py(48),n,u,z,z,polish,number_py(2),z,n,u,z)
+    register_native(p,"curve3 f a b"+style+" n",draw_3d,false,n,u,z,z,polish,number_py(4),z,n,u,number_py(160))
+    register_native(p,"vector3 x y z origin"+style,draw_3d,false,n,n,u,z,z,polish,number_py(6),z,n,u)
+    register_native(p,"text3 x y z s size font"+style,draw_3d,false,number_py(36),string_value(p.mem,"sans"),string_value(p.mem,"ink"),u,z,z,polish,number_py(3),z,n,u)
+
+priv func n3(m: *VM,v: PyValue) -> f32:
+    x := real_py(m,v)
+    if not (abs(x) <= 1e10):
+        _ = fail_py(m, tr("3D coordinate out of range", "coordenada 3D fuera de rango"))
+        return 0
+    return f32(x)
+
+priv func xyz3(m: *VM,v: &listview[PyValue]) -> P3:
+    return P3{n3(m,v[0]),n3(m,v[1]),n3(m,v[2])}
+
+priv func read_point3(m: *VM,v: PyValue) -> P3:
+    if not is_list_py(v) or v.obj.v.len != 3:
+        _ = fail_py(m, tr("expected a point (x, y, z)", "se esperaba un punto (x, y, z)"))
+        return P3{}
+    return xyz3(m,v.obj.v)
+
+priv func transform_3d(m: *VM,s: &strview,a: &listview[PyValue],leaving: bool) -> PyValue:
+    if m.prepare:
+        return fail_py(m, tr("use " + s + " inside draw", "usá "+local_word("drawing",s)+" dentro de dibuja"))
+    c := layer3(m,m.data_buf as *DrawingFrame)
+    q := c.world
+    if s == "cut3":
+        if leaving:
+            q.cut_plane = trust pop(c.cuts)
+        else:
+            axis_name := string_py(m,a[0])
+            if axis_name != "x" and axis_name != "y" and axis_name != "z":
+                return fail_py(m, tr("cut3 expects axis 'x', 'y' or 'z'", "corta3 espera eje 'x', 'y' o 'z'"))
+            append(c.cuts,q.cut_plane)
+            q.cut_plane = Cut3{1 if axis_name == "x" else 2 if axis_name == "y" else 3,n3(m,a[1]),color_py(m,a[2])}
+        return none_py()
+    if leaving:
+        q.transform = trust pop(c.stack)
+        return none_py()
+    append(c.stack,q.transform)
+    x := n3(m,a[0])
+    if s == "rotate3":
+        axis_name := P3{}
+        if a[1].value_type == PyString:
+            e := a[1].obj.s
+            if e != "x" and e != "y" and e != "z":
+                return fail_py(m, tr("axis must be 'x', 'y', 'z' or a vector", "eje debe ser 'x', 'y', 'z' o un vector"))
+            axis_name = P3{1,0,0} if e == "x" else P3{0,1,0} if e == "y" else P3{0,0,1}
+        else:
+            axis_name = read_point3(m,a[1])
+        q.transform = rotate3(q.transform,x,axis_name)
+    elif s == "move3":
+        q.transform = translate3(q.transform,xyz3(m,a))
+    else:
+        q.transform = scale3(q.transform,P3{x,x if a[1].value_type == PyNone else n3(m,a[1]),x if a[2].value_type == PyNone else n3(m,a[2])})
+    return none_py()
+
+priv func draw_3d(m: *VM,s: &strview,a: &listview[PyValue],leaving: bool) -> PyValue:
+    if m.prepare:
+        return fail_py(m, tr("use " + s + " inside draw", "usá "+local_word("drawing",s)+" dentro de dibuja"))
+    d := m.data_buf as *DrawingFrame
+    c := layer3(m,d)
+    q := c.world
+    if s == "camera":
+        background := "" if a[5].value_type == PyNone else canonical("choices",string_py(m,a[5]))
+        if background != "" and background != "sky" and background != "studio":
+            return fail_py(m, tr("background must be 'sky' or 'studio'", "fondo debe ser 'cielo' o 'estudio'"))
+        q.background = 1 if background == "sky" else 2 if background == "studio" else 0
+        q.fog = max(0.0,n3(m,a[6]))
+        c.slope_at = c.slope_at or q.background != 0
+        q.camera = Camera3{n3(m,a[0]),n3(m,a[1]),n3(m,a[2]),P3{} if a[3].value_type == PyNone else read_point3(m,a[3]),n3(m,a[4])}
+        return none_py()
+    if s == "light3":
+        lamp3(q,xyz3(m,a),color_py(m,a[3]),n3(m,a[4]))
+        return none_py()
+    if s == "project3":
+        z := c.zone
+        x,y,_ := project3(q,xyz3(m,a),max(1,z.x1-z.x0),max(1,z.y1-z.y0))
+        t := d.brush.m
+        x += f32(z.x0)-t.x
+        y += f32(z.y0)-t.y
+        det := t.a*t.d-t.b*t.c
+        if abs(det) < 1e-12:
+            return fail_py(m, tr("cannot project at zero scale", "no se puede proyectar con escala cero"))
+        r := list_py(m.mem,false,PyTuple)
+        append(r.obj.v,number_py(f64((t.d*x-t.c*y)/det)))
+        append(r.obj.v,number_py(f64((t.a*y-t.b*x)/det)))
+        return r
+    if c.painted:
+        cam := q.camera
+        transform := q.transform
+        lights := q.lights
+        n := q.light_count
+        clear3(q)
+        q.camera = cam
+        q.transform = transform
+        q.lights = lights
+        q.light_count = n
+        c.painted = false
+    if s == "axes3":
+        draw_axes3(m,d,q,a)
+        return none_py()
+    if s == "floor3":
+        q.appearance = Appearance3{color=color_py(m,a[2]),opacity=d.opacity,polish=0.07}
+        size_hint := n3(m,a[1])
+        z := n3(m,a[0])
+        plane3(q,P3{0,0,z},size_hint,size_hint)
+        label3_py(m,d,q.smaller,q.larger,DrawingText{content="",filename=""},0)
+        return none_py()
+    extra := 1 if s == "surface3" or s == "curve3" else 0
+    b := a[a.len-9-extra:]
+    stroke := clamp(n3(m,b[8]),0.0,1.0)
+    color: u32 = 0xff3b82f6
+    if b[0].value_type != PyNone and not (s == "surface3" and (is_list_py(b[0]) or b[0].value_type == PyFunction)):
+        color = color_py(m,b[0])
+    q.appearance = Appearance3{color,clamp(n3(m,b[1])*d.opacity,0.0,1.0),max(n3(m,b[3]),n3(m,b[6])*0.1),n3(m,b[4]),n3(m,b[2]) != 0,n3(m,b[5]),0}
+    if b[7].value_type != PyNone:
+        read_material(m,q,canonical("choices",string_py(m,b[7])),b[0].value_type == PyNone)
+    if m.error != "":
+        return none_py()
+    if s == "text3":
+        p := transform3(q.transform,xyz3(m,a))
+        font_id := canonical("choices",string_py(m,a[5]))
+        if font_id != "sans" and font_id != "mono" and font_id != "bold":
+            return fail_py(m, tr("font must be 'sans', 'mono' or 'bold'", "fuente debe ser 'sans', 'mono' o 'negrita'"))
+        f := 1 if font_id == "mono" else 2 if font_id == "bold" else 0
+        size_hint := n3(m,a[4])
+        if f >= d.graph.fonts.len or size_hint <= 0:
+            return fail_py(m, tr("text3 requires a font and a positive size", "texto3 necesita fuente y tamaño positivo"))
+        label3_py(m,d,p,p,DrawingText{string_py(m,a[3]),Box{},size_hint,m.filename,m.line_number},f)
+        return none_py()
+    opaque_start := q.opaque_vertices.len
+    translucent_start := q.translucent_vertices.len
+    lo := q.smaller
+    hi := q.larger
+    q.smaller = P3{1e30,1e30,1e30}
+    q.larger = P3{-1e30,-1e30,-1e30}
+    if s == "sphere3" or s == "torus3":
+        if not reserve_py(m,1024):
+            return none_py()
+    if s == "curve3":
+        draw_curve3(m,q,a,stroke)
+    elif s == "vector3":
+        source_pos := P3{} if a[3].value_type == PyNone else read_point3(m,a[3])
+        arrow3(q,source_pos,interpolate3(source_pos,xyz3(m,a),stroke),q.appearance.width_px)
+    elif s == "model3":
+        if not model3(q,path_py(m,string_py(m,a[0]))):
+            return fail_py(m, tr("could not read .obj model, check the path, vertices and faces", "no se pudo leer el modelo .obj; revisá la ruta, los vértices y las caras"))
+    elif s == "surface3":
+        draw_surface3(m,q,a,b[0])
+    elif s == "cubes3" or s == "mesh3" or s == "tube3":
+        read_list3(m,q,s,a)
+    else:
+        p := xyz3(m,a)
+        r := n3(m,a[3])
+        if s == "box3":
+            box3(q,p,xyz3(m,a[3:]))
+        elif s == "sphere3":
+            sphere3(q,p,r)
+        elif s == "plane3":
+            plane3(q,p,r,n3(m,a[4]))
+        elif s == "torus3":
+            torus3(q,p,r,n3(m,a[4]))
+        elif s == "line3":
+            line3(q,p,interpolate3(p,xyz3(m,a[3:]),stroke),q.appearance.width_px)
+        elif s == "arrow3":
+            arrow3(q,p,interpolate3(p,xyz3(m,a[3:]),stroke),q.appearance.width_px)
+        else:
+            h := n3(m,a[4])*0.5
+            initial := P3{p.x,p.y,p.z-h}
+            final_state := P3{p.x,p.y,p.z+h}
+            if s == "cone3":
+                cone3(q,initial,final_state,r)
+            else:
+                cylinder3(q,initial,final_state,r)
+    if q.cut_plane.axis_name != 0 and s != "cubes3":
+        section3(q,opaque_start,false)
+        section3(q,translucent_start,true)
+    if q.smaller.x <= q.larger.x:
+        label3_py(m,d,q.smaller,q.larger,DrawingText{content="",filename=""},0)
+    q.smaller = P3{min(lo.x,q.smaller.x),min(lo.y,q.smaller.y),min(lo.z,q.smaller.z)}
+    q.larger = P3{max(hi.x,q.larger.x),max(hi.y,q.larger.y),max(hi.z,q.larger.z)}
+    return none_py()
+
+priv func read_list3(m: *VM,q: *World3,s: &strview,a: &listview[PyValue]):
+    if not is_list_py(a[0]):
+        _ = fail_py(m, tr(s + " requires a list of points", local_word("drawing",s)+" necesita una lista de puntos"))
+        return
+    v := a[0].obj.v
+    if not reserve_py(m,v.len):
+        return
+    if s == "cubes3":
+        side_len := n3(m,a[1])
+        batch: &list[Cube3] = arena(m.mem,[])
+        reserve(batch,v.len)
+        for item in v:
+            if not is_list_py(item) or item.obj.v.len < 3 or item.obj.v.len > 6:
+                _ = fail_py(m, tr("in cubes3 use (x,y,z), (x,y,z,color,alpha) or (x,y,z,side,color,alpha)", "en cubos3 usá (x,y,z), (x,y,z,color,alfa) o (x,y,z,lado,color,alfa)"))
+                return
+            t := item.obj.v
+            local := t.len > 3 and t[3].value_type == PyNumber
+            j := 4 if local else 3
+            append(batch,Cube3{xyz3(m,t),n3(m,t[3]) if local else side_len,color_py(m,t[j]) if t.len > j else q.appearance.color,n3(m,t[j+1]) if t.len > j+1 else 1.0})
+        if q.appearance.emit_value > 0:
+            q.appearance.material = 7
+        cubes3(q,batch)
+        return
+    pts: &list[P3] = arena(m.mem,[])
+    for p in v:
+        append(pts,read_point3(m,p))
+    if s == "tube3":
+        if pts.len < 2 or not reserve_py(m,pts.len*28):
+            _ = fail_py(m, tr("tube3 needs at least two points", "tubo3 necesita al menos dos puntos"))
+            return
+        tube3(q,pts,n3(m,a[1]))
+        return
+    if not is_list_py(a[1]):
+        _ = fail_py(m, tr("faces must be a list of index lists", "caras debe ser una lista de listas de índices"))
+        return
+    indices: &list[i64] = arena(m.mem,[])
+    for face in a[1].obj.v:
+        if not is_list_py(face) or face.obj.v.len < 3 or not reserve_py(m,face.obj.v.len):
+            _ = fail_py(m, tr("each face needs at least three indices", "cada cara necesita tres o más índices"))
+            return
+        for i in face.obj.v:
+            x := n3(m,i)
+            if x < 0 or x >= f32(pts.len) or floor(x) != x:
+                _ = fail_py(m, tr("invalid vertex index in mesh3, indices start at zero", "índice de vértice inválido en malla3; se cuenta desde cero"))
+                return
+            append(indices,i64(x))
+        append(indices,-1)
+    colors: &list[u32] = arena(m.mem,[])
+    if is_list_py(a[2]):
+        for col in a[2].obj.v:
+            append(colors,color_py(m,col))
+    faces := n3(m,a[3]) != 0 or colors.len != pts.len and colors.len == a[1].obj.v.len
+    if colors.len != 0 and colors.len != (a[1].obj.v.len if faces else pts.len):
+        _ = fail_py(m, tr("use one color per vertex or face", "usá un color por vértice o por cara"))
+        return
+    if not mesh3(q,pts,indices,colors,faces):
+        _ = fail_py(m, tr("check the faces in mesh3", "revisá las caras de malla3"))
+    samples3(q,pts,0,indices)
+
+priv func draw_surface3(m: *VM,q: *World3,a: &listview[PyValue],color: PyValue):
+    n := i64(n3(m,a[6]))
+    if n < 2 or n > 256:
+        _ = fail_py(m, tr("use 2 to 256 subdivisions in surface3", "usá entre 2 y 256 divisiones en superficie3"))
+        return
+    x0 := real_py(m,a[1])
+    dx := (real_py(m,a[2])-x0)/f64(n)
+    y0 := real_py(m,a[3])
+    dy := (real_py(m,a[4])-y0)/f64(n)
+    word_part := a[5] if a[5].value_type != PyNone else color
+    colors: &list[u32] = arena(m.mem,[])
+    if is_list_py(word_part):
+        for v in word_part.obj.v:
+            append(colors,color_py(m,v))
+    elif word_part.value_type != PyFunction and word_part.value_type != PyNone:
+        append(colors,color_py(m,word_part))
+    pts: &list[P3] = arena(m.mem,[])
+    reserve(pts,(n+1)*(n+1))
+    for j in 0..=n:
+        for i in 0..=n:
+            x := x0+f64(i)*dx
+            y := y0+f64(j)*dy
+            z := call_py(m,a[0],[number_py(x),number_py(y)][:])
+            append(pts,P3{f32(x),f32(y),n3(m,z)})
+            if word_part.value_type == PyFunction:
+                args := [number_py(x),number_py(y),z]
+                k := m.p.functions[word_part.obj.id].parameters
+                append(colors,color_py(m,call_py(m,word_part,args[2:] if k == 1 else args[:2] if k == 2 else args[:])))
+            if m.error != "":
+                return
+    if colors.len == 0:
+        surface3(q,pts,n+1)
+    else:
+        surface3(q,pts,n+1,colors,word_part.value_type == PyFunction)
+    samples3(q,pts,n+1,[])
+    increment := i64(n3(m,a[a.len-1]))
+    if not q.validate and increment > 0 and not q.appearance.wireframe:
+        if increment == 1:
+            increment = max(1,n/12)
+        q.appearance.color = INK
+        q.appearance.opacity *= 0.45
+        for j in 0..=n:
+            if j%increment != 0 and j != n:
+                continue
+            for i in 0..n:
+                k := j*(n+1)+i
+                line3(q,pts[k],pts[k+1],q.appearance.width_px)
+                k = i*(n+1)+j
+                line3(q,pts[k],pts[k+n+1],q.appearance.width_px)
+
+priv func interpolate3(a: P3,b: P3,t: f32) -> P3:
+    return P3{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t}
+
+priv func read_material(m: *VM,q: *World3,s: &strview,own: bool):
+    for i,identifier in ["metal","glass","matte","plastic","wood","water"]:
+        if s == identifier:
+            q.appearance.material = f32(i+1)
+            if own:
+                word_part: array[u32,6] = [0xffb4c5d7,0xff8edfff,0xfff09147,0xffe75578,0xffca864e,0xff0fadc6]
+                q.appearance.color = word_part[i]
+            if i == 1 or i == 5:
+                q.appearance.opacity *= f32(0.35 if i == 1 else 0.64)
+            if i == 2 or i == 4:
+                q.appearance.polish = 0.03
+            return
+    _ = fail_py(m, tr("material must be metal, glass, matte, plastic, wood or water", "material debe ser metal, vidrio, mate, plastico, madera o agua"))
+
+priv func draw_curve3(m: *VM,q: *World3,a: &listview[PyValue],stroke: f32):
+    n := i64(n3(m,a[a.len-1]))
+    if n < 1 or n > 10000:
+        _ = fail_py(m, tr("curve3 needs 1 to 10000 segments", "curva3 necesita entre 1 y 10000 segmentos"))
+        return
+    initial := real_py(m,a[1])
+    increment := (real_py(m,a[2])-initial)/f64(n)
+    prior_value := P3{}
+    upper_limit := f64(stroke)*f64(n)
+    for j in 0..=i64(ceil(upper_limit)):
+        t := initial+increment*min(f64(j),upper_limit)
+        p := read_point3(m,call_py(m,a[0],[number_py(t)][:]))
+        if m.error != "":
+            return
+        if j > 0:
+            line3(q,prior_value,p,q.appearance.width_px)
+        prior_value = p
+
+priv func draw_axes3(m: *VM,d: *DrawingFrame,q: *World3,a: &listview[PyValue]):
+    extent := n3(m,a[0])
+    increment := n3(m,a[1])
+    if extent <= 0 or increment <= 0 or extent/increment > 100:
+        _ = fail_py(m, tr("axes3 requires positive length and step with at most 100 divisions", "ejes3 necesita largo y paso positivos y hasta 100 divisiones"))
+        return
+    q.appearance = Appearance3{color=color_py(m,a[3]),opacity=d.opacity}
+    for i,e in [P3{1,0,0},P3{0,1,0},P3{0,0,1}]:
+        p := P3{e.x*extent,e.y*extent,e.z*extent}
+        arrow3(q,P3{-p.x,-p.y,-p.z},p,3)
+        total := i64(extent/increment)
+        for j in -total..=total:
+            if j == 0:
+                continue
+            x := f32(j)*increment
+            t := P3{e.x*x,e.y*x,e.z*x}
+            u := P3{t.x-0.05*e.z,t.y,t.z-0.05*(1-e.z)}
+            line3(q,t,u,2)
+            if n3(m,a[2]) != 0:
+                b := transform3(q.transform,P3{t.x-0.23*e.z,t.y,t.z-0.23*(1-e.z)})
+                label3_py(m,d,b,b,DrawingText{arena(m.mem,""+x),Box{},22,m.filename,m.line_number},0)
+    label3_py(m,d,q.smaller,q.larger,DrawingText{content="",filename=""},0)

@@ -1,0 +1,108 @@
+use os
+use fs
+
+priv type Bench:
+    item_count: i64
+    sum_of: f64
+    levels: i64
+
+priv func count_rectangles(m: *VM, s: &strview, a: &listview[PyValue], leaving: bool) -> PyValue:
+    b := m.data_buf as *Bench
+    if s == "con":
+        b.levels += -1 if leaving else 1
+    elif s == "evalua":
+        return call_py(m,a[0],[number_py(3.0)][:])
+    else:
+        b.item_count += 1
+        b.sum_of += real_py(m,a[0])
+    return none_py()
+
+priv func verify_worker(p: *Program, t: f64):
+    a: Arena
+    defer free(a)
+    for i in 0..1000:
+        with scratch():
+            clear(a)
+            b := Bench{}
+            m := VM{p=p,mem=ptr(a),data_buf=ptr(b) as *byte,time_s=t}
+            x := call_py(m,p.entry_value,[])
+            if m.error != "" or x.n != 35.0+t or b.levels != 0:
+                panic("Incorrect result: " + x.n + " " + m.error)
+
+priv func must_fail(code_block: &strview, hint: &strview):
+    a: Arena
+    defer free(a)
+    filepath := "salida/vm/error.py"
+    _ = write_file(filepath,code_block as &bytesview)
+    p := new_program(a)
+    builtins_py(p)
+    register_native(p,"con",count_rectangles,true)
+    b := Bench{}
+    error := prepare_py(p,filepath)
+    if error == "":
+        m := VM{p=p,mem=ptr(a),data_buf=ptr(b) as *byte,filename=filepath}
+        _ = call_py(m,p.entry_value,[])
+        error = m.error
+    if b.levels != 0 or find(error,hint) is null or find(error,filepath+":") is null:
+        panic("Expected " + hint + ", got " + error)
+    print(error)
+
+func main():
+    _ = make_dir("salida/vm")
+    lang.ui = "es"
+    shared_mem: Arena
+    defer free(shared_mem)
+    p := new_program(shared_mem)
+    builtins_py(p)
+    register_native(p,"rect x y w h color ancho",count_rectangles,false,string_value(shared_mem,"verde"),number_py(3.0))
+    register_native(p,"con",count_rectangles,true)
+    register_native(p,"evalua f",count_rectangles)
+    error := prepare_py(p,args()[1])
+    if error != "":
+        print(error)
+        exit(1)
+    a: Arena
+    defer free(a)
+    benchmark := args().len > 2
+    if not benchmark:
+        if not p.uses_time:
+            panic("Time dependency not detected")
+        h := parallel verify_worker(p,1.0)
+        verify_worker(p,2.0)
+        wait(h)
+        must_fail("x = [[1]]\ndef dibuja(): x[0][0] = 3","congelados")
+        must_fail("def dibuja():\n    global x\n    x = 4","global")
+        must_fail("def dibuja():\n    with con(): return 1/0","cero")
+        must_fail("def dibuja(): return sqrrt(4)","sqrt")
+        must_fail("def dibuja(): return sin()","falta")
+        must_fail("def dibuja(): return [1][2]","índice")
+        must_fail("def dibuja():\n    while True: pass","límite")
+        must_fail("def dibuja(): return dibuja()","recursión")
+        must_fail("class X(Base): pass","esperaba")
+        must_fail("def dibuja()\n    pass","esperaba")
+        lang.ui = "en"
+        must_fail("def draw(): return sin()","missing 'x'")
+        must_fail("def draw(): return 1/0","division by zero")
+        must_fail("def draw(): return range(1,2,step=0)","nonzero step")
+        must_fail("def draw(): return azar(seed=1,semilla=2)","accepts 1")
+        must_fail("def draw(): return sqrrt(4)","did you mean sqrt")
+        print("OK two threads, 2000 frames and bilingual errors")
+        return
+    for j,n in [5, 100, 100, 100]:
+        reference := j == 1
+        t := clock()
+        b := Bench{}
+        for i in 0..n:
+            with scratch():
+                clear(a)
+                b = Bench{}
+                m := VM{p = p, mem = ptr(a), data_buf = ptr(b) as *byte, time_s = 2.0, filename = args()[1]}
+                x := call_py(m,p.entry_value,[number_py(1.0 if reference else 0.0)][:])
+                if m.error != "":
+                    print(m.error)
+                    exit(1)
+                if b.levels != 0:
+                    exit(2)
+                if b.item_count != 5000:
+                    exit(3)
+        print("base " if reference else "20 calculations ", n, " frames ",fixed((clock()-t)*1000.0/f64(n),3)," ms/frame, sum ",b.sum_of)

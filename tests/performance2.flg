@@ -1,0 +1,114 @@
+# Build in place of main.flg and run from the repository root.
+use fs
+use os
+use math
+
+func abort_with_error(s: &strview) -> never:
+    panic(s)
+
+priv func compare2(a: *Canvas,b: *Canvas):
+    for i,c in a.surface_pixels:
+        for k in [0,8,16,24]:
+            u := i64((c>>k) and 255)
+            v := i64((b.surface_pixels[i]>>k) and 255)
+            if abs(u-v) > 1:
+                panic("pixel "+i+": "+hex(c)+" / "+hex(b.surface_pixels[i]))
+
+priv func rectangles2():
+    a := canvas(264,48,0xff112233)
+    b := canvas(a.w,a.h,a.background)
+    output_data := filled(a.nv12.len,u8(0))
+    dst := ptr(output_data[0]) as *byte
+    for i in 0..200:
+        clear_canvas(a)
+        clear_canvas(b)
+        x := f32(i%19)*0.123-1.0
+        y := f32(i%13)*0.243-1.0
+        w := f32(i%7)*43.2+0.37
+        h := f32(i%4)*16.6+0.19
+        v := [Vec2{x,y},Vec2{x+w,y},Vec2{x+w,y+h},Vec2{x,y+h},Vec2{x,y}]
+        clear(a.sides)
+        clear(b.sides)
+        for j in 0..4:
+            append(a.sides,Segment{v[j],v[j+1]})
+            append(b.sides,Segment{v[j],v[j+1]})
+        # A zero-length edge disables the fast path without changing coverage.
+        append(b.sides,Segment{v[0],v[0]})
+        opacity := f32(i%9)/8
+        assert paint(a,DATA,opacity) == paint(b,DATA,opacity)
+        compare2(a,b)
+        for j in 0..b.surface_pixels.len:
+            b.surface_pixels[j] = a.surface_pixels[j]
+        a.missing = Box{0,0,a.w,a.h}
+        to_nv12(a)
+        for j in 0..b.h/2:
+            b.missing = Box{0,j*2,b.w,j*2+2}
+            to_nv12(b)
+        assert a.nv12 == b.nv12
+        a.missing = Box{0,0,a.w,a.h}
+        copy_nv12(a,dst,a.w,dst+a.w*a.h,a.w)
+        assert output_data == b.nv12
+        a.surface_pixels[5] = INK
+        b.surface_pixels[5] = INK
+        a.missing = Box{5,0,6,1}
+        b.missing = Box{0,0,b.w,b.h}
+        to_nv12(b)
+        copy_nv12(a,dst,a.w,dst+a.w*a.h,a.w)
+        assert output_data == b.nv12
+
+priv func decimals2():
+    compiled := "salida/decimal2.py"
+    assert write_file(compiled,"def dibuja(v=0):\n    formula(960,540,f\"x = {v:.2f} V\",tam=80)\n") is null
+    shared_mem: Arena
+    a: Arena
+    defer free(shared_mem)
+    defer free(a)
+    e := SceneGraph{}
+    p := brush2(painter(540,BACKGROUND))
+    q := brush2(painter(540,BACKGROUND))
+    prog,err := load_drawing(shared_mem,compiled)
+    assert err == ""
+    values := [0.0,1.23,45.67,98.10,-340.81]
+    for v in values:
+        clear(a)
+        clear_canvas(p.painter.canvas)
+        clear_canvas(q.painter.canvas)
+        d := draw_frame(prog,a,p,ptr(e),0,[],[number_py(v)][:])
+        if d.error != "":
+            panic(d.error)
+        formula := "x = "+fixed(v,2)+" V"
+        # Typeset the literal reference directly with LaTeX.
+        literal := "salida/literal2.py"
+        assert write_file(literal,"def dibuja():\n    formula(960,540,\""+formula+"  \",tam=80)\n") is null
+        ref,invalid := load_drawing(shared_mem,literal)
+        assert invalid == ""
+        r := draw_frame(ref,a,q,ptr(e),0)
+        assert r.error == ""
+        compare2(p.painter.canvas,q.painter.canvas)
+        assert not empty(d.box)
+    print("Decimals, rectangles and NV12 passed")
+
+priv func contours2():
+    a: Arena
+    defer free(a)
+    e := SceneGraph{}
+    p := brush2(painter(540,BACKGROUND))
+    l := p.painter.canvas
+    filename := "salida/contours2.py"
+    assert write_file("salida/bom2.json","\xef\xbb\xbf[100,100]") is null
+    assert write_file(filename,"def dibuja():\n    x,y = lee_json('bom2.json')\n    rect(x,y,200,200,borde='tinta',ancho=6)\n    camino([(400,100),(600,100),(500,300)],cerrado=True,color='verde',ancho=5)\n    camino([(700,100),(900,100),(800,300)],cerrado=True,color='verde',relleno=True)\n") is null
+    prog,err := load_drawing(a,filename)
+    assert err == ""
+    r := draw_frame(prog,a,p,ptr(e),0)
+    assert r.error == ""
+    assert l.surface_pixels[440*l.w+100] == l.background
+    assert l.surface_pixels[440*l.w+50] == INK
+    assert l.surface_pixels[440*l.w+250] == l.background
+    assert l.surface_pixels[490*l.w+250] == CACHE
+    assert l.surface_pixels[440*l.w+400] == CACHE
+
+func main():
+    _ = make_dir("salida")
+    contours2()
+    rectangles2()
+    decimals2()

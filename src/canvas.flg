@@ -1,0 +1,615 @@
+# Flag rasterizer with the same interface as the Rust reference implementation.
+# Integrate coverage along each row and refresh only changed regions.
+use math
+use os
+
+type Vec2:
+    x: f32
+    y: f32
+
+type Segment:
+    a: Vec2
+    b: Vec2
+
+type Contour: # Slice of the point buffer.
+    start_value: i64
+    end_value: i64
+    closed_path: bool
+
+type Box: # Empty when x0 >= x1.
+    x0: i64 = 1_000_000
+    y0: i64 = 1_000_000
+    x1: i64 = -1_000_000
+    y1: i64 = -1_000_000
+
+type Canvas:
+    w: i64
+    h: i64
+    background: u32
+    base: &list[u32]
+    surface_pixels: &list[u32]
+    nv12: &list[u8]
+    accum: &list[f32]
+    start_value: &list[i32] # Touched accumulator range in each row.
+    end_value: &list[i32]
+    point_list: &list[Vec2]
+    paths: &list[Contour]
+    sides: &list[Segment]
+    dirty: Box # Region painted over the base in the previous frame.
+    missing: Box # Region to convert to NV12.
+    uncached: bool # The previous frame went directly into the encoder buffer.
+    rust: bool # Optional Rust reference for painting and NV12 conversion.
+    paint_rust: extern func(*byte, i64, *byte, i64, i64, u32, f32, *Box)
+    nv12_rust: extern func(*byte, *byte, i64, i64, *Box)
+
+TOLERANCE: f32 = 0.08 # Maximum deviation in pixels between a curve and its segments.
+PI: f32 = 3.14159265
+
+inline func empty(c: Box) -> bool:
+    return c.x0 >= c.x1 or c.y0 >= c.y1
+
+func union_box(a: Box, b: Box) -> Box:
+    if empty(b):
+        return a
+    return Box{min(a.x0, b.x0), min(a.y0, b.y0), max(a.x1, b.x1), max(a.y1, b.y1)}
+
+inline func f32_at(p: *byte, k: i64) -> *f32:
+    return (p + k * 4) as *f32
+
+inline func f64_at(p: *byte, k: i64) -> *f64:
+    return (p + k * 8) as *f64
+
+inline func u32_at(p: *byte, k: i64) -> *u32:
+    return (p + k * 4) as *u32
+
+inline func top_y(x: f32) -> i64: # Ceiling for a nonnegative number.
+    k := i64(i32(x))
+    return k + 1 if f32(i32(k)) < x else k
+
+inline func blend_factor(d: u32, s: u32, a: u32) -> u32:
+    b := 256 - a
+    rb := (((s and 0x00ff00ff) * a + (d and 0x00ff00ff) * b + 0x00800080) >> 8) and 0x00ff00ff
+    g := ((((s >> 8) and 0xff) * a + ((d >> 8) and 0xff) * b + 0x80) >> 8) and 0xff
+    return rb or (g << 8) or 0xff000000
+
+func paint_run(d: *byte, n: i64, color: u32, a: u32): # Run of n pixels with identical coverage.
+    k := 0
+    if a >= 256:
+        filled := simd[u32, 4](color)
+        while k + 4 <= n:
+            ((d + k * 4) as *simd[u32, 4]).* = filled
+            k += 4
+        while k < n:
+            u32_at(d, k).* = color
+            k += 1
+        return
+    b := 256 - a
+    srb := simd[u32, 4]((color and 0x00ff00ff) * a + 0x00800080)
+    sg := simd[u32, 4](((color >> 8) and 0xff) * a + 0x80)
+    while k + 4 <= n:
+        p := (d + k * 4) as *simd[u32, 4]
+        v := p.*
+        rb := ((srb + (v and 0x00ff00ff) * b) >> 8) and 0x00ff00ff
+        g := (sg + ((v >> 8) and 0xff) * b) and 0xff00
+        p.* = rb or g or 0xff000000
+        k += 4
+    while k < n:
+        u32_at(d, k).* = blend_factor(u32_at(d, k).*, color, a)
+        k += 1
+
+inline func point_at(pts: *byte, k: i64, m: *byte) -> Vec2:
+    x := f64_at(pts, k * 3).*
+    y := f64_at(pts, k * 3 + 1).*
+    return Vec2{f32(f64_at(m, 0).* * x + f64_at(m, 2).* * y + f64_at(m, 4).*), f32(f64_at(m, 1).* * x + f64_at(m, 3).* * y + f64_at(m, 5).*)}
+
+func equal_points(pts: *byte, a: i64, b: i64) -> bool:
+    for i in 0..2:
+        p := f64_at(pts, a * 3 + i).*
+        q := f64_at(pts, b * 3 + i).*
+        if abs(p - q) > 1e-6 + 1e-5 * abs(q):
+            return false
+    return true
+
+func flatten(l: *Canvas, pts: *byte, n: i64, m: *byte, radius: f32): # n curves with four points each.
+    clear(l.point_list)
+    clear(l.paths)
+    k := 0
+    while k < n:
+        start_value := k
+        k += 1
+        while k < n and equal_points(pts, k * 4 - 1, k * 4):
+            k += 1
+        initial_pos := l.point_list.len
+        append(l.point_list, point_at(pts, start_value * 4, m))
+        for c in start_value..k:
+            p := point_at(pts, c * 4, m)
+            q := point_at(pts, c * 4 + 1, m)
+            r := point_at(pts, c * 4 + 2, m)
+            s := point_at(pts, c * 4 + 3, m)
+            fx := max(abs(p.x - 2.0 * q.x + r.x), abs(q.x - 2.0 * r.x + s.x))
+            fy := max(abs(p.y - 2.0 * q.y + r.y), abs(q.y - 2.0 * r.y + s.y))
+            fold := sqrt(fx * fx + fy * fy)
+            subparts := sqrt(0.75 * fold / TOLERANCE)
+            if radius > 1.0 and fold > 0.01: # Wide strokes amplify sharp angles.
+                extent := max(distance_to(p, q) + distance_to(q, r) + distance_to(r, s), 0.001)
+                subparts *= min(sqrt(1.0 + 2.0 * radius / extent), 3.0)
+            total := clamp(top_y(subparts), 1, 64) if subparts < 64.0 else 64
+            for j in 1..total:
+                t := f32(i32(j)) / f32(i32(total))
+                u := 1.0 - t
+                a := u * u * u
+                b := 3.0 * u * u * t
+                d := 3.0 * u * t * t
+                e := t * t * t
+                append(l.point_list, Vec2{a * p.x + b * q.x + d * r.x + e * s.x, a * p.y + b * q.y + d * r.y + e * s.y})
+            append(l.point_list, s)
+        append(l.paths, Contour{initial_pos, l.point_list.len, equal_points(pts, start_value * 4, k * 4 - 1)})
+
+inline func distance_to(a: Vec2, b: Vec2) -> f32:
+    return sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+
+func fill_edges(l: *Canvas):
+    clear(l.sides)
+    for c in l.paths:
+        for k in c.start_value..c.end_value - 1:
+            append(l.sides, Segment{l.point_list[k], l.point_list[k + 1]})
+        append(l.sides, Segment{l.point_list[c.end_value - 1], l.point_list[c.start_value]})
+
+func triangle(l: *Canvas, a: Vec2, b: Vec2, c: Vec2): # Keep winding consistent.
+    upright := (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) >= 0.0
+    p := b if upright else c
+    q := c if upright else b
+    append(l.sides, Segment{a, p})
+    append(l.sides, Segment{p, q})
+    append(l.sides, Segment{q, a})
+
+func fan(l: *Canvas, p: Vec2, r: f32, start_value: f32, end_value: f32):
+    n := max(top_y(abs(end_value - start_value) * sqrt(r + 1.0) * 1.2), 1)
+    prior_value := Vec2{p.x + r * cos(start_value), p.y + r * sin(start_value)}
+    for k in 1..=n:
+        a := start_value + (end_value - start_value) * f32(i32(k)) / f32(i32(n))
+        follows := Vec2{p.x + r * cos(a), p.y + r * sin(a)}
+        triangle(l, p, prior_value, follows)
+        prior_value = follows
+
+func wedge(l: *Canvas, p: Vec2, d: Vec2, e: Vec2, r: f32, category: i64): # Wedge between segments with directions d and e.
+    cross_product := d.x * e.y - d.y * e.x
+    cosine := d.x * e.x + d.y * e.y
+    if abs(cross_product) < 0.0001 and cosine > 0.0:
+        return
+    s := r if cross_product > 0.0 else -r
+    u := Vec2{p.x + s * d.y, p.y - s * d.x}
+    v := Vec2{p.x + s * e.y, p.y - s * e.x}
+    if category == 1:
+        start_value := atan2(u.y - p.y, u.x - p.x)
+        end_value := atan2(v.y - p.y, v.x - p.x)
+        if end_value - start_value > PI:
+            end_value -= 2.0 * PI
+        elif start_value - end_value > PI:
+            end_value += 2.0 * PI
+        fan(l, p, r, start_value, end_value)
+        return
+    triangle(l, p, u, v)
+    if category != 2 and 2.0 / max(1.0 + cosine, 1e-9) <= 100.0: # Miter with Cairo's limit of 10.
+        k := 1.0 / (1.0 + cosine)
+        triangle(l, u, Vec2{p.x + (u.x + v.x - 2.0 * p.x) * k, p.y + (u.y + v.y - 2.0 * p.y) * k}, v)
+
+func stroke_edges(l: *Canvas, r: f32, category: i64, tip: i64): # One rectangle per segment and one wedge per join.
+    clear(l.sides)
+    for c in l.paths:
+        has_any := false
+        prior_value: Vec2
+        first_item: Vec2
+        initial_pos := l.point_list[c.start_value]
+        final_state := l.point_list[c.end_value - 1]
+        for k in c.start_value..c.end_value - 1:
+            p := l.point_list[k]
+            q := l.point_list[k + 1]
+            extent := distance_to(p, q)
+            if extent < 0.0001:
+                continue
+            d := Vec2{(q.x - p.x) / extent, (q.y - p.y) / extent}
+            nx := -d.y * r
+            ny := d.x * r
+            a := Vec2{p.x - nx, p.y - ny}
+            b := Vec2{q.x - nx, q.y - ny}
+            e := Vec2{q.x + nx, q.y + ny}
+            f := Vec2{p.x + nx, p.y + ny}
+            append(l.sides, Segment{a, b})
+            append(l.sides, Segment{b, e})
+            append(l.sides, Segment{e, f})
+            append(l.sides, Segment{f, a})
+            if has_any:
+                wedge(l, p, prior_value, d, r, category)
+            else:
+                first_item = d
+                initial_pos = p
+                has_any = true
+            prior_value = d
+            final_state = q
+        if not has_any:
+            continue
+        if c.closed_path:
+            wedge(l, initial_pos, prior_value, first_item, r, category)
+        elif tip == 1:
+            a := atan2(first_item.y, first_item.x)
+            b := atan2(prior_value.y, prior_value.x)
+            fan(l, initial_pos, r, a + PI / 2.0, a + 1.5 * PI)
+            fan(l, final_state, r, b - PI / 2.0, b + PI / 2.0)
+        elif tip == 3:
+            square_cap(l, initial_pos, Vec2{-first_item.x, -first_item.y}, r)
+            square_cap(l, final_state, prior_value, r)
+
+func square_cap(l: *Canvas, p: Vec2, d: Vec2, r: f32):
+    nx := -d.y * r
+    ny := d.x * r
+    e := Vec2{p.x + d.x * r, p.y + d.y * r}
+    triangle(l, Vec2{p.x - nx, p.y - ny}, Vec2{e.x - nx, e.y - ny}, Vec2{e.x + nx, e.y + ny})
+    triangle(l, Vec2{p.x - nx, p.y - ny}, Vec2{e.x + nx, e.y + ny}, Vec2{p.x + nx, p.y + ny})
+
+# Store coverage differences. The consumer sums each row and clears it as it reads.
+func canvas_coverage(l: *Canvas) -> Box:
+    if l.sides.len == 0:
+        return Box{}
+    x0 := l.sides[0].a.x
+    x1 := x0
+    y0 := l.sides[0].a.y
+    y1 := y0
+    for e in l.sides: # Each edge ends where another begins.
+        x0 = min(x0, e.a.x)
+        x1 = max(x1, e.a.x)
+        y0 = min(y0, e.a.y)
+        y1 = max(y1, e.a.y)
+    if not (x1 > 0.0 and y1 > 0.0 and x0 < f32(i32(l.w)) and y0 < f32(i32(l.h))):
+        return Box{}
+    c := Box{i64(i32(max(x0, 0.0))), i64(i32(max(y0, 0.0))), min(top_y(min(x1, 1e6)), l.w), min(top_y(min(y1, 1e6)), l.h)}
+    if empty(c):
+        return Box{}
+    width_px := c.x1 - c.x0
+    height_px := c.y1 - c.y0
+    increment := (width_px + 9) and not 7
+    while l.accum.len < increment * height_px:
+        append(l.accum, 0.0)
+    clear(l.start_value)
+    clear(l.end_value)
+    for y in 0..height_px:
+        append(l.start_value, 0x7fffffff)
+        append(l.end_value, 0)
+    accum := ptr(l.accum[0]) as *byte
+    start_value := ptr(l.start_value[0]) as *byte
+    end_value := ptr(l.end_value[0]) as *byte
+    ox := f32(i32(c.x0))
+    oy := f32(i32(c.y0))
+    wf := f32(i32(width_px))
+    hf := f32(i32(height_px))
+    for e in l.sides:
+        lower_bound := e.a.y < e.b.y
+        p := e.a if lower_bound else e.b
+        q := e.b if lower_bound else e.a
+        ax := p.x - ox
+        ay := p.y - oy
+        by := q.y - oy
+        if ay == by or by <= 0.0 or ay >= hf:
+            continue
+        signed_term: f32 = 1.0 if lower_bound else -1.0
+        falls := (q.x - p.x) / (by - ay)
+        y_start := i64(i32(max(ay, 0.0)))
+        y_end := min(top_y(min(by, hf)), height_px)
+        if p.x == q.x:
+            # A vertical edge touches the same columns on every row.
+            x := clamp(ax,0.0,wf)
+            i := i64(i32(x))
+            part_id := x-f32(i32(i))
+            for y in y_start..y_end:
+                d := (min(f32(i32(y+1)),by)-max(f32(i32(y)),ay))*signed_term
+                row_index := accum+(y*increment+i)*4
+                t := (start_value+y*4) as *i32
+                t.* = min(t.*,i32(i))
+                t = (end_value+y*4) as *i32
+                t.* = max(t.*,i32(i+2))
+                f32_at(row_index,0).* += d-d*part_id
+                f32_at(row_index,1).* += d*part_id
+            continue
+        x := ax - ay * falls if ay < 0.0 else ax
+        for y in y_start..y_end:
+            upper_limit := min(f32(i32(y + 1)), by)
+            dy := upper_limit - max(f32(i32(y)), ay)
+            follows := ax + (upper_limit - ay) * falls
+            d := dy * signed_term
+            xa := min(max(min(x, follows), 0.0), wf)
+            xb := min(max(max(x, follows), 0.0), wf)
+            x = follows
+            i0 := i64(i32(xa))
+            i1 := top_y(xb)
+            fa := f32(i32(i0))
+            row_index := accum + (y * increment + i0) * 4
+            t := (start_value + y * 4) as *i32
+            t.* = min(t.*, i32(i0))
+            t = (end_value + y * 4) as *i32
+            t.* = max(t.*, i32(max(i1, i0 + 1) + 1))
+            if i1 <= i0 + 1:
+                midpoint := d * (0.5 * (xa + xb) - fa)
+                f32_at(row_index, 0).* += d - midpoint
+                f32_at(row_index, 1).* += midpoint
+                continue
+            s := 1.0 / (xb - xa)
+            f0 := xa - fa
+            a0 := 0.5 * s * (1.0 - f0) * (1.0 - f0)
+            f1 := xb - f32(i32(i1)) + 1.0
+            am := 0.5 * s * f1 * f1
+            n := i1 - i0
+            f32_at(row_index, 0).* += d * a0
+            if n == 2:
+                f32_at(row_index, 1).* += d * (1.0 - a0 - am)
+            else:
+                a1 := s * (1.5 - f0)
+                f32_at(row_index, 1).* += d * (a1 - a0)
+                for i in 2..n - 1:
+                    f32_at(row_index, i).* += d * s
+                a2 := a1 + f32(i32(n - 3)) * s
+                f32_at(row_index, n - 1).* += d * (1.0 - a2 - am)
+            f32_at(row_index, n).* += d * am
+    return c
+
+# Only the endpoints of an axis-aligned rectangle need separate coverage.
+# Preserve the operation order in canvas_coverage.
+priv func axis_aligned_rect(l: *Canvas, a: Vec2, b: Vec2, color: u32, opacity: f32) -> Box:
+    x0 := max(min(a.x,b.x),0.0)
+    x1 := min(max(a.x,b.x),f32(i32(l.w)))
+    y0 := max(min(a.y,b.y),0.0)
+    y1 := min(max(a.y,b.y),f32(i32(l.h)))
+    if x0 >= x1 or y0 >= y1:
+        return Box{}
+    c := Box{i64(i32(x0)),i64(i32(y0)),top_y(x1),top_y(y1)}
+    n := c.x1-c.x0
+    lhs := x0-f32(i32(c.x0))
+    right_edge := x1-f32(i32(c.x0))-f32(i32(n-1))
+    for y in c.y0..c.y1:
+        dy := min(f32(i32(y+1)),y1)-max(f32(i32(y)),y0)
+        d := ptr(l.surface_pixels[y*l.w+c.x0]) as *byte
+        if n == 1:
+            paint_run(d,1,color,u32(i32((right_edge-lhs)*dy*opacity*256+0.5)))
+            continue
+        p := u32_at(d,0)
+        p.* = blend_factor(p.*,color,u32(i32((dy-dy*lhs)*opacity*256+0.5)))
+        paint_run(d+4,n-2,color,u32(i32(dy*opacity*256+0.5)))
+        q := u32_at(d,n-1)
+        q.* = blend_factor(q.*,color,u32(i32(dy*right_edge*opacity*256+0.5)))
+    return c
+
+func paint(l: *Canvas, color: u32, opacity: f32) -> Box: # Fill the region enclosed by the edges.
+    if l.sides.len == 0:
+        return Box{}
+    if l.rust:
+        touched: Box
+        l.paint_rust(ptr(l.sides[0]) as *byte, l.sides.len, ptr(l.surface_pixels[0]) as *byte, l.w, l.h, color, opacity, ptr(touched))
+        return touched
+    if l.sides.len == 4:
+        a := l.sides[0]
+        b := l.sides[1]
+        d := l.sides[2]
+        e := l.sides[3]
+        if a.a.x != d.a.x and a.a.y != d.a.y and a.a.y == a.b.y and b.a.x == b.b.x and d.a.y == d.b.y and e.a.x == e.b.x and a.b == b.a and b.b == d.a and d.b == e.a and e.b == a.a:
+            return axis_aligned_rect(l,a.a,d.a,color,opacity)
+    c := canvas_coverage(l)
+    if empty(c):
+        return c
+    width_px := c.x1 - c.x0
+    height_px := c.y1 - c.y0
+    increment := (width_px + 9) and not 7
+    accum := ptr(l.accum[0]) as *byte
+    start_value := ptr(l.start_value[0]) as *byte
+    end_value := ptr(l.end_value[0]) as *byte
+    surface_pixels := ptr(l.surface_pixels[0]) as *byte
+    for y in 0..height_px:
+        initial_pos := i64(((start_value + y * 4) as *i32).*) and not 7
+        final_state := min((i64(((end_value + y * 4) as *i32).*) + 7) and not 7, increment)
+        row_index := accum + y * increment * 4
+        destination := surface_pixels + ((c.y0 + y) * l.w + c.x0) * 4
+        sum_of: f32 = 0.0
+        i := initial_pos
+        while i < final_state:
+            eight := row_index + i * 4
+            left_count := min(width_px - i, 8)
+            bits := (eight as *u64).* or ((eight + 8) as *u64).* or ((eight + 16) as *u64).* or ((eight + 24) as *u64).*
+            if (bits and 0x7fffffff7fffffff) == 0: # Process runs of equal coverage together between edges.
+                extent := 8
+                while i + extent < final_state:
+                    other := row_index + (i + extent) * 4
+                    if (((other as *u64).* or ((other + 8) as *u64).* or ((other + 16) as *u64).* or ((other + 24) as *u64).*) and 0x7fffffff7fffffff) != 0:
+                        break
+                    extent += 8
+                covers := min(abs(sum_of), 1.0)
+                if covers > 0.002 and i < width_px:
+                    paint_run(destination + i * 4, min(extent, width_px - i), color, u32(i32(covers * opacity * 256.0 + 0.5)))
+                i += extent
+                continue
+            for j in 0..8:
+                t := f32_at(eight, j)
+                sum_of += t.*
+                t.* = 0.0
+                if j < left_count:
+                    a := u32(i32(min(abs(sum_of), 1.0) * opacity * 256.0 + 0.5))
+                    if a > 0:
+                        p := u32_at(destination, i + j)
+                        p.* = blend_factor(p.*, color, a)
+            i += 8
+    return c
+
+func to_nv12(l: *Canvas, output_data: *byte? = null): # BT.709 with luma in [16,235].
+    c := l.missing
+    l.missing = Box{}
+    light := ptr(l.nv12[0]) as *byte
+    if l.uncached or output_data is *byte:
+        c = Box{0,0,l.w,l.h}
+    l.uncached = false
+    if output_data is *byte:
+        light = output_data
+        l.uncached = true
+    if empty(c):
+        return
+    if l.rust:
+        l.nv12_rust(ptr(l.surface_pixels[0]) as *byte, light, l.w, l.h, ptr(c))
+        return
+    x0 := c.x0 and not 7
+    x1 := min((c.x1 + 7) and not 7, l.w)
+    y1 := min((c.y1 + 1) and not 1, l.h)
+    surface_pixels := ptr(l.surface_pixels[0]) as *byte
+    color := light + l.w * l.h
+    y := c.y0 and not 1
+    while y < y1:
+        one_item := surface_pixels + y * l.w * 4
+        another := one_item + l.w * 4
+        x := x0
+        # Backgrounds, bars and grids often repeat rows. Compare both RGB rows
+        # with the previous pair to preserve exact 2x2 chroma.
+        final_state := x
+        while x < x1:
+            if x == final_state:
+                final_state = min(x+128,x1)
+                if y >= (c.y0 and not 1)+2:
+                    n := final_state-x
+                    jump_offset := 2*l.w*4
+                    if memcmp(one_item+x*4,one_item+x*4-jump_offset,n*4) == 0 and memcmp(another+x*4,another+x*4-jump_offset,n*4) == 0:
+                        y0 := light+y*l.w+x
+                        uv0 := color+y/2*l.w+x
+                        _ = memcpy(y0,y0-2*l.w,n)
+                        _ = memcpy(y0+l.w,y0-l.w,n)
+                        _ = memcpy(uv0,uv0-l.w,n)
+                        x = final_state
+                        continue
+            for f in 0..2:
+                row_index := (one_item if f == 0 else another) + x * 4
+                a := lights((row_index as *simd[u32, 4]).*)
+                b := lights(((row_index + 16) as *simd[u32, 4]).*)
+                offset_at := (light + (y + f) * l.w + x) as *u16
+                offset_at.* = u16(a[0] and 0xffff)
+                ((offset_at as *byte + 2) as *u16).* = u16(a[1] and 0xffff)
+                ((offset_at as *byte + 4) as *u16).* = u16(b[0] and 0xffff)
+                ((offset_at as *byte + 6) as *u16).* = u16(b[1] and 0xffff)
+            for k in 0..2:
+                uv := colors(((one_item + (x + k * 4) * 4) as *simd[u32, 4]).*, ((another + (x + k * 4) * 4) as *simd[u32, 4]).*)
+                offset_at := (color + y / 2 * l.w + x + k * 4) as *u16
+                offset_at.* = u16(uv[0] and 0xffff)
+                ((offset_at as *byte + 2) as *u16).* = u16(uv[1] and 0xffff)
+            x += 8
+        y += 2
+
+inline func lights(p: simd[u32, 4]) -> simd[u64, 2]: # The first two bytes in each half hold two luma samples.
+    v := (((p >> 16) and 0xff) * 11966 + ((p >> 8) and 0xff) * 40254 + (p and 0xff) * 4064 + 1081344) >> 16
+    d := v as simd[u64, 2]
+    return d or (d >> 24)
+
+inline func colors(a: simd[u32, 4], b: simd[u32, 4]) -> simd[u64, 2]: # Blue and red chroma for two 2x2 blocks.
+    rb := ((a and 0x00ff00ff) + (b and 0x00ff00ff)) as simd[u64, 2]
+    g := (((a >> 8) and 0xff) + ((b >> 8) and 0xff)) as simd[u64, 2]
+    srb := (rb + (rb >> 32)) as simd[i32, 4]
+    sg := (g + (g >> 32)) as simd[i32, 4]
+    r := (srb >> 16) and 0x7ff
+    z := srb and 0x7ff
+    v := sg and 0x7ff
+    cb := (z * 28784 - r * 6596 - v * 22189 + 33685504) >> 18
+    cr := (r * 28784 - v * 26145 - z * 2639 + 33685504) >> 18
+    return (cb or (cr << 8)) as simd[u64, 2]
+
+func filled(n: i64, val: $T) -> &list[$T]:
+    output_data: &list[$T] = heap([])
+    reserve(output_data, n)
+    for k in 0..n:
+        append(output_data, val)
+    return output_data
+
+export func canvas(w: i64, h: i64, background: u32) -> *Canvas:
+    color := background or 0xff000000
+    return heap(Canvas{w = w, h = h, background = color, base = filled(w * h, color), surface_pixels = filled(w * h, color), nv12 = filled(w * h * 3 / 2, u8(0)),
+        accum = heap([]), start_value = heap([]), end_value = heap([]), point_list = heap([]), paths = heap([]), sides = heap([]), missing = Box{0, 0, w, h}})
+
+func use_rust(l: *Canvas, filename: &strview):
+    kernel := load_library(filename)
+    if kernel is LoadError:
+        panic("" + kernel)
+    l.paint_rust = trust find_symbol(kernel, "pinta_ajena") as extern func(*byte, i64, *byte, i64, i64, u32, f32, *Box)
+    l.nv12_rust = trust find_symbol(kernel, "nv12_ajeno") as extern func(*byte, *byte, i64, i64, *Box)
+    l.rust = true
+
+func channel_byte(x: f64) -> u32:
+    return u32(i32(clamp(x, 0.0, 1.0) * 255.0 + 0.5))
+
+func pixel_color(e: *byte, k: i64) -> u32:
+    return channel_byte(f64_at(e, k + 2).*) or (channel_byte(f64_at(e, k + 1).*) << 8) or (channel_byte(f64_at(e, k).*) << 16) or 0xff000000
+
+func clear_canvas(l: *Canvas): # Start a new base.
+    paint_run(ptr(l.surface_pixels[0]) as *byte, l.w * l.h, l.background, 256)
+
+func commit_base(l: *Canvas): # Commit everything drawn so far to the base.
+    _ = memcpy(ptr(l.base[0]) as *byte, ptr(l.surface_pixels[0]) as *byte, l.w * l.h * 4)
+    l.dirty = Box{}
+    l.missing = Box{0, 0, l.w, l.h}
+
+func restore_base(l: *Canvas): # Restore the base under the previous frame.
+    if empty(l.dirty):
+        return
+    c := l.dirty
+    for y in c.y0..c.y1:
+        k := y * l.w + c.x0
+        _ = memcpy(ptr(l.surface_pixels[k]) as *byte, ptr(l.base[k]) as *byte, (c.x1 - c.x0) * 4)
+    l.missing = union_box(l.missing, c)
+
+func touch(l: *Canvas, c: Box): # Record this frame's dirty region.
+    l.dirty = c
+    l.missing = union_box(l.missing, c)
+
+export func draw(l: *Canvas, mode_id: u32, n: i64, pts: *byte, split_at: *byte, sty: *byte, gi: *byte, g: *byte, m: *byte):
+    touched := Box{}
+    if mode_id == 0:
+        clear_canvas(l)
+    else:
+        restore_base(l)
+    for k in 0..n:
+        a := ((split_at + k * 8) as *i64).*
+        b := ((split_at + k * 8 + 8) as *i64).*
+        e := sty + k * 128
+        fill_color := f64_at(e, 3).* > 0.002
+        stroke := f64_at(e, 12).* > 0.0 and f64_at(e, 7).* > 0.002
+        behind := f64_at(e, 13).* > 0.0 and f64_at(e, 11).* > 0.002
+        if b < a + 4 or not (fill_color or stroke or behind):
+            continue
+        flatten(l, pts + a * 24, (b - a) / 4, m, f32(max(f64_at(e, 12).*, f64_at(e, 13).*) * 0.5) if stroke or behind else 0.0)
+        category := i64(f64_at(e, 14).*)
+        tip := i64(f64_at(e, 15).*)
+        if behind:
+            stroke_edges(l, f32(f64_at(e, 13).* * 0.5), category, tip)
+            touched = union_box(touched, paint(l, pixel_color(e, 8), f32(min(f64_at(e, 11).*, 1.0))))
+        if fill_color:
+            fill_edges(l)
+            touched = union_box(touched, paint(l, pixel_color(e, 0), f32(min(f64_at(e, 3).*, 1.0))))
+        if stroke:
+            stroke_edges(l, f32(f64_at(e, 12).* * 0.5), category, tip)
+            touched = union_box(touched, paint(l, pixel_color(e, 4), f32(min(f64_at(e, 7).*, 1.0))))
+    if mode_id == 0:
+        commit_base(l)
+    else:
+        touch(l, touched)
+
+export func copy_nv12(l: *Canvas, y: *byte, y_step: i64, uv: *byte, uv_step: i64): # NV12 frame.
+    c := l.missing
+    if y_step == l.w and uv_step == l.w and uv == y+l.w*l.h:
+        if not empty(c) and (c.x1-c.x0)*(c.y1-c.y0)*4 >= 3*l.w*l.h:
+            to_nv12(l,y)
+        else:
+            to_nv12(l)
+            _ = memcpy(y,ptr(l.nv12[0]) as *byte,l.nv12.len)
+        return
+    to_nv12(l)
+    light := ptr(l.nv12[0]) as *byte
+    for k in 0..l.h:
+        _ = memcpy(y + k * y_step, light + k * l.w, l.w)
+    for k in 0..l.h / 2:
+        _ = memcpy(uv + k * uv_step, light + (l.h + k) * l.w, l.w)
+
+export func copy_rgb(l: *Canvas, rgb: *byte): # RGB frame for comparison.
+    for k in 0..l.w * l.h:
+        p := l.surface_pixels[k]
+        (rgb + k * 3).* = byte((p >> 16) and 0xff)
+        (rgb + k * 3 + 1).* = byte((p >> 8) and 0xff)
+        (rgb + k * 3 + 2).* = byte(p and 0xff)

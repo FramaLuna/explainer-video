@@ -1,0 +1,1588 @@
+# Build each scene from the script, inferring layout and timing.
+use fs
+use os
+use utf8
+use typeface
+use math
+use image
+
+type error ScriptError:
+    source_line: i64
+    message: &strview
+
+BACKGROUND: u32 = 0xff121116
+PANEL: u32 = 0xff1d1b22
+BORDER: u32 = 0xff45414c
+INK: u32 = 0xfff2ece1
+DIM: u32 = 0xffa39c94
+NAME: u32 = 0xffcfc7bc
+DATA: u32 = 0xfff88a00
+CACHE: u32 = 0xff14b8a6
+BAD: u32 = 0xffe8336a
+LIGHT_BAD: u32 = 0xffff7b9f
+MEMORY: u32 = 0xff3b82f6
+THREAD: u32 = 0xffd0b3ff
+
+SANS = 0
+MONO = 1
+BOLD = 2
+
+LEAD_TIME = 0.1 # Seconds by which an action precedes its cue word.
+PARAGRAPH_GAP = 0.9
+GAP: f32 = 40.0 # Gap between items.
+TEX_SCALE: f32 = 7.0 # Pixels per LaTeX point.
+
+TOP = 0
+LEFT = 1
+CENTER = 2
+RIGHT = 3
+BOTTOM = 4
+ZONES: array[&strview, 5] = ["top", "left", "center", "right", "bottom"]
+
+type Token: # An action word or a quoted string.
+    content: &strview
+    is_quoted: bool
+
+type Action:
+    marker: &strview
+    content: &strview
+    source_line: i64
+    follows: bool # Chain after the previous action at the same cue.
+
+type Paragraph:
+    content: &str
+    actions: &list[Action] = heap([])
+
+type Part: # A named part such as a cell, node or line.
+    identifier: &strview
+    figures: &list[i64]
+
+type Piece:
+    identifier: &strview
+    category: &strview
+    data_buf: &list[Token] # Arguments excluding position, color and size.
+    source_line: i64
+    zone: i64 = -1 # -1 for a nested piece.
+    stacked: bool
+    generation: i64 # Successive pieces replace each other in each zone.
+    inside: i64 = -1
+    color: u32
+    size_hint: f32 = 1.0
+    alternate: bool # Piece-specific variant such as vertical layout or hidden axes.
+    one_at_a_time: bool
+    race: bool # Bars grow together in proportion to their values.
+    w: f32
+    h: f32
+    wide: bool # Use the entire available width.
+    tall: bool
+    x: f32
+    y: f32
+    k: f32 = 1.0
+    figures: &list[i64] = heap([])
+    subparts: &list[Part] = heap([])
+    step_list: &list[&list[i64]] = heap([])
+    shown: i64
+    source_lines: &list[&strview] = heap([])
+    symbols: &list[(i64, i64)] = heap([]) # Figure and outline indices for a formula.
+    on_screen: bool
+    base: i64 = -1 # Main figure.
+    plot: i64 = -1
+    a: f64
+    b: f64
+    tip_a: i64 = -1
+    tip_b: i64 = -1
+
+type Scene: # One scene in the script.
+    directory: &strview
+    identifier: &strview = ""
+    title: &strview = ""
+    first_line: i64
+    paragraphs: &list[Paragraph] = heap([])
+    voices: &list[Narration] = heap([])
+    pieces: &list[Piece] = heap([])
+    upcoming: i64 # Piece created by the next creation action.
+    graph: SceneGraph
+    page_breaks: &list[f64] = heap([])
+    warnings: &list[&strview] = heap([])
+    plates: &list[(f64, i64, i64)] = heap([]) # Time, zone and source line.
+    measure_only: bool
+    small_type: bool
+    drawing_labels: &list[(Box,i64,&strview,i64)] = heap([])
+    motion: f64
+    occupancy: f64
+    t: f64
+    linear: bool
+    during: f64 # Requested duration or zero.
+    source_line: i64
+    current: i64 = -1 # Piece under construction.
+
+type Script:
+    directory: &strview
+    scenes: &list[Scene] = heap([])
+    lexicon: Lexicon
+
+# Parsing
+
+func script_language(text: &strview) -> &strview:
+    score := 0
+    header := true
+    for line in split(text,"\n"):
+        if header and (trim(line) == "" or starts_with(line,"//") or starts_with(line,"voice:") or starts_with(line,"voz:")):
+            continue
+        if header and (starts_with(line,"language:") or starts_with(line,"idioma:")):
+            return heap(trim(line[(find(line,":") ifnull 0)+1:]))
+        header = false
+        if not starts_with(line," "):
+            continue
+        for action in actions_of(trim(line)):
+            tokens := words(action)
+            j := 1 if starts_with(action,"@") else 0
+            if j >= tokens.len or j+1 < tokens.len and tokens[j+1] == "->":
+                continue
+            for section in ["pieces","verbs","words"]:
+                w := tokens[j]
+                if canonical(section,w) != w:
+                    score -= 1
+                elif translated("es",section,w) != w:
+                    score += 1
+    return "en" if score > 0 else "es" if score < 0 else system_language()
+
+func parse_script(filename: &strview) -> Script|ScriptError|FsError:
+    content := strip_bom(view(try read_file(filename)))
+    lang.speech = script_language(content)
+    if lang.override == "":
+        lang.ui = lang.speech
+    lang.voice = "M3"
+    header := true
+    seen_language := false
+    seen_voice := false
+    script := Script{directory = heap(file_dir(filename)), lexicon = heap({})}
+    read_lexicon(script.lexicon, script.directory+"lexicon.txt")
+    read_lexicon(script.lexicon, script.directory+"lexico.txt")
+    in_paragraph := false
+    marker := ""
+    for k, raw_data in split(content, "\n"):
+        line_text := trim_end(raw_data)
+        source_line := k + 1
+        if line_text.len == 0 or starts_with(line_text, "//"):
+            in_paragraph = in_paragraph and line_text.len > 0
+            continue
+        if header:
+            colon := find(line_text,":")
+            if colon is i64:
+                key := canonical("header",trim(line_text[:colon]))
+                value := trim(line_text[colon+1:])
+                if key == "language":
+                    if seen_language or not contains(words("en ko ja ar bg cs da de el es et fi fr hi hr hu id it lt lv nl pl pt ro ru sk sl sv tr uk vi"),value):
+                        return ScriptError{source_line,tr("Use one supported language code, e.g. language: en","Usá un solo código de idioma admitido, por ejemplo idioma: es")}
+                    seen_language = true
+                    lang.speech = heap(value)
+                    if lang.override == "":
+                        lang.ui = lang.speech
+                    continue
+                if key == "voice":
+                    if seen_voice or not contains(words("F1 F2 F3 F4 F5 M1 M2 M3 M4 M5"),value):
+                        return ScriptError{source_line,tr("Choose one voice: F1–F5 or M1–M5","Elegí una voz: F1–F5 o M1–M5")}
+                    seen_voice = true
+                    lang.voice = heap(value)
+                    continue
+            header = false
+        if starts_with(line_text, "# "):
+            subparts := split(line_text[2:], "|")
+            c := Scene{directory = script.directory, first_line = source_line}
+            c.identifier = heap(trim(subparts[0]))
+            if subparts.len > 1:
+                c.title = heap(trim(subparts[1]))
+            append(script.scenes, c)
+            in_paragraph = false
+            continue
+        if script.scenes.len == 0:
+            return ScriptError{source_line, tr("A script starts with a scene: # name | Title","un guion empieza con una escena: # nombre | Titulo")}
+        c := ptr(script.scenes[script.scenes.len - 1])
+        if line_text[0] != ' ':
+            if not in_paragraph:
+                append(c.paragraphs, Paragraph{content = heap(line_text)})
+                in_paragraph = true
+            else:
+                c.paragraphs[c.paragraphs.len - 1].content += " " + line_text
+            continue
+        if c.paragraphs.len == 0:
+            return ScriptError{source_line, tr("An action must follow a paragraph","una accion tiene que ir debajo de un parrafo")}
+        in_paragraph = false
+        action_data := trim(line_text)
+        follows := action_data[0] != '@'
+        if not follows:
+            split_at := find(action_data, " ") ifnull return ScriptError{source_line, tr("Missing action after the marker","falta que hacer despues de la marca")}
+            marker = heap(action_data[1:split_at])
+            action_data = trim(action_data[split_at:])
+        if split(action_data, "\"").len % 2 == 0:
+            return ScriptError{source_line, tr("Close the quotation marks in the action","falta cerrar las comillas de la accion")}
+        union_box := actions_of(action_data)
+        clears := false
+        for action in union_box:
+            clears = clears or canonical("verbs",action) == "clear"
+        if union_box.len > 1 and clears: # Start a new page with the following items.
+            if canonical("verbs",union_box[0]) != "clear":
+                return ScriptError{source_line, tr("Put `clear` first: clear, then the new content","`limpia` va primero: limpia, y despues lo nuevo")}
+            append(c.paragraphs[c.paragraphs.len - 1].actions, Action{marker, "clear", source_line, follows})
+            follows = true
+            action_data = trim(action_data[(find(action_data, ",") ifnull 0) + 1:])
+        append(c.paragraphs[c.paragraphs.len - 1].actions, Action{marker, heap(action_data), source_line, follows})
+    if script.scenes.len == 0:
+        return ScriptError{1, tr("The script is empty","el guion esta vacio")}
+    return script
+
+func actions_of(content: &strview) -> &list[&strview]: # Split simultaneous actions at unquoted commas.
+    output_data: &list[&strview] = heap([])
+    start_value := 0
+    is_quoted := false
+    for k in 0..content.len:
+        if content[k] == '"':
+            is_quoted = not is_quoted
+        elif content[k] == ',' and not is_quoted and k + 1 < content.len and content[k + 1] == ' ': # A decimal comma belongs to the number.
+            append(output_data, trim(content[start_value:k]))
+            start_value = k + 1
+    append(output_data, trim(content[start_value:]))
+    return output_data
+
+priv func has_duration(t: &listview[Token]) -> bool:
+    if t[t.len-2].is_quoted or canonical("words",t[t.len-2].content) != "for":
+        return false
+    # In “paint for green”, for is the target. A duration always follows the target.
+    return t.len > 3 or not contains(words("paint mark flash fade brighten clean remove next follow"),canonical("verbs",t[0].content))
+
+func is_change(t: &listview[Token]) -> bool:
+    return t.len > 1 and not t[1].is_quoted and t[1].content == "->"
+
+func tokenize_action(content: &strview) -> &list[Token]:
+    output_data: &list[Token] = heap([])
+    k := 0
+    while k < content.len:
+        if content[k] == ' ':
+            k += 1
+            continue
+        start_value := k
+        if content[k] == '"':
+            k += 1
+            while k < content.len and content[k] != '"':
+                k += 1
+            append(output_data, Token{content[start_value + 1:k], true})
+            k += 1
+            continue
+        while k < content.len and content[k] != ' ':
+            k += 1
+        append(output_data, Token{content[start_value:k], false})
+    return output_data
+
+func range_of(content: &strview, a: *f64, b: *f64) -> bool: # Range such as -5..95.
+    split_at := find(content, "..") ifnull return false
+    a.* = parse_float(content[:split_at]) ifnull return false
+    b.* = parse_float(content[split_at + 2:]) ifnull return false
+    return true
+
+func named_color(identifier: &strview) -> u32?:
+    if identifier.len == 7 and identifier[0] == '#':
+        color: u32 = 0xff
+        for c in lower(identifier[1:]):
+            d := find("0123456789abcdef", c) ifnull return null
+            color = (color << 4) or u32(d)
+        return color
+    switch canonical("colors",identifier):
+    case "night":
+        return BACKGROUND
+    case "data", "orange":
+        return DATA
+    case "cache", "green":
+        return CACHE
+    case "bad", "pink":
+        return BAD
+    case "memory", "blue":
+        return MEMORY
+    case "thread", "violet":
+        return THREAD
+    case "ink", "white":
+        return INK
+    case "dim", "gray":
+        return DIM
+    case:
+        return null
+
+func parse_number(v: f32) -> &strview:
+    return heap(temporary_number(v))
+
+func temporary_number(v: f32) -> &strview:
+    integer := f32(i64(v))
+    if abs(integer - v) < 1e-5:
+        return "" + i64(v)
+    s := "" + fixed(v, 3)
+    while ends_with(s, "0"):
+        s = s[:s.len - 1]
+    return s
+
+# Figures
+
+inline func based_on(c: bool, a: f32, b: f32) -> f32:
+    return a if c else b
+
+func put_figure(g: *Scene, shape: Shape, x0: f32, y0: f32, x1: f32, y1: f32, color: u32, width_px: f32 = 0.0, border: u32 = 0, radius: f32 = 0.0, dash: f32 = 0.0) -> i64: # Start invisible.
+    s: State = [0.0, x0, y0, x1, y1, 1.0, width_px, 1.0, 0.0, -1.0]
+    append(g.graph.figures, Figure{shape = shape, initial = s, final_state = s, color = color, border = border, radius = radius, dash = dash, source_line = g.source_line, piece = g.current})
+    f := g.graph.figures.len - 1
+    if g.current >= 0:
+        append(g.pieces[g.current].figures, f)
+    return f
+
+func clone_figure(g: *Scene, f: i64) -> i64: # Make an invisible copy at the current position.
+    q := g.graph.figures[f]
+    q.initial = q.final_state
+    q.initial[ALPHA] = 0.0
+    q.final_state[ALPHA] = 0.0
+    q.piece = g.current
+    q.source_line = g.source_line
+    append(g.graph.figures, q)
+    new_item := g.graph.figures.len - 1
+    if g.current >= 0:
+        append(g.pieces[g.current].figures, new_item)
+    return new_item
+
+func starts_at(g: *Scene, f: i64, property_id: i64, v: f32): # Value before any animation.
+    g.graph.figures[f].initial[property_id] = v
+    g.graph.figures[f].final_state[property_id] = v
+
+func animate(g: *Scene, f: i64, property_id: i64, end_value: f32, span: f64, pause: f64 = 0.0, constant_speed: bool = false):
+    s := ptr(g.graph.figures[f].final_state[property_id])
+    append(g.graph.animations, Tween{f, property_id, s.*, end_value, g.t + pause, g.t + pause + span, constant_speed})
+    s.* = end_value
+
+func scale_of(font_id: i64, size_hint: f32) -> f32: # Font size in pixels at 1080p.
+    capital: f32 = 1420.0 if font_id == MONO else 660.0
+    return 0.7 * size_hint / capital
+
+func write_text(g: *Scene, content: &strview, x: f32, y: f32, size_hint: f32, color: u32, font_id: i64, align: f32 = 0.0) -> i64: # Horizontal alignment runs from 0 (left) through 0.5 (center) to 1 (right). The baseline is y.
+    f := put_figure(g, TextShape, x, y, 0.0, 0.0, color)
+    e := ptr(g.graph)
+    zoom_factor := scale_of(font_id, size_hint)
+    start_value := e.letters.len
+    brush: f32 = 0.0
+    previous: i32 = -1
+    for c in content:
+        glyph_id := glyph_of(e.fonts[font_id], first_code(c) ifnull 32)
+        if previous >= 0:
+            brush += space(e.fonts[font_id], previous, glyph_id) * zoom_factor
+        if c != " ":
+            append(e.letters, Letter{font_id, glyph_id, brush, 0.0, zoom_factor, color})
+        brush += advance_width(e.fonts[font_id], glyph_id) * zoom_factor
+        previous = glyph_id
+    for k in start_value..e.letters.len:
+        e.letters[k].x -= brush * align
+    q := ptr(e.figures[f])
+    q.start_value = start_value
+    q.end_value = e.letters.len
+    q.box = Bounds{-brush * align, -0.7 * size_hint, brush * (1.0 - align), 0.06 * size_hint}
+    return f
+
+func width_of(g: *Scene, content: &strview, size_hint: f32, font_id: i64) -> f32:
+    total: f32 = 0.0
+    for c in content:
+        total += advance_width(g.graph.fonts[font_id], glyph_of(g.graph.fonts[font_id], first_code(c) ifnull 32))
+    return total * scale_of(font_id, size_hint)
+
+func lines_of(g: *Scene, content: &strview, size_hint: f32, font_id: i64, width_px: f32) -> &list[&strview]: # Truncate to fit.
+    output_data: &list[&strview] = heap([])
+    current: &str = heap("")
+    for word_text in words(content):
+        if current.len > 0 and width_of(g, current + " " + word_text, size_hint, font_id) > width_px:
+            append(output_data, heap(current))
+            current = ""
+        current += (" " if current.len > 0 else "") + word_text
+    append(output_data, heap(current))
+    return output_data
+
+func style_of(g: *Scene, f: i64, color: u32, span: f64, pause: f64 = 0.0): # Interpolate the color.
+    e := ptr(g.graph)
+    q := ptr(e.figures[f])
+    prior_value := q.color if q.color != 0 else q.border
+    if q.shape is TextShape and q.end_value > q.start_value:
+        prior_value = e.letters[q.start_value].color
+    if q.final_state[TINT] >= 0.0:
+        prior_value = e.palette[i64(q.final_state[TINT] + 0.5)]
+    k := e.palette.len
+    append(e.palette, prior_value)
+    append(e.palette, color)
+    animate(g, f, TINT, f32(i32(k)), 0.0, pause)
+    animate(g, f, TINT, f32(i32(k + 1)), span, pause)
+
+func figure_bounds(g: *Scene, figures: &listview[i64]) -> Bounds:
+    m := Bounds{1e9, 1e9, -1e9, -1e9}
+    for f in figures:
+        s := g.graph.figures[f].final_state
+        if s[ALPHA] <= 0.01 or g.graph.figures[f].shape is Body|Camera|Pulse:
+            continue
+        n := bounds(g.graph, f, s)
+        m = Bounds{min(m.x0, n.x0), min(m.y0, n.y0), max(m.x1, n.x1), max(m.y1, n.y1)}
+    return m
+
+func time_s(g: *Scene, normal: f64) -> f64:
+    return g.during if g.during > 0.0 else normal
+
+# Code display
+
+KEYWORDS = " swap view break continue last ref and as elif else expect false for forall if in join let not null or print row true where table fn law check scratch per insert into repeat while use enum test save move remove sort clear from to read write append take return by over desc def func type class import lambda const int float double void struct static inline "
+
+priv func is_letter(c: byte) -> bool:
+    return c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c == '_' or c >= '0' and c <= '9'
+
+func columns_of(content: &strview) -> &list[&strview]: # Columns declared by each table.
+    output_data: &list[&strview] = heap([])
+    inside := false
+    for line_text in split(content, "\n"):
+        if starts_with(line_text, "table "):
+            inside = true
+        elif inside and starts_with(line_text, " "):
+            split_at := find(line_text, ":")
+            if split_at is i64 and not starts_with(trim(line_text), "law "):
+                for identifier in split(line_text[:split_at], ","):
+                    append(output_data, heap(trim(identifier)))
+        else:
+            inside = false
+    return output_data
+
+func paint_code(g: *Scene, f: i64, line_text: &strview, columns: &listview[&strview]): # Each visible character corresponds to one letter in the figure.
+    e := ptr(g.graph)
+    k := 0
+    n := e.figures[f].start_value
+    while k < line_text.len:
+        start_value := k
+        color := NAME
+        if line_text[k] == '#' or line_text[k] == '/' and k + 1 < line_text.len and line_text[k + 1] == '/':
+            k = line_text.len
+            color = DIM
+        elif line_text[k] == '"' or line_text[k] == '\'':
+            c := line_text[k]
+            k += 1
+            while k < line_text.len and line_text[k] != c:
+                k += 1
+            k = min(k + 1, line_text.len)
+            color = CACHE
+        elif is_letter(line_text[k]):
+            while k < line_text.len and is_letter(line_text[k]):
+                k += 1
+            word_text := line_text[start_value:k]
+            if contains(KEYWORDS, " " + word_text + " "):
+                color = INK
+            elif contains(columns, word_text):
+                color = DATA
+        else:
+            k += 1
+        for j in start_value..k:
+            if line_text[j] != ' ' and (line_text[j] and 0xc0) != 0x80: # Count a multibyte character once.
+                e.letters[n].color = color
+                n += 1
+
+func read_part(content: &strview, part_id: &strview) -> &list[&strview]: # Extract the marked block and remove common indentation.
+    output_data: &list[&strview] = heap([])
+    inside := part_id.len == 0
+    margin := 1000
+    for raw_data in split(content, "\n"):
+        line_text := trim_end(raw_data)
+        trimmed_line := trim(line_text)
+        if starts_with(trimmed_line, "#@") or starts_with(trimmed_line, "#:"):
+            inside = trim(trimmed_line[2:]) == part_id or part_id.len == 0
+            continue
+        if inside and (line_text.len > 0 or output_data.len > 0):
+            append(output_data, heap(line_text))
+            if line_text.len > 0:
+                margin = min(margin, line_text.len - trim_start(line_text).len)
+    while output_data.len > 0 and output_data[output_data.len - 1].len == 0:
+        _ = pop(output_data)
+    for l in output_data:
+        l = l[min(margin, l.len):]
+    return output_data
+
+# Page layout
+
+func creates_piece(category: &strview) -> bool:
+    return contains(" drawing text list formula code error table bars diagram network chart axis space image value strip chain grid band range curve point points tangent secant area surface curve3 ball vector cube sphere torus cone trail ", " " + category + " ")
+
+priv func standalone(category: &strview) -> bool:
+    return contains(" drawing text list formula code error table bars diagram network chart axis space image value strip chain grid ", " " + category + " ")
+
+func read_piece(g: *Scene, t: &listview[Token], source_line: i64) -> Piece|ScriptError: # kind name = data [position] [color] [size]
+    p := Piece{identifier = t[0].content, category = canonical("pieces",t[0].content), data_buf = heap([]), source_line = source_line}
+    k := 1
+    if t.len > 2 and t[2].content == "=" and not t[2].is_quoted:
+        p.identifier = t[1].content
+        k = 3
+    elif t.len > 1 and t[1].content == "=" and not t[1].is_quoted:
+        k = 2
+    if standalone(p.category):
+        p.zone = BOTTOM if p.category == "error" else CENTER
+    below := false
+    dimensions := "small big huge"
+    placement: &strview = ""
+    for x in t[k:]:
+        # References and user data keep their spelling, even if they are keywords.
+        if p.zone < 0 and (p.data_buf.len == 0 or p.category == "secant" and p.data_buf.len == 1) or p.category == "value" and p.data_buf.len > 0 and contains(words("slope x y z area"),canonical("words",p.data_buf[p.data_buf.len-1].content)) and not p.data_buf[p.data_buf.len-1].is_quoted:
+            append(p.data_buf,x)
+            continue
+        option := canonical("words",x.content)
+        if p.category == "drawing":
+            if p.data_buf.len == 0 or x.is_quoted or named_color(x.content) is u32:
+                append(p.data_buf,x)
+                continue
+            if option == "fullscreen":
+                if placement.len > 0:
+                    return ScriptError{source_line,tr("Choose just one position for the drawing","elegí un solo lugar para el dibujo")}
+                p.zone = 5
+                placement = x.content
+                continue
+        if not x.is_quoted or starts_with(x.content, "#") and named_color(x.content) is u32:
+            z := find(ptr(ZONES), option)
+            if z is i64 and p.zone >= 0:
+                if placement.len > 0:
+                    return ScriptError{source_line, tr("Choose one position instead of '","va un solo lugar, y dice '") + placement + " " + x.content + tr("'. To stack it below the content at ","'; para ponerlo abajo de lo que ya hay en ") + placement + ": " + placement + tr(" below"," debajo")}
+                placement = x.content
+                p.zone = z
+                continue
+            color := named_color(x.content)
+            if color is u32:
+                if contains(words("image space chart axis code error"), p.category):
+                    return excess(source_line, x.content, tr("top left center right bottom below; use paint to highlight a part","arriba izquierda centro derecha abajo debajo; usa pinta para destacar una parte"))
+                if p.color != 0:
+                    return ScriptError{source_line, tr("Extra color '","sobra el color '") + x.content + tr("'; choose just one","'; elegi uno solo")}
+                p.color = color
+                continue
+            if contains(words(dimensions), option):
+                if p.size_hint != 1.0 or p.zone < 0 or contains(words("image space chart axis"), p.category):
+                    return excess(source_line, x.content, tr("size for solids; a single size for text","tam para solidos; un solo tamaño para piezas de texto"))
+            switch option:
+            case "big":
+                p.size_hint = 1.5
+                continue
+            case "huge":
+                p.size_hint = 2.2
+                continue
+            case "small":
+                p.size_hint = 0.75
+                continue
+            case "vertical", "no-axes":
+                if p.alternate or (p.category != "diagram" if option == "vertical" else p.category != "space"):
+                    return excess(source_line, x.content, tr("vertical for diagrams or no-axes for space","vertical en diagrama o sin-ejes en espacio"))
+                p.alternate = true
+                continue
+            case "one-by-one":
+                if p.one_at_a_time or p.race or not contains(words("table bars diagram"), p.category):
+                    return excess(source_line, x.content, tr("one-by-one for table bars diagram","de-a-uno en tabla barras diagrama"))
+                p.one_at_a_time = true
+                continue
+            case "race":
+                if p.race or p.one_at_a_time or p.category != "bars":
+                    return excess(source_line, x.content, tr("race for bars without one-by-one","carrera en barras sin de-a-uno"))
+                p.race = true
+                continue
+            case "below":
+                if below or p.zone < 0:
+                    return excess(source_line, x.content, tr("below once for positioned pieces","debajo una vez en piezas con lugar"))
+                below = true
+                continue
+            case:
+                pass
+        append(p.data_buf, x)
+    if p.zone >= 0:
+        for q in g.pieces:
+            if q.zone == p.zone:
+                p.stacked = below
+                p.generation = q.generation if below else q.generation + 1
+    return p
+
+type LayoutSlot:
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+
+priv func has_code(g: *Scene, start_value: i64, identifier: &strview) -> i64: # Last code block with this name, or -1.
+    for k in reverse start_value..g.pieces.len:
+        if g.pieces[k].identifier == identifier:
+            return k if g.pieces[k].category == "code" else -1
+    return -1
+
+func arrange(g: *Scene, paragraph: i64, action_data: i64) -> ScriptError?: # From this action to the next clear.
+    first_item := g.pieces.len
+    final_state := false
+    for pk in paragraph..g.paragraphs.len:
+        for ak, a in g.paragraphs[pk].actions:
+            if pk == paragraph and ak < action_data:
+                continue
+            for one_item in actions_of(a.content):
+                t := tokenize_action(one_item)
+                if t.len == 0:
+                    return ScriptError{a.source_line, tr("Missing action","falta la accion")}
+                if canonical("words",t[0].content) == "meanwhile" and not is_change(t):
+                    t = t[1:]
+                if t.len == 0:
+                    return ScriptError{a.source_line, tr("Add an action after meanwhile","despues de mientras va una accion")}
+                if t.len > 2 and has_duration(t):
+                    t = t[:t.len - 2]
+                if canonical("verbs",t[0].content) == "clear" and not is_change(t):
+                    final_state = true
+                    break
+                if creates_piece(canonical("pieces",t[0].content)) and not (t.len > 1 and t[1].content == "->"):
+                    p := try read_piece(g, t, a.source_line)
+                    append(g.pieces, p)
+                    g.source_line = a.source_line
+                    try measure(g, g.pieces.len - 1)
+                elif t.len > 2 and t[1].content == "->" and find(t[0].content, ".") is null and has_code(g, first_item, t[0].content) >= 0: # Reserve room for both versions of changing code.
+                    k := has_code(g, first_item, t[0].content)
+                    other := g.pieces[k]
+                    other.source_line = a.source_line
+                    other.data_buf = heap([])
+                    for d in t[2:]:
+                        append(other.data_buf, d)
+                    lines, _ := try contents(g, ptr(other))
+                    q := ptr(g.pieces[k])
+                    for l in lines:
+                        q.w = max(q.w, width_of(g, l, 34.0 * q.size_hint, MONO) + 76.0)
+                    q.h = max(q.h, f32(i32(lines.len)) * 1.5 * 34.0 * q.size_hint + 76.0 - 0.6 * 34.0 * q.size_hint)
+                elif t.len > 2 and t[1].content == "->" and t[2].is_quoted: # Allow for both versions of changing text or formulas.
+                    so_far := g.pieces[first_item:]
+                    for q in reverse so_far:
+                        if q.identifier == t[0].content:
+                            if q.category == "formula":
+                                f := formula_of(t[2].content, g.directory + "cache/tex")
+                                q.w = max(q.w, (f.box.x1 - f.box.x0) * TEX_SCALE * q.size_hint)
+                                q.h = max(q.h, (f.box.y1 - f.box.y0) * TEX_SCALE * q.size_hint)
+                            elif q.category == "text":
+                                q.w = max(q.w, min(width_of(g, t[2].content, 40.0 * q.size_hint, SANS), 1600.0))
+                            break
+            if final_state:
+                break
+        if final_state:
+            break
+    own_items := g.pieces[first_item:]
+    # Each zone must fit its largest occupant over the whole page.
+    height_px: array[f32, 5]
+    width_px: array[f32, 5]
+    stretch: array[bool, 5]
+    wide: array[bool, 5]
+    used: array[bool, 5]
+    repetitions := 1
+    for q in own_items:
+        repetitions = max(repetitions, q.generation + 1)
+    for z in 0..5:
+        for generation in 0..repetitions:
+            sum_of: f32 = 0.0
+            has_any := false
+            for q in own_items:
+                if q.zone == z and q.generation == generation:
+                    sum_of += q.h + (GAP if has_any else 0.0)
+                    width_px[z] = max(width_px[z], q.w)
+                    stretch[z] = stretch[z] or q.tall
+                    wide[z] = wide[z] or q.wide
+                    has_any = true
+            used[z] = used[z] or has_any
+            height_px[z] = max(height_px[z], sum_of)
+    x0: f32 = 90.0
+    all_items: f32 = 1740.0
+    top_y: f32 = 120.0 if g.title.len > 0 else 60.0
+    available := 1030.0 - top_y
+    midpoint := used[LEFT] or used[CENTER] or used[RIGHT]
+    half_height := max(max(height_px[LEFT], height_px[CENTER]), height_px[RIGHT])
+    stretches := stretch[LEFT] or stretch[CENTER] or stretch[RIGHT]
+    # Use a common page scale even for replacements.
+    # Flexible pieces already take all remaining space.
+    bands := based_on(used[TOP], 1.0, 0.0) + based_on(midpoint, 1.0, 0.0) + based_on(used[BOTTOM], 1.0, 0.0)
+    magnification := clamp((available - GAP * bands) / max(1.0, height_px[TOP] + half_height + height_px[BOTTOM]), 1.0, 1.8)
+    for q in own_items:
+        if q.zone < 0 or q.tall:
+            continue
+        max_width: f32 = 830.0 if q.zone == LEFT or q.zone == RIGHT else 1650.0
+        if not q.wide:
+            magnification = min(magnification, max(1.0, max_width / max(1.0, q.w)))
+        elif q.category == "bars":
+            magnification = min(magnification, 1.35)
+    for q in own_items:
+        if q.zone >= 0 and not q.tall:
+            q.k = magnification
+            q.w *= magnification
+            q.h *= magnification
+    for z in 0..5:
+        if not stretch[z]:
+            height_px[z] *= magnification
+            width_px[z] *= magnification
+    half_height = max(max(height_px[LEFT], height_px[CENTER]), height_px[RIGHT])
+    if midpoint: # Top and bottom together take at most half.
+        upper_limit := available * based_on(stretches, 0.55, 0.7)
+        if height_px[TOP] + height_px[BOTTOM] > upper_limit:
+            lower_bound := upper_limit / (height_px[TOP] + height_px[BOTTOM])
+            height_px[TOP] *= lower_bound
+            height_px[BOTTOM] *= lower_bound
+    gaps: array[LayoutSlot, 5]
+    remainder := available - height_px[TOP] - height_px[BOTTOM]
+    spacing := GAP
+    if midpoint and not stretches:
+        half_height = min(half_height, remainder - GAP * (bands - 1.0))
+        spacing = (remainder - half_height) / (bands + 1.0)
+    elif midpoint:
+        half_height = remainder - GAP * (bands - 1.0)
+    else:
+        spacing = remainder / (bands + 1.0)
+    y := top_y + (0.0 if stretches else spacing)
+    if used[TOP]:
+        gaps[TOP] = LayoutSlot{x0, y, all_items, height_px[TOP]}
+        y += height_px[TOP] + spacing
+    if midpoint:
+        gaps[CENTER] = LayoutSlot{x0, y, all_items, half_height}
+        usable := all_items - 80.0
+        wi := usable / 2.0
+        if used[LEFT] and used[RIGHT]:
+            if wide[LEFT] and not wide[RIGHT]:
+                wi = usable - min(width_px[RIGHT], usable * 0.5)
+            elif wide[RIGHT] and not wide[LEFT]:
+                wi = min(width_px[LEFT], usable * 0.5)
+            elif not wide[LEFT]:
+                sum_of := width_px[LEFT] + width_px[RIGHT]
+                wi = width_px[LEFT] + (usable - sum_of) / 2.0 if sum_of < usable else usable * width_px[LEFT] / sum_of
+        gaps[LEFT] = LayoutSlot{x0, y, wi, half_height}
+        gaps[RIGHT] = LayoutSlot{x0 + wi + 80.0, y, usable - wi, half_height}
+        y += half_height + spacing
+    if used[BOTTOM]:
+        gaps[BOTTOM] = LayoutSlot{x0, y, all_items, height_px[BOTTOM]}
+    for z in 0..5:
+        for generation in 0..repetitions:
+            frozen: f32 = 0.0
+            flexible: f32 = 0.0
+            how_many: f32 = 0.0
+            for q in own_items:
+                if q.zone == z and q.generation == generation:
+                    how_many += 1.0
+                    if q.tall:
+                        flexible += 1.0
+                    else:
+                        frozen += q.h
+            if how_many == 0.0:
+                continue
+            placement := gaps[z].h - GAP * (how_many - 1.0)
+            k: f32 = min(1.0, placement / max(frozen + flexible * 200.0, 1.0))
+            interval := (placement - frozen * k) / max(flexible, 1.0)
+            offset_at := gaps[z].y if flexible > 0.0 else gaps[z].y + (placement - frozen * k) / 2.0
+            for q in own_items:
+                if q.zone != z or q.generation != generation:
+                    continue
+                adjustment := min(k, gaps[z].w / max(q.w, 1.0)) if not q.wide else k
+                q.k *= adjustment
+                if q.k < 0.5:
+                    return ScriptError{q.source_line, "'" + q.identifier + tr("' does not fit at ","' no entra ") + local_word("words",ZONES[z]) + tr(": it would need to shrink to ",": habria que achicarlo a un ") + fixed(q.k * 100.0, 0) + tr("%; move it, use `clear` first, or split it","%; ponelo en otro lugar, usa `limpia` antes, o partilo")}
+                if q.tall:
+                    q.h = interval
+                else:
+                    q.h *= adjustment
+                q.w = gaps[z].w if q.wide else q.w * adjustment
+                q.x = gaps[z].x + (gaps[z].w - q.w) / 2.0
+                q.y = offset_at
+                offset_at += q.h + GAP
+    return null
+
+# Visibility and validation
+
+func find_piece(g: *Scene, identifier: &strview, source_line: i64) -> i64|ScriptError: # Last visible piece with this name.
+    split_at := find(identifier, ".") ifnull identifier.len
+    for k in reverse 0..g.pieces.len:
+        if g.pieces[k].identifier == identifier[:split_at] and g.pieces[k].on_screen:
+            return k
+    has_any: &str = heap("")
+    for p in g.pieces:
+        if p.on_screen and p.source_line != source_line:
+            has_any += (", " if has_any.len > 0 else "") + p.identifier
+    return ScriptError{source_line, tr("No visible piece named '","no hay nada en la pantalla que se llame '") + identifier[:split_at] + tr("'; available: ","'; hay: ") + has_any}
+
+func figures_of(g: *Scene, identifier: &strview, source_line: i64) -> &list[i64]|ScriptError: # A piece or a part such as table.2.hp.
+    k := try find_piece(g, identifier, source_line)
+    split_at := find(identifier, ".") ifnull return g.pieces[k].figures
+    part_id := identifier[split_at + 1:]
+    if g.pieces[k].category == "network" or g.pieces[k].category == "table":
+        i := part_id.len
+        while i > 0 and part_id[i-1] >= '0' and part_id[i-1] <= '9':
+            i -= 1
+        part_id = canonical(g.pieces[k].category,part_id[:i])+part_id[i:]
+    for q in g.pieces[k].subparts:
+        if q.identifier == part_id:
+            return q.figures
+    starts_like := -1
+    how_many := 0
+    for j, q in g.pieces[k].subparts: # A unique prefix suffices.
+        if part_id.len > 0 and starts_with(q.identifier, part_id):
+            starts_like = j
+            how_many += 1
+    if how_many == 1:
+        return g.pieces[k].subparts[starts_like].figures
+    a: f64
+    b: f64
+    if range_of(part_id, ptr(a), ptr(b)) and a <= b: # A range such as strip.1..7.
+        union_box: &list[i64] = heap([])
+        for j in i64(a)..=i64(b):
+            for f in try figures_of(g, identifier[:split_at + 1] + j, source_line):
+                append(union_box, f)
+        return union_box
+    has_any: &str = heap("")
+    for q in g.pieces[k].subparts:
+        if has_any.len < 120:
+            has_any += (", " if has_any.len > 0 else "") + q.identifier
+    return ScriptError{source_line, "'" + identifier[:split_at] + tr("' has no part named '","' no tiene la parte '") + part_id + tr("'; available: ","'; tiene: ") + has_any}
+
+func show_piece(g: *Scene, figures: &listview[i64], span: f64, pause: f64 = 0.0):
+    for f in figures:
+        q := g.graph.figures[f]
+        if q.shape is Line|Arrow|FunctionPlot|Tangent|Secant|Arc:
+            starts_at(g, f, PROGRESS, 0.0)
+            animate(g, f, ALPHA, 1.0, 0.0, pause)
+            animate(g, f, PROGRESS, 1.0, span, pause)
+        else:
+            animate(g, f, ALPHA, 1.0, span, pause)
+
+func hide_piece(g: *Scene, k: i64, span: f64): # Include nested pieces.
+    if not g.pieces[k].on_screen:
+        return
+    g.pieces[k].on_screen = false
+    if g.graph.focuses.len > 0 and g.graph.focuses[g.graph.focuses.len-1].figure == g.pieces[k].base:
+        release_group(g,span)
+    for f in g.pieces[k].figures:
+        if g.graph.figures[f].final_state[ALPHA] > 0.0:
+            hide_figure(g,f,span)
+    for j in 0..g.pieces.len:
+        if g.pieces[j].inside == k:
+            hide_piece(g, j, span)
+
+func assemble(g: *Scene) -> ScriptError?:
+    e := ptr(g.graph)
+    g.source_line = g.first_line
+    g.current = -1
+    camera := put_figure(g, Camera, 960.0, 540.0, 0.0, 0.0, 0)
+    starts_at(g, camera, ALPHA, 1.0)
+    if g.title.len > 0:
+        title := write_text(g, g.title, 57.0, 78.0, 29.0, DIM, SANS)
+        animate(g, title, ALPHA, 1.0, 0.4)
+    g.source_line = g.first_line
+    try arrange(g, 0, 0)
+    for k, p in g.paragraphs:
+        v := ptr(g.voices[k])
+        v.start_value = g.t
+        for j, a in p.actions:
+            if not a.follows and a.marker.len > 0:
+                spoken_part := v.markers[a.marker] ifnull return ScriptError{a.source_line, tr("This paragraph has no marker {","el parrafo no tiene la marca {") + a.marker + "}"}
+                when_at := v.start_value + spoken_part - LEAD_TIME
+                if g.t - when_at > 0.45:
+                    append(g.warnings, heap(tr("line ","renglon ") + a.source_line + ": '" + a.content + tr("' is ","' llega ") + fixed(g.t - when_at, 1) + tr(" s late for {"," s tarde a {") + a.marker + tr("}; move the marker to second ","}; move la marca al segundo ") + fixed(g.t-v.start_value+LEAD_TIME,2) + tr(" of the paragraph or shorten prior actions by "," del parrafo o acorta lo anterior en ") + fixed(g.t-when_at,2) + tr(" s using for"," s con durante")))
+                g.t = max(g.t, when_at)
+            span := 0.0
+            for one_item in actions_of(a.content):
+                t := tokenize_action(one_item)
+                g.source_line = a.source_line
+                if t.len == 0:
+                    return ScriptError{a.source_line, tr("Missing action after the comma","falta una accion despues de la coma")}
+                pause := true
+                if canonical("words",t[0].content) == "meanwhile" and not is_change(t): # Continue in the background without delaying the next action.
+                    t = t[1:]
+                    pause = false
+                if t.len == 0:
+                    return ScriptError{a.source_line, tr("Add an action after meanwhile","despues de mientras va una accion")}
+                g.linear = t.len > 2 and t[1].content == "->" and canonical("words",t[t.len-1].content) == "linear" and not t[t.len-1].is_quoted
+                if g.linear:
+                    t = t[:t.len-1]
+                g.during = 0.0
+                if t.len > 2 and has_duration(t):
+                    g.during = parse_float(t[t.len - 1].content) ifnull return ScriptError{a.source_line, tr("Specify seconds after `for`","despues de `durante` van los segundos")}
+                    if g.during <= 0.0:
+                        return ScriptError{a.source_line, tr("for requires positive seconds","durante necesita segundos positivos")}
+                    t = t[:t.len - 2]
+                if canonical("verbs",t[0].content) == "clear" and not is_change(t):
+                    if t.len > 1:
+                        return ScriptError{a.source_line, tr("Unexpected '","sobra '") + t[1].content + tr("'; use clear, then the new content","'; usa limpia, y despues lo nuevo")}
+                    cleanup := time_s(g, 0.4)
+                    append(g.page_breaks, g.t)
+                    for q in 0..g.pieces.len:
+                        hide_piece(g, q, cleanup)
+                    release_group(g,cleanup)
+                    animate(g, camera, X0, 960.0, cleanup)
+                    animate(g, camera, Y0, 540.0, cleanup)
+                    animate(g, camera, SCALE_FACTOR, 1.0, cleanup)
+                    g.upcoming = g.pieces.len
+                    if j + 1 < p.actions.len or k + 1 < g.paragraphs.len:
+                        try arrange(g, k if j + 1 < p.actions.len else k + 1, j + 1 if j + 1 < p.actions.len else 0)
+                    span = max(span, cleanup)
+                    continue
+                elapsed := try perform(g, t, a.source_line)
+                if pause:
+                    span = max(span, elapsed)
+            g.current = -1
+            g.t += span
+            append(e.moments, g.t)
+        g.t = max(g.t, v.start_value + f64(v.audio_samples.len) / f64(HZ)) + PARAGRAPH_GAP
+    for f in 1..e.figures.len:
+        if e.figures[f].final_state[ALPHA] > 0.0:
+            hide_figure(g,f,0.5)
+    g.t += 0.5
+    e.span = g.t
+    for d in e.drawings:
+        d.final_state = min(d.final_state,e.span)
+        if d.compiled.uses_time:
+            append(e.animations,Tween{d.figure,BLEND,0,1,d.initial,d.final_state,true})
+    sort_animations(e)
+    for d in e.drawings:
+        try check_groups(e,d)
+    validate(g)
+    for d in e.drawings:
+        if d.error != "":
+            return ScriptError{e.figures[d.figure].source_line,d.error}
+    return null
+
+priv func intersects(m: Bounds, x0: f32, y0: f32, x1: f32, y1: f32) -> bool: # Test the box interior, excluding the boundary.
+    a: f32 = 0.0
+    b: f32 = 1.0
+    spacing := (m.y1 - m.y0) * 0.15
+    for side_len in [{y1 - y0, m.y0 + spacing - y0, m.y1 - spacing - y0}, {x1 - x0, m.x0 + spacing - x0, m.x1 - spacing - x0}]:
+        d, start_value, end_value := side_len
+        if abs(d) < 1e-6:
+            if start_value > 0.0 or end_value < 0.0:
+                return false
+            continue
+        a = max(a, min(start_value / d, end_value / d))
+        b = min(b, max(start_value / d, end_value / d))
+    return a < b
+
+func validate(g: *Scene): # Layout diagnostics
+    e := ptr(g.graph)
+    visited_count: &map[(i64, i64), bool] = heap({})
+    defer free(visited_count)
+    states: &list[State] = heap([])
+    defer free(states)
+    lines: &map[(i64, i64), bool] = heap({})
+    defer free(lines)
+    for t in e.moments:
+        clear(states)
+        for f in 0..e.figures.len:
+            append(states, state_at(e, f, t))
+        for a in 1..e.figures.len:
+            if not e.figures[a].shape is TextShape or states[a][ALPHA] < 0.35:
+                continue
+            m := bounds(e, a, states[a])
+            where_at := tr("line ","renglon ") + e.figures[a].source_line + ": "
+            if (m.x0 < 0.0 or m.y0 < 0.0 or m.x1 > 1920.0 or m.y1 > 1080.0) and not contains(visited_count, {a, -1}):
+                visited_count[{a, -1}] = true
+                append(g.warnings, heap(where_at + tr("Text goes off screen at second ","un texto sale de la pantalla en el segundo ") + fixed(t, 1) + tr("; separate the pieces or use small","; separa las piezas o usa chico")))
+            for b in 1..e.figures.len:
+                if b == a or states[b][ALPHA] < 0.35:
+                    continue
+                q := ptr(e.figures[b])
+                s := states[b]
+                pair_id := {e.figures[a].source_line, q.source_line}
+                if contains(lines, pair_id):
+                    continue
+                if q.shape is TextShape and b > a:
+                    n := bounds(e, b, s)
+                    width_px := min(m.x1, n.x1) - max(m.x0, n.x0)
+                    height_px := min(m.y1, n.y1) - max(m.y0, n.y0)
+                    if width_px > 2.0 and height_px > 2.0 and width_px * height_px > 0.1 * min((m.x1 - m.x0) * (m.y1 - m.y0), (n.x1 - n.x0) * (n.y1 - n.y0)):
+                        if e.figures[a].end_value > e.figures[a].start_value and e.letters[e.figures[a].start_value].font_id >= 0 or q.piece != e.figures[a].piece: # Formula symbols can touch intentionally.
+                            lines[pair_id] = true
+                            append(g.warnings, heap(where_at + tr("Text overlaps text from line ","un texto se pisa con otro del renglon ") + q.source_line + tr(" at second "," en el segundo ") + fixed(t, 1) + tr("; separate the pieces or use small","; separa las piezas o usa chico")))
+                elif (q.shape is Line or q.shape is Arrow) and q.piece != e.figures[a].piece:
+                    if intersects(m, s[X0], s[Y0], s[X0] + (s[X1] - s[X0]) * s[PROGRESS], s[Y0] + (s[Y1] - s[Y0]) * s[PROGRESS]):
+                        lines[pair_id] = true
+                        append(g.warnings, heap(where_at + tr("A line from script line ","una linea del renglon ") + q.source_line + tr(" covers text at second "," tapa un texto en el segundo ") + fixed(t, 1) + tr("; separate the pieces or use small","; separa las piezas o usa chico")))
+    check_pacing(g)
+    for d in e.drawings:
+        instants: &list[f64] = heap([])
+        defer free(instants)
+        for c in d.changeset:
+            for u in [0.0,0.5,1.0]:
+                t := c.start_value+(c.end_value-c.start_value)*u
+                if t < d.final_state and not contains(instants,t):
+                    append(instants,t)
+        sort(instants)
+        for t in instants:
+            _ = check_at(g,d,t)
+        d.labels = []
+        d.subparts = []
+        free(d.check_memory)
+        if d.larger < 0.03 and d.reported.len == 0:
+            drawing_warning(g,d,"unused",tr("Drawing uses less than 3% of its space; adjust view or redistribute the space","el dibujo usa menos del 3% de su lugar; ajustá vista o repartí el espacio"),d.initial)
+
+# Stroke reveals, fades and color changes leave positions unchanged.
+func actual_motion(e: *SceneGraph, a: Tween) -> bool:
+    if a.start_value == a.end_value or a.t1 <= a.t0 or a.property_id == ALPHA or a.property_id == TINT:
+        return false
+    shape := e.figures[a.figure].shape
+    return not (shape is TextShape and a.property_id == PROGRESS or shape is Rectangle and a.property_id == BLEND)
+
+# Include pieces with their own labels. Font sizes use 1080p pixels.
+func check_letter(g: *Scene, size_hint: f32, source_line: i64, source_pos: &strview = ""):
+    if size_hint < 19.95 and not g.small_type:
+        g.small_type = true
+        append(g.warnings, heap(tr("line ","renglon ") + source_line + ": " + source_pos + tr("small text (","letra chica (") + fixed(size_hint, 1) + tr(" px at 1080p); increase the font size or use fewer columns"," px a 1080p); agranda la letra o usa menos columnas")))
+
+priv func check_pacing(g: *Scene):
+    e := ptr(g.graph)
+    final_state := max(0.01, e.span - 0.5)
+    sample_count := i64(ceil(final_state * 4.0))
+    last_item: array[i64, 5]
+    series_name: array[i64, 5]
+    first_item: array[i64, 5]
+    plate := 0
+    plus := 0
+    initial := 0
+    sparse := 0
+    poor := 0
+    narrow := false
+    worst := 0
+    previous := 0
+    where_at := g.first_line
+    source_line := where_at
+    when_at := 0.0
+    no_pieces := 0
+    still := 0
+    blank := false
+    unchanged := false
+    for j in 0..sample_count:
+        t := (f64(j) + 0.5) * final_state / f64(sample_count)
+        cam := state_at(e, 0, t)
+        clear(g.drawing_labels)
+        has_any := false
+        has_changes := false
+        moving := false
+        # Count visible area on a 30-pixel grid without double counting overlaps.
+        used: array[bool, 2304]
+        total := 0
+        for f, q in e.figures:
+            if f == 1 and g.title.len > 0:
+                continue
+            s := state_at(e, f, t)
+            for k in e.first_item[f]..e.first_item[f + 1]:
+                a := e.animations[k]
+                if a.t0 > t or a.t1 < t - 0.25 or a.start_value == a.end_value:
+                    continue
+                has_changes = true
+                if a.t1 > t and s[ALPHA] > 0.01 and actual_motion(e, a):
+                    moving = true
+            if s[ALPHA] <= 0.15 or q.shape is Camera|Body|Pulse:
+                continue
+            m := bounds(e, f, s)
+            if q.shape is Drawing:
+                d := e.drawings[q.category]
+                c := check_at(g,d,t,true)
+                if empty(c):
+                    continue
+                m = Bounds{f32(c.x0),f32(c.y0),f32(c.x1),f32(c.y1)}
+            z := cam[SCALE_FACTOR]
+            if m.x1 < cam[X0] - 960.0 / z or m.x0 > cam[X0] + 960.0 / z or m.y1 < cam[Y0] - 540.0 / z or m.y0 > cam[Y0] + 540.0 / z:
+                continue
+            if not has_any:
+                source_line = q.source_line
+            has_any = true
+            subparts := e.drawings[q.category].subparts.len if q.shape is Drawing else 1
+            for i in 0..subparts:
+                if q.shape is Drawing:
+                    b := e.drawings[q.category].subparts[i]
+                    m = Bounds{f32(b.x0),f32(b.y0),f32(b.x1),f32(b.y1)}
+                x0 := clamp(i64((m.x0 - cam[X0]) * z / 30.0 + 32.5), 0, 64)
+                x1 := clamp(i64((m.x1 - cam[X0]) * z / 30.0 + 32.5), 0, 64)
+                y0 := clamp(i64((m.y0 - cam[Y0]) * z / 30.0 + 18.5), 0, 36)
+                y1 := clamp(i64((m.y1 - cam[Y0]) * z / 30.0 + 18.5), 0, 36)
+                for y in y0..y1:
+                    for x in x0..x1:
+                        if not used[y * 64 + x]:
+                            used[y * 64 + x] = true
+                            total += 1
+            if not g.small_type and (q.shape is ValueLabel or q.shape is TextShape and q.end_value > q.start_value and e.letters[q.start_value].font_id >= 0):
+                size_hint := q.radius if q.shape is ValueLabel else -q.box.y0 / 0.7
+                if q.shape is ValueLabel and q.dash < 0.0:
+                    size_hint = min(size_hint, q.box.x1 * 3.0 / f32(i32(max(temporary_number(s[X1]).len, 1))))
+                check_letter(g, size_hint * z, q.source_line)
+        if moving:
+            g.motion += 1.0
+            for z in 0..5:
+                series_name[z] = 0
+        while plate < g.plates.len and g.plates[plate].0 <= t:
+            second_at, z, line_text := g.plates[plate]
+            plate += 1
+            if series_name[z] == 0:
+                first_item[z] = line_text
+            if series_name[z] == 0 or last_item[z] != line_text:
+                series_name[z] += 1
+            last_item[z] = line_text
+            if series_name[z] > plus:
+                plus = series_name[z]
+                initial = first_item[z]
+        usage_flags := f64(total) / 2304.0
+        g.occupancy += usage_flags
+        no_pieces = 0 if has_any else no_pieces + 1
+        still = 0 if has_changes else still + 1
+        if source_line != previous:
+            poor = 0
+            sparse = 0
+        previous = source_line
+        poor = poor + 1 if has_any and not moving and usage_flags < 0.025 else 0
+        sparse = sparse + 1 if has_any and not moving and usage_flags < 0.07 else 0
+        if poor > worst or sparse >= 52 and sparse > worst:
+            narrow = poor >= sparse or sparse < 52
+            worst = poor if narrow else sparse
+            where_at = source_line
+            when_at = max(0.0, t - f64(worst - 1) / 4.0)
+        if no_pieces >= 7 and not blank:
+            append(g.warnings, heap(tr("line ","renglon ") + source_line + tr(": blank screen around ",": pantalla vacia cerca de ") + fixed(t, 1) + tr(" s; show something with @ or combine clear with the new content"," s; mostra algo con @ o junta limpia con lo nuevo")))
+            blank = true
+        if still > 40 and t < final_state - PARAGRAPH_GAP and not unchanged and poor < 20 and has_any:
+            append(g.warnings, heap(tr("line ","renglon ") + source_line + tr(": over 10 s without changes from ",": mas de 10 s sin cambios desde ") + fixed(t - 10.0, 1) + tr(" s; add a marker with sweep or zoom"," s; agrega una marca con recorre o acerca")))
+            unchanged = true
+    g.motion /= f64(sample_count)
+    g.occupancy /= f64(sample_count)
+    if plus >= 4:
+        append(g.warnings, heap(tr("line ","renglon ") + initial + tr(": slideshow (",": diapositivas (") + plus + tr(" consecutive images or texts without motion); animate the same piece or zoom into a detail during narration"," imagenes o textos seguidos sin movimiento); anima la misma pieza o acerca un detalle durante la explicacion")))
+    if worst >= 28 and (plus < 4 or where_at != initial) and (not unchanged or narrow):
+        append(g.warnings, heap(tr("line ","renglon ") + where_at + tr(": sparse screen from ",": pantalla pobre desde ") + fixed(when_at, 1) + tr(" s (less than "," s (menos del ") + (tr("2.5%","2,5%") if narrow else "7%") + tr(" without motion for "," sin movimiento durante ") + fixed(f64(worst) / 4.0, 1) + tr(" s); use zoom or animate the mechanism"," s); usa acerca o anima el mecanismo")))
+
+func excess(source_line: i64, word_text: &strview, opts: &strview) -> ScriptError:
+    hint_text: &strview = ""
+    better := 3
+    if word_text.len >= 2 and word_text.len <= 64:
+        for candidate in words(opts):
+            if candidate.len > 64 or candidate.len < 2:
+                continue
+            row_index: array[i64, 65]
+            for j in 0..=candidate.len:
+                row_index[j] = j
+            for i in 1..=word_text.len:
+                previous := row_index[0]
+                row_index[0] = i
+                for j in 1..=candidate.len:
+                    copy_data := row_index[j]
+                    row_index[j] = min(min(row_index[j], row_index[j - 1]) + 1, previous + (0 if word_text[i - 1] == candidate[j - 1] else 1))
+                    previous = copy_data
+            d := row_index[candidate.len]
+            if d < better and d > 0 and (d == 1 or word_text.len > 4):
+                better = d
+                hint_text = tr("; did you mean \"","; quisiste decir ") + candidate + tr("\"?","?")
+    return ScriptError{source_line, tr("Unexpected '","no se usa '") + word_text + tr("'; expected: ","'; aca vale: ") + opts + hint_text}
+
+# Drawing changes share the scene clock and animation index.
+# Each parameter has its own track of typed values.
+type ParameterChange:
+    idx: i64
+    prior_value: PyValue
+    after: PyValue
+    start_value: f64
+    end_value: f64
+    linear: bool
+    group_name: &strview = ""
+
+type ScriptDrawing:
+    compiled: *Program
+    figure: i64
+    initial: f64
+    final_state: f64 = inf
+    viewport_box: Box
+    fullscreen: bool
+    identifiers: &listview[&strview]
+    initials: &list[PyValue]
+    changeset: &list[ParameterChange]
+    check_memory: Arena
+    labels: &listview[DrawingText] = []
+    error: &strview = ""
+    queries: &list[(&strview,&strview,f64,f64,i64)] = heap([])
+    subparts: &listview[Box] = []
+    larger: f64
+    reported: &map[&str,bool] = heap({})
+    last_item: Box
+    visited: f64 = -1
+
+type DrawingFocus:
+    figure: i64
+    group_name: &strview
+    start_value: f64
+    entry_value: f64
+    end_value: f64 = inf
+    final_state: f64 = inf
+    zoom: bool
+
+priv func blend_parameter(a: *Arena, x: PyValue, y: PyValue, u: f64) -> PyValue:
+    if u >= 1:
+        return y
+    if u <= 0:
+        return x
+    if x.value_type == PyNumber and y.value_type == PyNumber:
+        return number_py(x.n+(y.n-x.n)*u)
+    if x.value_type == PyColor and y.value_type == PyColor:
+        return PyValue{PyColor,f64(blend_colors(u32(x.n),u32(y.n),f32(u)))}
+    if is_list_py(x) and is_list_py(y):
+        v := list_py(a)
+        for i,z in x.obj.v:
+            append(v.obj.v,number_py(z.n+(y.obj.v[i].n-z.n)*u))
+        return v
+    return x if u < 0.5 else y
+
+priv func parameter_at(a: *Arena, d: *ScriptDrawing, k: i64, t: f64, group_name: &strview = "") -> PyValue:
+    for c in reverse d.changeset:
+        if c.idx == k and c.group_name == group_name and t >= c.start_value:
+            if t >= c.end_value:
+                return c.after
+            u := (t-c.start_value)/(c.end_value-c.start_value)
+            return blend_parameter(a,c.prior_value,c.after,u if c.linear else ease(u))
+    return d.initials[k] if k >= 0 else number_py(1.0)
+
+priv func as_color(v: PyValue) -> PyValue:
+    if v.value_type == PyString:
+        color := named_color(v.obj.s)
+        if color is u32:
+            return PyValue{PyColor,f64(color)}
+    return v
+
+priv func change_parameter(g: *Scene,d: *ScriptDrawing,k: i64,v: PyValue,span: f64,group_name: &strview = ""):
+    prior_value := parameter_at(d.compiled.mem,d,k,g.t,group_name)
+    x := as_color(prior_value) if v.value_type == PyColor else prior_value
+    append(d.changeset,ParameterChange{k,x,v,g.t,g.t+span,g.linear,group_name})
+    animate(g,d.figure,BLEND,f32(d.changeset.len),span,0.0,g.linear)
+
+func display_parameter(signature: &strview, name: &strview) -> &strview:
+    key := canonical("drawing",name)
+    if key == "enter" or key == "exit":
+        return local_word("drawing",key)
+    return local_word(signature,canonical(signature,name))
+
+priv func parameter_options(d: *ScriptDrawing) -> &strview:
+    names: &list[&strview] = heap([])
+    defer free(names)
+    for name in d.identifiers:
+        append(names,display_parameter(d.compiled.library_name,name))
+    return join(names," ")
+
+func assign_drawing(g: *Scene,d: *ScriptDrawing,t: &listview[Token],only: &strview,span: f64) -> ScriptError?:
+    a := d.compiled.mem
+    i := 0
+    visited_count: &list[i64] = arena(a,[])
+    while i < t.len:
+        identifier := only
+        if identifier == "":
+            identifier = t[i].content
+            i += 1
+        k := find(d.identifiers,parameter_py(d.compiled,identifier)) ifnull return excess(g.source_line,identifier,parameter_options(d))
+        if contains(visited_count,k) or i >= t.len:
+            return ScriptError{g.source_line,tr("Use one value per parameter, e.g. ","usá un valor por parámetro, por ejemplo ") + identifier + " 2"}
+        append(visited_count,k)
+        x := t[i]
+        i += 1
+        v := none_py()
+        if x.is_quoted:
+            v = string_value(a,x.content)
+        elif parse_float(x.content) is f64:
+            initial := i-1
+            while i < t.len and not t[i].is_quoted and parse_float(t[i].content) is f64:
+                i += 1
+            if i-initial > 1 or is_list_py(d.initials[k]):
+                v = list_py(a)
+                for val in t[initial:i]:
+                    append(v.obj.v,number_py(parse_float(val.content) ifnull 0.0))
+            else:
+                v = number_py(parse_float(x.content) ifnull 0.0)
+        else:
+            c := named_color(x.content) ifnull return excess(g.source_line,x.content,tr("a number, quoted text, orange green pink blue violet ink dim or #rrggbb","número, texto entre comillas, naranja verde rosa azul violeta tinta tenue o #rrggbb"))
+            v = PyValue{PyColor,f64(c)}
+        if span == 0:
+            d.initials[k] = v
+        else:
+            prev_item := parameter_at(a,d,k,g.t)
+            if is_list_py(prev_item) and is_list_py(v):
+                if prev_item.obj.v.len != v.obj.v.len:
+                    return ScriptError{g.source_line,identifier + tr(" requires "," necesita ") + prev_item.obj.v.len + tr(" numbers for interpolation"," números para interpolar")}
+                for item in prev_item.obj.v:
+                    if item.value_type != PyNumber:
+                        return ScriptError{g.source_line,tr("Only lists of numbers can be interpolated","solo se interpolan listas de números")}
+            change_parameter(g,d,k,v,span)
+    return null
+
+func create_drawing(g: *Scene,p: *Piece,direct: &strview = "") -> f64|ScriptError:
+    identifier := p.data_buf[0].content
+    library_dir := library_folder()
+    filepath := direct if direct != "" else drawing_file(g.directory,identifier)
+    if filepath == "":
+        return ScriptError{g.source_line,tr("Could not find ","no encontré ")+identifier+tr(".py in code/ or library/",".py en codigo/ ni en biblioteca/")}
+    a := heap(Arena{})
+    compiled,error := load_drawing(a,filepath,library_dir)
+    if error != "":
+        return ScriptError{g.source_line,error}
+    e := ptr(g.graph)
+    background := p.zone == 5
+    if background:
+        p.x = 0
+        p.y = 0
+        p.w = 1920
+        p.h = 1080
+    elif p.size_hint != 1:
+        p.x += p.w*(1-p.size_hint)*0.5
+        p.y += p.h*(1-p.size_hint)*0.5
+        p.w *= p.size_hint
+        p.h *= p.size_hint
+    f := put_figure(g,Drawing,p.x,p.y,p.x+p.w,p.y+p.h,0)
+    p.base = f
+    e.figures[f].category = e.drawings.len
+    if background:
+        append(e.backgrounds,f)
+    elif not p.stacked:
+        append(g.plates,{g.t,p.zone,g.source_line})
+    h := Box{i64(p.x),i64(p.y),i64(p.x+p.w),i64(p.y+p.h)}
+    d := arena(a,ScriptDrawing{compiled=compiled,figure=f,initial=g.t,viewport_box=h,fullscreen=background,identifiers=parameters_py(compiled),initials=arena(a,[]),changeset=arena(a,[])})
+    append(e.drawings,d)
+    values := compiled.entry_value.obj.v
+    n := d.identifiers.len-values.len
+    for i in 0..d.identifiers.len:
+        append(d.initials,PyValue{} if i < n else values[i-n])
+    if direct != "":
+        for i,s in d.identifiers:
+            if canonical("drawing",s) == "enter" or canonical("drawing",s) == "exit":
+                d.initials[i] = number_py(1.0 if canonical("drawing",s) == "enter" else 0.0)
+    try assign_drawing(g,d,p.data_buf[1:],"",0.0)
+    span := time_s(g,0.5)
+    for i,s in d.identifiers:
+        if direct == "" and (canonical("drawing",s) == "enter" or canonical("drawing",s) == "exit"):
+            d.initials[i] = number_py(0.0)
+        if d.initials[i].value_type == Missing:
+            return ScriptError{g.source_line,tr("Missing parameter ","falta el parámetro ")+display_parameter(d.compiled.library_name,s)+tr(" for "," de ")+identifier}
+    if direct != "":
+        starts_at(g,f,ALPHA,1)
+        return 0.0
+    entry_value := find(d.identifiers,parameter_py(d.compiled,"enter"))
+    if entry_value is i64:
+        change_parameter(g,d,entry_value,number_py(1.0),span)
+    animate(g,f,ALPHA,1.0,0.0 if entry_value is i64 else span)
+    return span
+
+priv func hide_figure(g: *Scene,f: i64,span: f64):
+    q := g.graph.figures[f]
+    if q.shape is Drawing:
+        d := g.graph.drawings[q.category]
+        d.final_state = g.t+span
+        output_data := find(d.identifiers,parameter_py(d.compiled,"exit"))
+        if output_data is i64:
+            change_parameter(g,d,output_data,number_py(1.0),span)
+            animate(g,f,ALPHA,0.0,0.0,span)
+            return
+    animate(g,f,ALPHA,0.0,span)
+
+priv func run_drawing(e: *SceneGraph,d: *ScriptDrawing,t: f64,a: *Arena,brush: *Brush? = null,opacity: f32 = 1) -> DrawingResult:
+    values: &list[PyValue] = arena(a,[])
+    for k in 0..d.identifiers.len:
+        append(values,parameter_at(a,d,k,t))
+    u := max(t-d.initial,0.0)
+    pl := brush
+    if pl is *Brush:
+        dimmed: &list[(&strview,f32)] = arena(a,[])
+        for c in d.changeset:
+            if c.idx < 0:
+                exists := false
+                for pair_id in dimmed:
+                    if pair_id.0 == c.group_name:
+                        exists = true
+                if not exists:
+                    append(dimmed,{c.group_name,f32(parameter_at(a,d,-1,t,c.group_name).n)})
+        return draw_frame(d.compiled,a,pl,e,u,[],values,d.viewport_box,false,opacity,dimmed)
+    return check_drawing(d.compiled,a,e,u,[],values,d.viewport_box)
+
+func paint_drawing(p: *Painter,e: *SceneGraph,d: *ScriptDrawing,t: f64,opacity: f32) -> Box:
+    clear(p.drawing_memory)
+    if p.drawing_brush is null:
+        p.drawing_brush = brush2(p)
+    r := run_drawing(e,d,t,p.drawing_memory,p.drawing_brush,opacity)
+    if r.error != "":
+        abort_with_error(r.error)
+    return r.box
+
+func group_bounds(e: *SceneGraph,f: i64,group_name: &strview,t: f64) -> Box:
+    a: Arena
+    defer free(a)
+    d := e.drawings[e.figures[f].category]
+    r := run_drawing(e,d,t,a)
+    return r.group_names[group_name] ifnull Box{}
+
+func release_group(g: *Scene,span: f64):
+    focuses := g.graph.focuses
+    if focuses.len > 0:
+        last_value := ptr(focuses[focuses.len-1])
+        if last_value.end_value > g.t:
+            last_value.end_value = g.t
+            last_value.final_state = g.t+span
+            animate(g,0,BLEND,0,span)
+
+func follow_group(e: *SceneGraph,t: f64,s: *State):
+    for focus in e.focuses:
+        if t < focus.start_value or t >= focus.final_state or t >= e.drawings[e.figures[focus.figure].category].final_state:
+            continue
+        c := group_bounds(e,focus.figure,focus.group_name,t)
+        if empty(c):
+            continue
+        u := ease(clamp((t-focus.start_value)/max(0.001,focus.entry_value),0.0,1.0))
+        if t > focus.end_value:
+            u *= 1.0-ease((t-focus.end_value)/(focus.final_state-focus.end_value))
+        s[X0] += (f32(c.x0+c.x1)*0.5-s[X0])*f32(u)
+        s[Y0] += (f32(c.y0+c.y1)*0.5-s[Y0])*f32(u)
+        if focus.zoom:
+            zoom_factor := clamp(min(1500.0/f32(max(1,c.x1-c.x0)),800.0/f32(max(1,c.y1-c.y0))),1.0,3.0)
+            s[SCALE_FACTOR] += (zoom_factor-s[SCALE_FACTOR])*f32(u)
+
+func group_action(g: *Scene,k: i64,t: &listview[Token]) -> f64|ScriptError:
+    e := ptr(g.graph)
+    p := ptr(g.pieces[k])
+    d := e.drawings[e.figures[p.base].category]
+    identifier := heap(group_py(d.compiled,t[1].content[p.identifier.len+1:]))
+    v := canonical("verbs",t[0].content)
+    if v == "next" and t[0].content != "next":
+        v = "follow" # Spanish uses the same verb for lists and moving groups.
+    span := time_s(g,1.0 if v == "flash" or v == "zoom" else 0.4)
+    append(d.queries,{p.identifier,identifier,g.t,span,g.source_line})
+    if v == "fade" or v == "brighten":
+        change_parameter(g,d,-1,number_py(0.25 if v == "fade" else 1.0),span,identifier)
+    elif v == "zoom" or v == "follow":
+        zoom := v == "zoom" or e.focuses.len > 0 and e.focuses[e.focuses.len-1].end_value > g.t and e.focuses[e.focuses.len-1].zoom
+        if e.focuses.len > 0:
+            previous := e.focuses[e.focuses.len-1]
+            if previous.end_value > g.t and previous.figure == p.base and previous.group_name == identifier and previous.zoom == zoom:
+                return span
+        release_group(g,span)
+        append(e.focuses,DrawingFocus{figure=p.base,group_name=identifier,start_value=g.t,entry_value=span,zoom=zoom})
+        animate(g,0,BLEND,f32(e.focuses.len),span)
+    else:
+        g.current = k
+        color := named_color(t[2].content if t.len > 2 else "data") ifnull DATA
+        frame_data := put_figure(g,Rectangle,0,0,0,0,0,4,color,8)
+        e.figures[frame_data].ref[0] = p.base
+        e.figures[frame_data].note = identifier
+        if v == "flash":
+            animate(g,frame_data,ALPHA,1,span*0.25)
+            animate(g,frame_data,ALPHA,0,span*0.35,span*0.65)
+        else:
+            if p.tip_a >= 0:
+                animate(g,p.tip_a,ALPHA,0,span)
+            p.tip_a = frame_data
+            animate(g,frame_data,ALPHA,1,span)
+    return span
+
+# Wait for all tracks, including those after a comma.
+# Sample endpoints and intermediate frames.
+priv func check_groups(e: *SceneGraph,d: *ScriptDrawing) -> ScriptError?:
+    a: Arena
+    defer free(a)
+    for q in d.queries:
+        final_state := q.2+q.3
+        for c in d.changeset:
+            if c.start_value == q.2:
+                final_state = max(final_state,c.end_value)
+        n := max(1,i64(ceil((min(final_state,d.final_state)-q.2)*60.0)))
+        for i in 0..n+1:
+            clear(a)
+            increment := 0 if i == 0 else n if i == 1 else i-1
+            r := run_drawing(e,d,q.2+(min(final_state,d.final_state)-q.2)*f64(increment)/f64(n),a)
+            if r.error != "":
+                return ScriptError{q.4,heap(r.error)}
+            if contains(r.group_names,q.1):
+                break
+            if i == n or d.changeset.len == 0 and not d.compiled.uses_time:
+                has_any := heap("")
+                for group_name in r.group_names:
+                    has_any += (" " if has_any.len > 0 else "")+group_name.key
+                return ScriptError{q.4,q.0+tr(" has no group '"," no tiene el grupo '")+q.1+tr("'; available: ","'; hay: ")+has_any}
+    return null
+
+priv func drawing_warning(g: *Scene,d: *ScriptDrawing,lookup_key: &strview,msg: &strview,t: f64):
+    if not contains(d.reported,lookup_key):
+        d.reported[lookup_key] = true
+        append(g.warnings,heap(tr("line ","renglon ")+g.graph.figures[d.figure].source_line+", "+fixed(t,2)+tr(" s: "," s: ")+msg))
+
+priv func overlaps_py(a: Box,b: Box) -> bool:
+    w := min(a.x1,b.x1)-max(a.x0,b.x0)
+    h := min(a.y1,b.y1)-max(a.y0,b.y0)
+    return w > 2 and h > 2 and w*h*10 > min((a.x1-a.x0)*(a.y1-a.y0),(b.x1-b.x0)*(b.y1-b.y0))
+
+priv func check_at(g: *Scene,d: *ScriptDrawing,t: f64,compare_values: bool = false) -> Box:
+    e := ptr(g.graph)
+    # Reuse measurements between samples of the same pose.
+    # Check text against other pieces even when only those pieces move.
+    h := d.viewport_box
+    if d.visited < 0 or t < d.visited or changes(e,d.figure,d.visited,t):
+        clear(d.check_memory)
+        r := run_drawing(e,d,t,d.check_memory)
+        d.visited = t
+        d.last_item = r.box
+        d.subparts = r.subparts
+        d.labels = r.texts
+        if r.error != "":
+            if d.error == "":
+                d.error = heap(""+fixed(t,2)+" s: "+r.error)
+            return r.box
+        if d.larger < 0.03:
+            occupied: array[bool,2304]
+            total := 0
+            w := max(1,h.x1-h.x0)
+            height_px := max(1,h.y1-h.y0)
+            for b in d.subparts:
+                # Count cells touched by even the smallest points.
+                for y in clamp((b.y0-h.y0)*36/height_px,0,36)..clamp(((b.y1-h.y0)*36+height_px-1)/height_px,0,36):
+                    for x in clamp((b.x0-h.x0)*64/w,0,64)..clamp(((b.x1-h.x0)*64+w-1)/w,0,64):
+                        if not occupied[y*64+x]:
+                            occupied[y*64+x] = true
+                            total += 1
+                if total >= 70:
+                    break
+            d.larger = max(d.larger,f64(total)/2304.0)
+    c := d.last_item
+    # Allow shapes, margins, glow and labels outside the viewport.
+    # Warn only when they overlap another visible piece.
+    if not d.fullscreen and (c.x0 < h.x0-12 or c.y0 < h.y0-12 or c.x1 > h.x1+12 or c.y1 > h.y1+12):
+        for f,q in e.figures:
+            if f == d.figure or q.shape is Camera|Body|Pulse or q.piece == e.figures[d.figure].piece:
+                continue
+            s := state_at(e,f,t)
+            if s[ALPHA] < 0.35 or state_at(e,d.figure,t)[ALPHA] < 0.35:
+                continue
+            another := bounds(e,f,s)
+            destination := Box{i64(another.x0),i64(another.y0),i64(another.x1),i64(another.y1)}
+            if overlaps_py(h,destination):
+                continue
+            for part_id in d.subparts:
+                if (part_id.x1-part_id.x0)*(part_id.y1-part_id.y0) > 150 and overlaps_py(part_id,destination): # Background grid dots do not obscure other pieces.
+                    message := tr("the title","el título") if f == 1 and g.title.len > 0 else tr("the piece on line ","la pieza del renglón ")+q.source_line
+                    drawing_warning(g,d,"covers"+f,tr("Drawing extends beyond its bounds and covers ","el dibujo sale de su lugar y tapa ")+message+tr("; expand view or use clip","; ampliá vista o usá recorta"),t)
+                    break
+    cam := state_at(e,0,t)
+    for i,x in d.labels:
+        if empty(x.box):
+            continue
+        placement := x.filename+":"+x.line_number
+        where_at := placement+" '"+x.content+"' "
+        b := x.box
+        if x.size_hint*cam[SCALE_FACTOR] < 19.95:
+            drawing_warning(g,d,placement+"small",where_at+tr("small text; increase size to at least 20 px","letra chica; aumentá tam a 20 px o más"),t)
+        z := cam[SCALE_FACTOR]
+        left_edge := (f32(b.x0)-cam[X0])*z+960
+        from_index := (f32(b.x1)-cam[X0])*z+960
+        ar := (f32(b.y0)-cam[Y0])*z+540
+        ab := (f32(b.y1)-cam[Y0])*z+540
+        clipped := left_edge < -1 or from_index > 1921 or ar < -1 or ab > 1081
+        visible := left_edge < 1920 and from_index > 0 and ar < 1080 and ab > 0
+        if clipped and (visible or z == 1):
+            drawing_warning(g,d,placement+"offscreen",where_at+tr("goes off screen; adjust view or align","sale de la pantalla; ajustá vista o alinea"),t)
+        elif not d.fullscreen and (b.x0 < h.x0-2 or b.x1 > h.x1+2 or b.y0 < h.y0-2 or b.y1 > h.y1+2):
+            drawing_warning(g,d,placement+"overflow",where_at+tr("extends beyond the drawing; leave a margin in view","sale del lugar del dibujo; dejá margen en vista"),t)
+        if compare_values and e.drawings.len > 1 and state_at(e,d.figure,t)[ALPHA] > 0.6:
+            for other in g.drawing_labels:
+                if other.1 != d.figure and overlaps_py(b,other.0):
+                    drawing_warning(g,d,placement+"crossing"+other.1,where_at+tr("overlaps another drawing at ","se pisa con otro dibujo en ")+other.2+":"+other.3,t)
+            append(g.drawing_labels,{b,d.figure,x.filename,x.line_number})
+        for y in d.labels[:i]:
+            if overlaps_py(b,y.box):
+                drawing_warning(g,d,placement+"overlap"+y.line_number,where_at+tr("overlaps '","se pisa con '")+y.content+tr("’ from ","' de ")+y.filename+":"+y.line_number+tr("; separate the texts","; separá los textos"),t)
+        for f,q in e.figures:
+            if q.shape is TextShape:
+                s := state_at(e,f,t)
+                if s[ALPHA] > 0.35 and state_at(e,d.figure,t)[ALPHA] > 0.35:
+                    another := bounds(e,f,s)
+                    if overlaps_py(b,Box{i64(another.x0),i64(another.y0),i64(another.x1),i64(another.y1)}):
+                        drawing_warning(g,d,placement+"text"+q.source_line,where_at+tr("overlaps the text on line ","se pisa con el texto del renglón ")+q.source_line,t)
+    return c

@@ -1,0 +1,781 @@
+# Missing distinguishes omitted arguments from None.
+# For example, color=None leaves the path unfilled.
+use math
+use fs
+use image
+use json
+use os
+
+priv STYLES2 = " color stroke width alpha radius dash trace glow shadow tip fill join"
+priv FIELDS2 = 12
+
+func register_2d(p: *Program):
+    n := none_py()
+    z := number_py(0)
+    register_native(p,"read_json file",read_data)
+    register_native(p,"hsl h s l",pigment_py)
+    register_native(p,"gradient a b angle",pigment_py,false,n,z)
+    register_native(p,"radial a b",pigment_py,false,n)
+    register_native(p,"opacity alpha",draw_layer,true)
+    register_native(p,"move x y",transform_2d,true,n)
+    register_native(p,"rotate degrees x y",transform_2d,true,z,z)
+    register_native(p,"scale kx ky",transform_2d,true,n)
+    register_native(p,"blur r",draw_layer,true)
+    register_native(p,"clip shape y w h radius",draw_layer,true,n,n,n,z)
+    register_native(p,"measure s size font",measure_py,false,number_py(36),string_value(p.mem,"sans"))
+    register_native(p,"text_shape s size font",paint_descriptor,false,number_py(36),string_value(p.mem,"sans"))
+    for sig in ["rect x y w h","circle x y r","ellipse x y rx ry","line x0 y0 x1 y1","arrow x0 y0 x1 y1","arc x y r start end","sector x y r start end","polygon points","path points closed smooth","svg path x y scale","curve f a b steps","dots points r","segments points","text x y s size align font","text_on path s size align font","formula x y s size","image x y w h file","heatmap x y w h matrix colors vmin vmax until smooth numbers decimals","morph a b t"]:
+        register_native(p,sig+STYLES2,draw_2d)
+        # Native functions carry their own defaults. Apply them here so expanding
+        # an (x,y) pair preserves keyword arguments.
+        v := p.values[find(p.identifiers,words(sig)[0]) ifnull 0]
+        for i in 1..words(sig+STYLES2).len:
+            append(v.obj.v,PyValue{})
+
+priv func json_value(m: *VM, v: Value) -> PyValue:
+    if not reserve_py(m,1):
+        return none_py()
+    switch kind(v):
+    case Text:
+        s: &strview = v ifnull ""
+        return string_value(m.mem,s)
+    case Boolean:
+        b: bool = v iferror false
+        return PyValue{PyBool,1.0 if b else 0.0}
+    case Number:
+        x: f64 = v iferror 0.0
+        return number_py(x)
+    case Array:
+        a := list_py(m.mem,m.prepare)
+        for u in v:
+            append(a.obj.v,json_value(m,u))
+        return a
+    case Object:
+        a := list_py(m.mem,m.prepare,PyDict)
+        for pair_id in entries(v):
+            append(a.obj.keys,string_value(m.mem,pair_id.key))
+            append(a.obj.v,json_value(m,pair_id.value))
+        return a
+    case:
+        return none_py()
+
+priv func read_data(m: *VM,identifier: &strview,a: &listview[PyValue],leaving: bool) -> PyValue:
+    filepath := path_py(m,string_py(m,a[0]))
+    data_buf := read_file(filepath)
+    if data_buf is FsError:
+        return fail_py(m, tr("could not read " + filepath, "no pude leer "+filepath))
+    defer free(data_buf)
+    doc := parse_json(strip_bom(view(data_buf)))
+    if doc is NotJson:
+        return fail_py(m, tr("invalid JSON in " + filepath + " on line " + doc.line, "JSON inválido en "+filepath+" en la línea "+doc.line))
+    defer free(ptr(doc))
+    return json_value(m,Value(doc))
+
+priv func option2(m: *VM,v: PyValue,fallback: f32 = 0) -> f32:
+    return fallback if v.value_type == Missing or v.value_type == PyNone else data_py(m,v)
+
+priv func paint_descriptor(m: *VM,identifier: &strview,a: &listview[PyValue],leaving: bool) -> PyValue:
+    v := list_py(m.mem,true,PyTuple)
+    v.obj.s = identifier
+    for x in a:
+        append(v.obj.v,x)
+    return v
+
+priv func pigment_py(m: *VM,identifier: &strview,a: &listview[PyValue],leaving: bool) -> PyValue:
+    if identifier != "hsl":
+        return paint_descriptor(m,identifier,a,false)
+    h := real_py(m,a[0])/360
+    s := real_py(m,a[1])
+    l := real_py(m,a[2])
+    sat := clamp(s/100 if s > 1 else s,0.0,1.0)
+    light := clamp(l/100 if l > 1 else l,0.0,1.0)
+    c: u32 = 255
+    for k in [0,8,4]:
+        u := f64(k)+h*12
+        t := u-12*floor(u/12)
+        c = (c<<8) or channel_byte(light-sat*min(light,1-light)*clamp(min(t-3,9-t),-1.0,1.0))
+    return PyValue{PyColor,f64(c)}
+
+priv func read_paint(m: *VM,v: PyValue,fallback: u32) -> Paint2:
+    if v.value_type == Missing:
+        return Paint2{color=fallback}
+    if not is_list_py(v):
+        if v.value_type == PyString and canonical("choices",v.obj.s) == "transparent":
+            return Paint2{color=0}
+        return Paint2{color=color_py(m,v)}
+    colors: &list[u32] = arena(m.mem,[])
+    angular: f32 = 0
+    r := v.obj.s == "radial"
+    if r or v.obj.s == "gradient":
+        a := v.obj.v
+        if is_list_py(a[0]):
+            for c in a[0].obj.v:
+                append(colors,color_py(m,c))
+            if not r:
+                angular = option2(m,a[1],option2(m,a[2]))
+        else:
+            append(colors,color_py(m,a[0]))
+            append(colors,color_py(m,a[1]))
+            if not r:
+                angular = option2(m,a[2])
+    else:
+        for c in v.obj.v:
+            append(colors,color_py(m,c))
+    if colors.len < 2:
+        _ = fail_py(m, tr("a gradient needs at least two colors", "un degradado necesita al menos dos colores"))
+    return Paint2{colors=colors,degrees=angular,radial=r,local=true}
+
+priv func read_style(m: *VM,d: *DrawingFrame,b: &listview[PyValue],is_line: bool,arrow: bool) -> Style2:
+    color := read_paint(m,b[0],INK)
+    border := read_paint(m,b[1],0)
+    nothing := Paint2{color=0}
+    e := Style2{radius=option2(m,b[4]),background=color,border=border,width_px=option2(m,b[2],3),opacity=d.opacity*option2(m,b[3],1),dash=option2(m,b[5]),stroke=option2(m,b[6],1),glow=option2(m,b[7]),shadow=option2(m,b[8]),arrow=arrow}
+    if is_line or b[0].value_type == Missing and b[1].value_type != Missing:
+        e.background = nothing
+        if b[1].value_type == Missing:
+            e.border = color
+    if b[10].value_type == PyBool or b[10].value_type == PyNone:
+        if b[10].value_type == PyNone or b[10].n == 0:
+            e.background = nothing
+            if b[1].value_type == Missing:
+                e.border = color
+        else:
+            e.background = color
+    elif b[10].value_type != Missing:
+        e.background = read_paint(m,b[10],0)
+    if b[9].value_type == PyString:
+        s := canonical("choices",b[9].obj.s)
+        e.arrow = s == "arrow"
+        e.tip = 0 if s == "straight" or s == "flat" else 3 if s == "square" else 1
+    elif b[9].value_type != Missing:
+        e.arrow = option2(m,b[9]) != 0
+    if b[11].value_type == PyString:
+        joinStyle := canonical("choices",b[11].obj.s)
+        e.union = 0 if joinStyle == "straight" or joinStyle == "miter" else 2 if joinStyle == "bevel" else 1
+    if e.width_px < 0 or e.width_px > 10000 or e.glow < 0 or e.shadow < 0:
+        _ = fail_py(m, tr("use width from 0 to 10000 and nonnegative glow and shadow", "usá ancho entre 0 y 10000, brillo y sombra no negativos"))
+    return e
+
+priv func ensure2(m: *VM,d: *DrawingFrame):
+    p := d.brush
+    if not d.validate or p.validate:
+        return
+    # Checking walks the same paths without rasterizing.
+    p.validate = true
+    p.stack = arena(m.mem,[])
+    p.pair_count = arena(m.mem,{})
+    p.letters = arena(m.mem,[])
+    q := p.painter
+    q.canvas = arena(m.mem,Canvas{w=1920,h=1080,base=arena(m.mem,[]),surface_pixels=arena(m.mem,[]),nv12=arena(m.mem,[]),accum=arena(m.mem,[]),start_value=arena(m.mem,[]),end_value=arena(m.mem,[]),point_list=arena(m.mem,[]),paths=arena(m.mem,[]),sides=arena(m.mem,[])})
+    q.borders = arena(m.mem,[])
+    q.lengths = arena(m.mem,[])
+    q.where_at = arena(m.mem,[])
+
+priv func read_font(m: *VM,v: PyValue) -> i64:
+    s := canonical("choices",string_py(m,v)) if v.value_type != Missing else "sans"
+    if s != "mono" and s != "bold" and s != "sans":
+        _ = fail_py(m, tr("font must be 'sans', 'mono' or 'bold'", "fuente debe ser 'sans', 'mono' o 'negrita'"))
+    return 1 if s == "mono" else 2 if s == "bold" else 0
+
+priv func measure_py(m: *VM,identifier: &strview,a: &listview[PyValue],leaving: bool) -> PyValue:
+    if m.prepare:
+        return fail_py(m, tr("measure text inside draw", "medí el texto dentro de dibuja"))
+    d := m.data_buf as *DrawingFrame
+    f := read_font(m,a[2])
+    if f >= d.graph.fonts.len:
+        return fail_py(m, tr("missing scene fonts", "faltan las fuentes de la escena"))
+    return number_py(f64(measure2(d.graph,string_py(m,a[0]),data_py(m,a[1]),f)))
+
+priv func read_point2(m: *VM,v: PyValue) -> Vec2:
+    if not is_list_py(v) or v.obj.v.len != 2:
+        _ = fail_py(m, tr("expected a point (x, y)", "se esperaba un punto (x, y)"))
+        return Vec2{}
+    return Vec2{data_py(m,v.obj.v[0]),data_py(m,v.obj.v[1])}
+
+priv func read_path(m: *VM,mat: Affine2) -> *Path2:
+    return arena(m.mem,Path2{pts=arena(m.mem,[]),subparts=arena(m.mem,[]),m=mat})
+
+priv func read_shape(m: *VM,d: *DrawingFrame,s: *Path2,v: PyValue,closed_path: bool,ease: bool,level: i64 = 0):
+    if level > 16 or not reserve_py(m,1):
+        _ = fail_py(m, tr("too many nested contours", "demasiados contornos anidados"))
+        return
+    if v.value_type == PyString:
+        if not svg2(s,v.obj.s):
+            _ = fail_py(m, tr("invalid SVG path, start with M x y", "camino SVG inválido, empezá con M x y"))
+        return
+    if not is_list_py(v) or v.obj.v.len == 0:
+        _ = fail_py(m, tr("shape must be a list of points or an SVG path", "la forma debe ser una lista de puntos o un camino SVG"))
+        return
+    a := v.obj.v
+    if v.obj.s == "text_shape":
+        f := read_font(m,a[2])
+        if f >= d.graph.fonts.len:
+            _ = fail_py(m, tr("missing fonts", "faltan las fuentes"))
+            return
+        _ = text2(d.brush,d.graph,0,0,string_py(m,a[0]),data_py(m,a[1]),f,0.5,Style2{},null,s)
+    elif v.obj.s == "morph":
+        x := read_path(m,s.m)
+        y := read_path(m,s.m)
+        read_shape(m,d,x,a[0],closed_path,ease,level+1)
+        read_shape(m,d,y,a[1],closed_path,ease,level+1)
+        if m.error == "":
+            morph2(s,x,y,clamp(data_py(m,a[2]),0.0,1.0))
+    elif a[0].value_type == PyString and canonical("drawing",a[0].obj.s) == "circle" and a.len == 4:
+        r := data_py(m,a[3])
+        arc2(s,data_py(m,a[1]),data_py(m,a[2]),r,r)
+    elif a[0].value_type == PyString and a[0].obj.s == "rect" and a.len == 5:
+        rect2(s,data_py(m,a[1]),data_py(m,a[2]),data_py(m,a[3]),data_py(m,a[4]))
+    elif a[0].value_type == PyString or is_list_py(a[0]) and a[0].obj.v.len > 0 and is_list_py(a[0].obj.v[0]):
+        for sub in a:
+            read_shape(m,d,s,sub,closed_path,ease,level+1)
+            if m.error != "":
+                return
+    else:
+        if not reserve_py(m,a.len):
+            return
+        point_list: &list[Vec2] = arena(m.mem,[])
+        reserve(point_list,a.len)
+        for q in a:
+            append(point_list,read_point2(m,q))
+            if m.error != "":
+                return
+        path2(s,point_list,closed_path,ease)
+
+priv func transform_2d(m: *VM,identifier: &strview,a: &listview[PyValue],leaving: bool) -> PyValue:
+    if m.prepare:
+        return fail_py(m, tr("use with " + identifier + " inside draw", "usá with "+local_word("drawing",identifier)+" dentro de dibuja"))
+    d := m.data_buf as *DrawingFrame
+    ensure2(m,d)
+    p := d.brush
+    if leaving:
+        _ = restore2(p)
+        return none_py()
+    i := 1 if identifier == "rotate" else 0
+    q := Vec2{}
+    if is_list_py(a[i]):
+        q = read_point2(m,a[i])
+    else:
+        q.x = data_py(m,a[i])
+        q.y = q.x if identifier == "scale" and a[1].value_type == PyNone else data_py(m,a[i+1])
+    rotation := data_py(m,a[0]) if identifier == "rotate" else 0.0
+    if m.error == "":
+        save2(p)
+        if identifier == "move":
+            translate2(p,q.x,q.y)
+        elif identifier == "scale":
+            scale2(p,q.x,q.y)
+        else:
+            rotate2(p,rotation,q.x,q.y)
+    return none_py()
+
+priv func draw_layer(m: *VM,identifier: &strview,a: &listview[PyValue],leaving: bool) -> PyValue:
+    if m.prepare:
+        return fail_py(m, tr("use with " + identifier + " inside draw", "usá with "+local_word("drawing",identifier)+" dentro de dibuja"))
+    d := m.data_buf as *DrawingFrame
+    p := d.brush
+    flush_3d(m)
+    ensure2(m,d)
+    if leaving:
+        _ = restore2(p)
+        return none_py()
+    if identifier == "clip":
+        s := begin2(p)
+        if a[0].value_type == PyString and canonical("drawing",a[0].obj.s) == "circle":
+            r := data_py(m,a[3])
+            arc2(s,data_py(m,a[1]),data_py(m,a[2]),r,r)
+        elif a[0].value_type == PyString and a[0].obj.s == "rect":
+            rect2(s,data_py(m,a[1]),data_py(m,a[2]),data_py(m,a[3]),data_py(m,a[4]))
+        elif a[1].value_type == PyNone:
+            read_shape(m,d,s,a[0],true,false)
+        else:
+            center := is_list_py(a[0])
+            q := read_point2(m,a[0]) if center else Vec2{data_py(m,a[0]),data_py(m,a[1])}
+            i := 1 if center else 2
+            width_px := data_py(m,a[i])
+            if a[i+1].value_type == PyNone:
+                arc2(s,q.x,q.y,width_px,width_px)
+            else:
+                rect2(s,q.x,q.y,width_px,data_py(m,a[i+1]),option2(m,a[4]))
+        if m.error == "":
+            _ = clip2(p,s)
+    else:
+        x := data_py(m,a[0])
+        if x < 0 or identifier == "opacity" and x > 1:
+            return fail_py(m, tr("use opacity from 0 to 1 and a nonnegative radius", "usá opacidad de 0 a 1 y radio no negativo"))
+        if m.error == "":
+            if identifier == "opacity":
+                save2(p,x)
+            else:
+                save2(p,1,x)
+    return none_py()
+
+priv func draw_heatmap(m: *VM,d: *DrawingFrame,a: &listview[PyValue],e: Style2) -> Box:
+    transform := a[4]
+    if not is_list_py(transform) or transform.obj.v.len == 0:
+        _ = fail_py(m, tr("heatmap requires a matrix of numbers", "mapa necesita una matriz de números"))
+        return Box{}
+    data_buf: &list[f32] = arena(m.mem,[])
+    colors: &list[u32] = arena(m.mem,[])
+    if is_list_py(a[5]):
+        for v in a[5].obj.v:
+            append(colors,color_py(m,v))
+    elif a[5].value_type != Missing and a[5].value_type != PyNone:
+        _ = fail_py(m, tr("colors must be a list", "colores debe ser una lista"))
+        return Box{}
+    if colors.len == 0:
+        for c in e.background.colors:
+            append(colors,c)
+    nx := 0
+    for i,row_index in transform.obj.v:
+        if not is_list_py(row_index) or row_index.obj.v.len == 0 or i > 0 and row_index.obj.v.len != nx:
+            _ = fail_py(m, tr("heatmap rows must have equal length", "las filas de mapa deben tener el mismo largo"))
+            return Box{}
+        nx = row_index.obj.v.len
+        if i == 0:
+            if not reserve_py(m,nx*transform.obj.v.len):
+                return Box{}
+            reserve(data_buf,nx*transform.obj.v.len)
+        for v in row_index.obj.v:
+            append(data_buf,data_py(m,v))
+    z := Map2{data_buf=data_buf,nx=nx,ny=transform.obj.v.len,colors=colors,minimum=option2(m,a[6]),maximum=option2(m,a[7],1),end_value=option2(m,a[8],f32(nx))*clamp(e.stroke,0.0,1.0),ease=option2(m,a[9]) != 0}
+    if option2(m,a[10]) != 0 or a[11].value_type != Missing:
+        z.decimals = i32(clamp(option2(m,a[11]),0.0,8.0))
+    if m.error != "":
+        return Box{}
+    return heatmap2(d.brush,data_py(m,a[0]),data_py(m,a[1]),data_py(m,a[2]),data_py(m,a[3]),z,d.graph,e.opacity,e)
+
+priv func draw_caption(m: *VM,d: *DrawingFrame,identifier: &strview,a: &listview[PyValue],e: Style2) -> Box:
+    p := d.brush
+    filepath: *Path2? = null
+    x: f32 = 0
+    y: f32 = 0
+    i := 2
+    if identifier == "text_on":
+        s := read_path(m,p.m)
+        read_shape(m,d,s,a[0],false,false)
+        filepath = s
+        i = 1
+    else:
+        x = data_py(m,a[0])
+        y = data_py(m,a[1])
+    content := string_py(m,a[i])
+    size_hint := option2(m,a[i+1],36)
+    if size_hint <= 0 or size_hint > 4096:
+        _ = fail_py(m, tr("use a positive size up to 4096 pixels", "usá tam positivo de hasta 4096 píxeles"))
+        return Box{}
+    c := Box{}
+    if identifier == "formula":
+        c = draw_tex(m,d,x,y,content,size_hint,e)
+    else:
+        f := read_font(m,a[i+3])
+        align_arg := a[i+2]
+        alignment_mode: f32 = 0.5
+        if align_arg.value_type == PyString:
+            alignment := canonical("choices",align_arg.obj.s)
+            if alignment == "left":
+                alignment_mode = 0
+            elif alignment == "right":
+                alignment_mode = 1
+            elif alignment != "center":
+                _ = fail_py(m, tr("align must be 'left', 'center' or 'right'", "alinea admite 'izquierda', 'centro' o 'derecha'"))
+        elif align_arg.value_type != Missing:
+            alignment_mode = data_py(m,align_arg)
+        if f >= d.graph.fonts.len:
+            _ = fail_py(m, tr("missing scene fonts", "faltan las fuentes de la escena"))
+        if m.error == "":
+            c = text2(p,d.graph,x,y,content,size_hint,f,alignment_mode,e,filepath)
+    height_px := size_hint*p.painter.k*hypot(p.m.c,p.m.d)/max(p.unit_size,1e-8)
+    if not empty(c):
+        append(d.output_data.texts,DrawingText{content,extent2(p,c),height_px,m.filename,m.line_number})
+    return c
+
+priv func draw_batch(m: *VM,d: *DrawingFrame,identifier: &strview,a: &listview[PyValue],e: Style2) -> Box:
+    if not is_list_py(a[0]):
+        _ = fail_py(m, tr("use a list of points or segments", "usá una lista de puntos o segmentos"))
+        return Box{}
+    v := a[0].obj.v
+    if not reserve_py(m,v.len):
+        return Box{}
+    if identifier == "dots":
+        pts: &list[Vec2] = arena(m.mem,[])
+        for u in v:
+            append(pts,read_point2(m,u))
+        return points2(d.brush,pts,option2(m,a[1],3*d.brush.painter.k/max(d.brush.unit_size,1e-8)),e)
+    sides: &list[Segment] = arena(m.mem,[])
+    for u in v:
+        if not is_list_py(u) or u.obj.v.len != 2 and u.obj.v.len != 4:
+            _ = fail_py(m, tr("each segment needs two points or four numbers", "cada segmento lleva dos puntos o cuatro números"))
+            return Box{}
+        w := u.obj.v
+        if w.len == 2:
+            append(sides,Segment{read_point2(m,w[0]),read_point2(m,w[1])})
+        else:
+            append(sides,Segment{Vec2{data_py(m,w[0]),data_py(m,w[1])},Vec2{data_py(m,w[2]),data_py(m,w[3])}})
+    return segments2(d.brush,sides,e)
+
+priv func geometry_py(m: *VM,d: *DrawingFrame,identifier: &strview,a: &listview[PyValue],e: Style2,radius: f32) -> Box:
+    p := d.brush
+    s := begin2(p)
+    if identifier == "polygon" or identifier == "path":
+        if identifier == "polygon" and is_list_py(a[0]) and a[0].obj.s == "":
+            point_list := a[0].obj.v
+            if point_list.len < 3 and point_list.len > 0 and is_list_py(point_list[0]) and point_list[0].obj.v.len == 2:
+                _ = fail_py(m, tr("polygon requires at least three points", "poligono necesita al menos tres puntos"))
+        read_shape(m,d,s,a[0],identifier == "polygon" or option2(m,a[1]) != 0,identifier == "path" and option2(m,a[2]) != 0)
+    elif identifier == "morph":
+        read_shape(m,d,s,paint_descriptor(m,identifier,a,false),true,false)
+    elif identifier == "svg":
+        k := option2(m,a[3],1)
+        s.m = compose2(p.m,Affine2{k,0,0,k,option2(m,a[1]),option2(m,a[2])})
+        read_shape(m,d,s,a[0],true,false)
+    elif identifier == "curve":
+        initial := real_py(m,a[1])
+        final_state := real_py(m,a[2])
+        n := i64(clamp(option2(m,a[3],256),2.0,65536.0))
+        s = read_path(m,p.m)
+        for i in 0..=n:
+            x := initial+(final_state-initial)*f64(i)/f64(n)
+            v := call_py(m,a[0],[number_py(x)][:])
+            if m.error != "":
+                return Box{}
+            q := read_point2(m,v) if is_list_py(v) else Vec2{f32(x),data_py(m,v)}
+            line_to2(s,q.x,q.y)
+    else:
+        x := data_py(m,a[0])
+        y := data_py(m,a[1])
+        w := data_py(m,a[2])
+        h := w if identifier == "circle" else data_py(m,a[3])
+        if identifier == "rect":
+            rect2(s,x,y,w,h,radius)
+        elif identifier == "line" or identifier == "arrow":
+            line_to2(s,x,y)
+            line_to2(s,w,h)
+        elif identifier == "arc" or identifier == "sector":
+            arc2(s,x,y,w,w,h,data_py(m,a[4]),identifier == "sector")
+        elif identifier == "image":
+            return draw_photo(m,d,x,y,w,h,string_py(m,a[4]),e)
+        else:
+            arc2(s,x,y,w,h)
+    return paint2(p,s,e) if m.error == "" else Box{}
+
+# Shift consecutive positional arguments only. Named arguments after
+# a gap keep their original signature indices.
+priv func expand2(m: *VM,v: *array[PyValue,32],i: i64,n: i64):
+    q := read_point2(m,v[i])
+    j := i+1
+    while j < n and v[j].value_type != Missing:
+        j += 1
+    for k in reverse i+1..min(j+1,n):
+        v[k] = v[k-1]
+    v[i] = number_py(f64(q.x))
+    v[i+1] = number_py(f64(q.y))
+
+priv func draw_2d(m: *VM,identifier: &strview,args: &listview[PyValue],leaving: bool) -> PyValue:
+    n := args.len-FIELDS2
+    if identifier == "morph":
+        render := false
+        for b in args[n:]:
+            if b.value_type != Missing:
+                render = true
+        if not render:
+            return paint_descriptor(m,identifier,args[:3],false)
+    if m.prepare:
+        return fail_py(m, tr("use " + identifier + " inside draw", "poné "+local_word("drawing",identifier)+" dentro de dibuja"))
+    d := m.data_buf as *DrawingFrame
+    p := d.brush
+    flush_3d(m)
+    ensure2(m,d)
+    pair_id := identifier == "line" or identifier == "arrow"
+    a: array[PyValue,32]
+    for i in 0..n:
+        a[i] = args[i]
+    if is_list_py(a[0]) and (pair_id or contains(words("text formula image rect circle ellipse arc sector heatmap"),identifier)):
+        expand2(m,ptr(a),0,n)
+    if pair_id and is_list_py(a[2]):
+        expand2(m,ptr(a),2,n)
+    if identifier == "svg" and is_list_py(a[1]):
+        expand2(m,ptr(a),1,n)
+    b := args[n:]
+    open_path := pair_id or identifier == "arc" or identifier == "segments" or identifier == "curve" or identifier == "path" and b[10].value_type == Missing
+    e := read_style(m,d,b,open_path,identifier == "arrow")
+    if m.error != "":
+        return none_py()
+    c := Box{}
+    if identifier == "text" or identifier == "text_on" or identifier == "formula":
+        c = draw_caption(m,d,identifier,a[:n],e)
+    elif identifier == "heatmap":
+        c = draw_heatmap(m,d,a[:n],e)
+    elif identifier == "dots" or identifier == "segments":
+        c = draw_batch(m,d,identifier,a[:n],e)
+    else:
+        c = geometry_py(m,d,identifier,a[:n],e,option2(m,b[4]))
+    if m.error == "":
+        touch_py(d,extent2(p,c))
+    return none_py()
+
+# Decode and publish once under the mutex.
+# Workers draw through stable pointers after releasing the lock.
+priv type Equation2:
+    pieces: &list[Path2] = heap([])
+    inks: &list[u32] = heap([])
+    center: Vec2
+    zero: i64 = -1
+    digit_values: i64 = 0
+
+shared context resources2:
+    access: Lock[null]
+    photos: &map[&str,*TextureData2] = heap({})
+    formulas: &map[&str,*Equation2] = heap({})
+    views: &map[&str,bool] = heap({})
+
+priv func draw_photo(m: *VM,d: *DrawingFrame,x: f32,y: f32,w: f32,h: f32,identifier: &strview,e: Style2) -> Box:
+    filepath := path_py(m,identifier)
+    t: *TextureData2
+    with lock(resources2.access):
+        previous := resources2.photos[filepath]
+        if previous is *TextureData2:
+            t = previous
+        else:
+            data_buf := read_file(filepath)
+            if data_buf is FsError:
+                _ = fail_py(m, tr("could not read image " + filepath, "no pude leer la imagen "+filepath))
+                return Box{}
+            defer free(data_buf)
+            photo := decode_png(data_buf) if ends_with(lower(filepath),".png") else decode_jpg(data_buf)
+            if photo is ImageError:
+                _ = fail_py(m, tr("invalid image: " + filepath + ", use a PNG or JPG file", "imagen inválida: "+filepath+", usá un PNG o JPG"))
+                return Box{}
+            t = heap(texture2(photo))
+            free(photo.pixels)
+            resources2.photos[heap(filepath)] = t
+    return image2(d.brush,x,y,w,h,t,e)
+
+priv func attribute2(s: &strview,n: &strview) -> &strview:
+    j := find(s," "+n+"='") ifnull return ""
+    i := j+n.len+3
+    return s[i:i+(find(s[i:],"'") ifnull 0)]
+
+priv func num2(s: &strview,n: &strview) -> f32:
+    return f32(parse_float(attribute2(s,n)) ifnull 0.0)
+
+# Use the SVGs from typeset. Dynamic formulas cannot grow the shared
+# outline cache while other threads are reading the scene.
+priv func read_tex(content: &strview,directory: &strview) -> *Equation2:
+    f := heap(Equation2{})
+    data_buf := read_file(directory+"/"+hex(fingerprint("v2"+content),16)+".svg")
+    if data_buf is FsError:
+        return f
+    defer free(data_buf)
+    defs: &map[&strview,&strview] = heap({})
+    defer free(defs)
+    colors: &list[u32] = heap([0])
+    defer free(colors)
+    lo := Vec2{inf,inf}
+    hi := Vec2{-inf,-inf}
+    for token_item in split(view(data_buf),"<"):
+        tag := token_item[:find(token_item,">") ifnull token_item.len]
+        ink := colors[colors.len-1]
+        fill := attribute2(tag,"fill")
+        if starts_with(fill,"#"):
+            val := fill[1:]
+            if val.len == 3:
+                val = ""+val[:1]+val[:1]+val[1:2]+val[1:2]+val[2:]+val[2:]
+            ink = 0xff000000 or u32(parse_hex(val) ifnull 0)
+        if starts_with(tag,"g ") or tag == "g":
+            append(colors,ink)
+            continue
+        if starts_with(tag,"/g") and colors.len > 1:
+            _ = pop(colors)
+            continue
+        begin_path := attribute2(tag,"d")
+        id := attribute2(tag,"id")
+        if id != "" and begin_path != "":
+            defs[id] = begin_path
+            continue
+        href := attribute2(tag,"xlink:href")
+        if ends_with(href,"-48") and f.digit_values < 10:
+            f.zero = f.pieces.len
+            f.digit_values = 0
+        if f.zero >= 0 and f.digit_values < 10 and f.pieces.len == f.zero+f.digit_values and ends_with(href,"-"+(48+f.digit_values)):
+            f.digit_values += 1
+        if href.len > 1:
+            begin_path = defs[href[1:]] ifnull ""
+        rect := starts_with(tag,"rect")
+        if not rect and begin_path == "":
+            continue
+        # Flatten at a large font size to preserve precision under zoom.
+        s := Path2{m=Affine2{64,0,0,64,64*num2(tag,"x"),64*num2(tag,"y")}}
+        if rect:
+            rect2(ptr(s),0,0,num2(tag,"width"),num2(tag,"height"))
+        else:
+            _ = svg2(ptr(s),begin_path)
+        for q in s.pts:
+            lo = Vec2{min(lo.x,q.x),min(lo.y,q.y)}
+            hi = Vec2{max(hi.x,q.x),max(hi.y,q.y)}
+        append(f.pieces,s)
+        append(f.inks,ink)
+    f.center = Vec2{(lo.x+hi.x)/2,(lo.y+hi.y)/2}
+    # A TeX command may consume the first digit as an argument.
+    # Only replace a regular sequence on a single baseline.
+    if f.digit_values == 10 and f.zero+SAMPLE2.len <= f.pieces.len:
+        base := f.pieces[f.zero].m
+        increment := (f.pieces[f.zero+10].m.x-base.x)/10
+        for i in 1..=10:
+            a := f.pieces[f.zero+i].m
+            if a.y != base.y or abs(a.x-base.x-f32(i)*increment) > 0.01:
+                f.digit_values = 0
+    return f
+
+# One variable-length decimal between fixed expressions.
+# All ten digits have the same advance in the math font.
+# Let TeX space signs, units and the decimal point.
+priv SAMPLE2 = "0123456789.0"
+
+priv func decimal2(s: &strview) -> (i64,i64):
+    initial := -1
+    final_state := -1
+    level := 0
+    pt := false
+    # Allow fixed constants to the left of the equals sign.
+    start_value := 0
+    for i in 0..s.len:
+        if s[i] == '=':
+            start_value = i+1
+    for i in 0..s.len:
+        c := s[i]
+        if c == '{':
+            level += 1
+        elif c == '}':
+            level -= 1
+        elif i >= start_value and c >= '0' and c <= '9':
+            if initial < 0:
+                if level != 0 or i > 0 and (s[i-1] == '^' or s[i-1] == '_' or s[i-1] == '.'):
+                    return {-1,-1}
+                initial = i
+            elif i != final_state:
+                return {-1,-1}
+            final_state = i+1
+        elif c == '.' and i == final_state and not pt and i+1 < s.len and s[i+1] >= '0' and s[i+1] <= '9':
+            pt = true
+            final_state += 1
+    return {initial,final_state}
+
+priv func replace2(m: *VM,f: *Equation2,numeric: &strview) -> *Equation2:
+    # Share immutable paths across values.
+    r := arena(m.mem,Equation2{pieces=arena(m.mem,[]),inks=arena(m.mem,[])})
+    k := f.zero
+    x := f.pieces[k].m.x
+    increment := (f.pieces[k+10].m.x-x)/10
+    pt := f.pieces[k+11].m.x-f.pieces[k+10].m.x
+    lo := Vec2{inf,inf}
+    hi := Vec2{-inf,-inf}
+    for i in 0..f.pieces.len-SAMPLE2.len+numeric.len:
+        j := i
+        dx: f32 = 0
+        if i >= k and i < k+numeric.len:
+            c := numeric[i-k]
+            j = k+(10 if c == '.' else i64(c)-48)
+            dx = x-f.pieces[j].m.x
+            x += pt if c == '.' else increment
+        elif i >= k:
+            j += SAMPLE2.len-numeric.len
+            dx = x-(f.pieces[k+11].m.x+increment)
+        s := f.pieces[j]
+        s.pts = arena(m.mem,[])
+        for a in f.pieces[j].pts:
+            q := Vec2{a.x+dx,a.y}
+            append(s.pts,q)
+            lo = Vec2{min(lo.x,q.x),min(lo.y,q.y)}
+            hi = Vec2{max(hi.x,q.x),max(hi.y,q.y)}
+        append(r.pieces,s)
+        append(r.inks,f.inks[j])
+    r.center = Vec2{(lo.x+hi.x)/2,(lo.y+hi.y)/2}
+    return r
+
+priv func draw_tex(m: *VM,d: *DrawingFrame,x: f32,y: f32,content: &strview,size_hint: f32,e: Style2) -> Box:
+    if content == "":
+        return Box{}
+    f: *Equation2
+    initial,final_state := decimal2(content)
+    model: &strview = content
+    if initial >= 0:
+        model = content[:initial]+SAMPLE2+content[final_state:]
+    with lock(resources2.access):
+        previous := resources2.formulas[content]
+        template_data := resources2.formulas[model]
+        if previous is *Equation2:
+            f = previous
+            model = content
+        elif template_data is *Equation2:
+            f = template_data
+        else:
+            directory := (env("TEMP") ifnull ".")+"/video-explicativo-tex2"
+            items: &list[&strview] = arena(m.mem,[])
+            # Extract literal formula arguments from the program.
+            for r in m.p.functions:
+                for i,q in r.code_block:
+                    if q.s == "formula" and i+3 < r.code_block.len:
+                        v := r.code_block[i+3].v
+                        if v.value_type == PyString and v.obj.s != "" and not contains(items,v.obj.s):
+                            append(items,v.obj.s)
+            lookup_key := m.filename+":"+m.line_number
+            if contains(items,content):
+                model = content
+            elif initial >= 0:
+                append(items,model)
+                # Typeset both signs in one LaTeX run.
+                qualifier := content[:initial]
+                if ends_with(trim(qualifier),"=") or trim(qualifier) == "":
+                    append(items,qualifier+"-"+SAMPLE2+content[final_state:])
+                elif ends_with(qualifier,"-"):
+                    append(items,qualifier[:qualifier.len-1]+SAMPLE2+content[final_state:])
+            else:
+                append(items,content)
+                if (resources2.views[lookup_key] ifnull false) == false:
+                    eprint("! ",lookup_key,tr(" the formula changes at runtime. Compiling different strings may slow down the video."," la fórmula cambia o se calcula en ejecución. Compilar textos distintos puede demorar el video."))
+                    resources2.views[heap(lookup_key)] = true
+            err := typeset(items,directory)
+            if err is TexError:
+                _ = fail_py(m,err.message+" "+err.formula)
+                return Box{}
+            for u in items:
+                if resources2.formulas[u] is null:
+                    resources2.formulas[heap(u)] = read_tex(u,directory)
+            f = resources2.formulas[model] ifnull panic(tr("formula was not prepared","fórmula sin preparar"))
+        if model != content and (f.digit_values != 10 or f.zero+SAMPLE2.len > f.pieces.len):
+            directory := (env("TEMP") ifnull ".")+"/video-explicativo-tex2"
+            err := typeset([content][:],directory)
+            if err is TexError:
+                _ = fail_py(m,err.message+" "+err.formula)
+                return Box{}
+            f = read_tex(content,directory)
+            resources2.formulas[heap(content)] = f
+            model = content
+    if model != content:
+        f = replace2(m,f,content[initial:final_state])
+    if f.pieces.len == 0:
+        _ = fail_py(m, tr("no symbols found in formula " + content, "no se encontraron símbolos en la fórmula "+content))
+        return Box{}
+    p := d.brush
+    q := project2(p.m,x,y)
+    k := size_hint*p.painter.k/(640*max(p.unit_size,1e-8))
+    signed_term: f32 = -1 if p.m.a*p.m.d < p.m.b*p.m.c else 1
+    mat := Affine2{p.m.a*k,p.m.b*k,p.m.c*k*signed_term,p.m.d*k*signed_term,q.x,q.y}
+    s := begin2(p)
+    s.m = mat
+    total := Box{}
+    for j,part_id in f.pieces:
+        for c in part_id.subparts:
+            for i in c.start_value..c.end_value:
+                r := part_id.pts[i]
+                line_to2(s,r.x-f.center.x,r.y-f.center.y,i == c.start_value)
+            if c.closed_path:
+                close_path(s)
+        if j+1 == f.pieces.len or f.inks[j] != f.inks[j+1]:
+            style := e
+            if f.inks[j] != 0:
+                style.background = Paint2{color=f.inks[j]}
+            total = union_box(total,paint2(p,s,style))
+            s = begin2(p)
+            s.m = mat
+    return total

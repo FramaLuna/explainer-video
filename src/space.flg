@@ -1,0 +1,646 @@
+# Depth-tested meshes and lines with four samples per pixel in a bounded viewport.
+use math
+
+SURFACE = 0
+CURVE = 1
+BALL = 2
+VECTOR = 3
+CUBE = 4
+TORUS = 5
+PATH3 = 6
+POINTS = 7
+CONE = 8
+
+SIDE_COUNT = 44 # Cells per side of a surface.
+
+type ProjectedVertex: # Screen y counts samples. Larger w means closer to the camera.
+    x: f32
+    y: f32
+    w: f32
+    r: f32
+    g: f32
+    b: f32
+
+type V3:
+    x: f64
+    y: f64
+    z: f64
+
+type View:
+    p: Plot
+    cx: f64
+    cy: f64
+    s: f64 # Pixels per unit.
+    sa: f64
+    ca: f64
+    sine_step: f64
+    ce: f64
+    k: f64 # Plot values to world coordinates.
+    kz: f64
+    layer: i64 # Zero for opaque geometry, otherwise one transparent piece.
+    zone: Box # Canvas coordinates.
+    thick: f32 # Pixels per 1080p unit.
+
+FAR = 7.0
+
+func view_of(e: *SceneGraph, p: *Painter, f: i64, s: State) -> View:
+    g := ptr(e.figures[f])
+    q := e.plots[g.plot]
+    v := View{p = q}
+    v.cx = f64(px(p, (q.x0 + q.x1) / 2.0))
+    v.cy = f64(py(p, (q.y0 + q.y1) / 2.0))
+    v.sa = sin(f64(s[X0]) * 0.017453292519943295)
+    v.ca = cos(f64(s[X0]) * 0.017453292519943295)
+    v.sine_step = sin(f64(s[Y0]) * 0.017453292519943295)
+    v.ce = cos(f64(s[Y0]) * 0.017453292519943295)
+    v.k = 2.0 / max(q.b - q.a, q.d - q.c)
+    height_px := (q.z1 - q.z0) * v.k
+    v.kz = v.k if height_px > 0.7 and height_px < 2.2 else 1.2 / (q.z1 - q.z0) # Adjust for a different range of z values.
+    radius := sqrt((q.b - q.a) * (q.b - q.a) + (q.d - q.c) * (q.d - q.c)) * v.k / 2.0 # Fit from every viewing angle.
+    average := (q.z1 - q.z0) * v.kz / 2.0
+    # Vertical screen bounds across all viewing angles.
+    lower_bound := (average * v.ce + radius * v.sine_step) * FAR / (FAR - radius * v.ce + average * v.sine_step)
+    rises := max((average * v.ce + radius * v.sine_step) * FAR / (FAR + radius * v.ce - average * v.sine_step), (average * v.ce - radius * v.sine_step) * FAR / (FAR - radius * v.ce - average * v.sine_step))
+    labels := 0.0 if g.category == 1 else 0.16
+    target_height := f64(q.y1 - q.y0)
+    enters := min(f64(q.x1 - q.x0) / 2.0 / (radius * FAR / (FAR - radius) + labels), target_height / (lower_bound + rises + 2.0 * labels))
+    v.s = enters * f64(s[SCALE_FACTOR]) * f64(p.k)
+    v.cy = f64(py(p, q.y0)) + (target_height / 2.0 + (rises - lower_bound) / 2.0 * enters) * f64(p.k)
+    v.thick = p.k
+    return v
+
+func world(v: *View, a: V3) -> V3:
+    return V3{(a.x - (v.p.a + v.p.b) / 2.0) * v.k, (a.y - (v.p.c + v.p.d) / 2.0) * v.k, (a.z - (v.p.z0 + v.p.z1) / 2.0) * v.kz}
+
+func project(v: *View, a: V3) -> ProjectedVertex: # From world coordinates.
+    x := a.y * v.ca - a.x * v.sa
+    y := a.z * v.ce - (a.x * v.ca + a.y * v.sa) * v.sine_step
+    z := (a.x * v.ca + a.y * v.sa) * v.ce + a.z * v.sine_step
+    w := 1.0 / (FAR - z)
+    return ProjectedVertex{x = f32(v.cx + x * FAR * w * v.s), y = f32(v.cy - y * FAR * w * v.s), w = f32(w)}
+
+priv func subtract(a: V3, b: V3) -> V3:
+    return V3{a.x - b.x, a.y - b.y, a.z - b.z}
+
+priv func cross_product(a: V3, b: V3) -> V3:
+    return V3{a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}
+
+priv func unit_vector(a: V3) -> V3:
+    l := sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
+    return V3{a.x / l, a.y / l, a.z / l} if l > 1e-12 else V3{0.0, 0.0, 1.0}
+
+priv func illuminate(v: *View, n: V3, color: u32, q: *ProjectedVertex, double_sided: bool = true): # The light follows the camera from the upper left.
+    x := n.y * v.ca - n.x * v.sa
+    y := n.z * v.ce - (n.x * v.ca + n.y * v.sa) * v.sine_step
+    z := (n.x * v.ca + n.y * v.sa) * v.ce + n.z * v.sine_step
+    if double_sided and z < 0.0:
+        x = -x
+        y = -y
+        z = -z
+    d := -0.40 * x + 0.60 * y + 0.69 * z
+    light := f32(0.42 + 0.62 * max(d, 0.0))
+    h := max(-0.22 * x + 0.33 * y + 0.92 * z, 0.0)
+    h *= h
+    h *= h
+    h *= h
+    h *= h
+    glow := f32(38.0 * h)
+    q.r = min(f32(i32((color >> 16) and 255)) * light + glow, 255.0)
+    q.g = min(f32(i32((color >> 8) and 255)) * light + glow, 255.0)
+    q.b = min(f32(i32(color and 255)) * light + glow, 255.0)
+
+SAMPLE_OFFSETS: array[f32, 4] = [0.375, 0.875, 0.125, 0.625] # Each sample lies in a different column.
+FIXED_OFFSETS: array[i64, 4] = [24576, 57344, 8192, 40960]
+
+func triangle3(p: *Painter, v: *View, a: ProjectedVertex, b: ProjectedVertex, c: ProjectedVertex):
+    q := a
+    r := b
+    s := c
+    if r.y < q.y:
+        q, r = r, q
+    if s.y < q.y:
+        q, s = s, q
+    if s.y < r.y:
+        r, s = s, r
+    det := (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)
+    if abs(det) < 1e-6:
+        return
+    dw := ((b.w - a.w) * (c.y - a.y) - (c.w - a.w) * (b.y - a.y)) / det # Horizontal and vertical increments per pixel.
+    ew := ((c.w - a.w) * (b.x - a.x) - (b.w - a.w) * (c.x - a.x)) / det
+    dr := ((b.r - a.r) * (c.y - a.y) - (c.r - a.r) * (b.y - a.y)) / det
+    er := ((c.r - a.r) * (b.x - a.x) - (b.r - a.r) * (c.x - a.x)) / det
+    dg := ((b.g - a.g) * (c.y - a.y) - (c.g - a.g) * (b.y - a.y)) / det
+    eg := ((c.g - a.g) * (b.x - a.x) - (b.g - a.g) * (c.x - a.x)) / det
+    db := ((b.b - a.b) * (c.y - a.y) - (c.b - a.b) * (b.y - a.y)) / det
+    eb := ((c.b - a.b) * (b.x - a.x) - (b.b - a.b) * (c.x - a.x)) / det
+    z := v.zone
+    width_px := z.x1 - z.x0
+    row_index := max(i64(i32(max(q.y, 0.0) * 4.0 + 0.5)), z.y0 * 4)
+    last_item := min(i64(i32(max(s.y, 0.0) * 4.0 + 0.5)), z.y1 * 4)
+    deep := ptr(p.deep[v.layer][0]) as *byte
+    ink := ptr(p.ink[v.layer][0]) as *byte
+    plot := dr == 0.0 and dg == 0.0 and db == 0.0 and er == 0.0 and eg == 0.0 and eb == 0.0
+    color := 0xff000000 or u32(i32(a.r)) << 16 or u32(i32(a.g)) << 8 or u32(i32(a.b))
+    if row_index >= last_item:
+        return
+    # Use 16-bit fixed point for edges and colors so each row takes a few additions.
+    y0 := (f32(i32(row_index)) + 0.5) * 0.25
+    long_side := (s.x - q.x) / (s.y - q.y)
+    upper_y := (r.x - q.x) / (r.y - q.y) if r.y > q.y else 0.0
+    lower_y := (s.x - r.x) / (s.y - r.y) if s.y > r.y else 0.0
+    split_at := i64(i32(r.y * 4.0 + 0.5)) # First row of the lower half.
+    long_x := i64((q.x + long_side * (y0 - q.y)) * 65536.0)
+    long_delta := i64(long_side * 16384.0)
+    short_x := i64((q.x + upper_y * (y0 - q.y)) * 65536.0)
+    short_delta := i64(upper_y * 16384.0)
+    if row_index >= split_at:
+        short_x = i64((r.x + lower_y * (y0 - r.y)) * 65536.0)
+        short_delta = i64(lower_y * 16384.0)
+    pr := i64(dr * 65536.0)
+    pg := i64(dg * 65536.0)
+    pb := i64(db * 65536.0)
+    er_ := i64(er * 16384.0)
+    eg_ := i64(eg * 16384.0)
+    eb_ := i64(eb * 16384.0)
+    fr := i64((a.r - dr * a.x + er * (y0 - a.y)) * 65536.0) + pr * 2
+    fg := i64((a.g - dg * a.x + eg * (y0 - a.y)) * 65536.0) + pg * 2
+    fb := i64((a.b - db * a.x + eb * (y0 - a.y)) * 65536.0) + pb * 2
+    fw := a.w - dw * a.x + ew * (y0 - a.y)
+    dfw := ew * 0.25
+    base := simd[f32, 4](0.0)
+    base = [0.0, dw, 2.0 * dw, 3.0 * dw]
+    full_rect := simd[u32, 4](color)
+    lhs := z.x0
+    right_edge := z.x1
+    for j in row_index..last_item:
+        if j == split_at and j > row_index:
+            y := (f32(i32(j)) + 0.5) * 0.25
+            short_x = i64((r.x + lower_y * (y - r.y)) * 65536.0)
+            short_delta = i64(lower_y * 16384.0)
+        execute := FIXED_OFFSETS[j and 3]
+        xa := long_x - execute
+        xb := short_x - execute
+        long_x += long_delta
+        short_x += short_delta
+        if xa > xb:
+            other := xa
+            xa = xb
+            xb = other
+        i0 := (xa + 65535) >> 16
+        i1 := (xb + 65535) >> 16
+        if i0 < lhs:
+            i0 = lhs
+        if i1 > right_edge:
+            i1 = right_edge
+        if i0 < i1:
+            w := fw + dw * (f32(i32(i0)) + SAMPLE_OFFSETS[j and 3])
+            offset_at := ((j - z.y0 * 4) * width_px + i0 - z.x0) * 4
+            h := deep + offset_at
+            t := ink + offset_at
+            cr := fr + pr * i0
+            cg := fg + pg * i0
+            cb := fb + pb * i0
+            i := i0
+            while i < i1: # Share one color across four neighboring samples.
+                if not plot:
+                    color = 0xff000000 or octet(cr) << 16 or octet(cg) << 8 or octet(cb)
+                    full_rect = simd[u32, 4](color)
+                    cr += pr * 4
+                    cg += pg * 4
+                    cb += pb * 4
+                if i + 4 <= i1:
+                    hh := h as *simd[f32, 4]
+                    tt := t as *simd[u32, 4]
+                    ww := base + w
+                    old_value := hh.*
+                    wins := ww > old_value
+                    hh.* = select(wins, ww, old_value)
+                    tt.* = select(wins, full_rect, tt.*)
+                else:
+                    for k in 0..i1 - i:
+                        u := w + dw * f32(i32(k))
+                        if u > f32_at(h, k).*:
+                            f32_at(h, k).* = u
+                            u32_at(t, k).* = color
+                w += dw * 4.0
+                h += 16
+                t += 16
+                i += 4
+        fr += er_
+        fg += eg_
+        fb += eb_
+        fw += dfw
+
+inline func octet(c: i64) -> u32:
+    v := c >> 16
+    if v < 0:
+        v = 0
+    if v > 255:
+        v = 255
+    return u32(v)
+
+priv func shade(q: *ProjectedVertex, color: u32):
+    q.r = f32(i32((color >> 16) and 255))
+    q.g = f32(i32((color >> 8) and 255))
+    q.b = f32(i32(color and 255))
+
+func line3(p: *Painter, v: *View, a: ProjectedVertex, b: ProjectedVertex, width_px: f32, color: u32, near_clip: f32 = 1.004): # Bias toward the camera to keep lines visible on their surface.
+    dx := b.x - a.x
+    dy := b.y - a.y
+    extent := sqrt(dx * dx + dy * dy)
+    if extent < 1e-4:
+        return
+    m := width_px * v.thick / 2.0
+    nx := -dy / extent * m
+    ny := dx / extent * m
+    ex := dx / extent * m * 0.5
+    ey := dy / extent * m * 0.5
+    q := [a, a, b, b]
+    q[0].x += nx - ex
+    q[0].y += ny - ey
+    q[1].x -= nx + ex
+    q[1].y -= ny + ey
+    q[2].x -= nx - ex
+    q[2].y -= ny - ey
+    q[3].x += nx + ex
+    q[3].y += ny + ey
+    for k in 0..4:
+        q[k].w *= near_clip
+        shade(q[k], color)
+    triangle3(p, v, q[0], q[1], q[2])
+    triangle3(p, v, q[0], q[2], q[3])
+
+func mesh(p: *Painter, v: *View, n: i64, m: i64, split_here: bool = false): # Grid of (n+1) by (m+1) vertices. Clip to [z0,z1] when requested.
+    for j in 0..m:
+        for i in 0..n:
+            k := j * (n + 1) + i
+            for t in [[k, k + 1, k + n + 2], [k, k + n + 2, k + n + 1]]:
+                if split_here and (outside(p, v, t[0]) or outside(p, v, t[1]) or outside(p, v, t[2])):
+                    clipped_triangle(p, v, t)
+                else:
+                    triangle3(p, v, p.vertices[t[0]], p.vertices[t[1]], p.vertices[t[2]])
+
+priv func outside(p: *Painter, v: *View, k: i64) -> bool:
+    return p.heights[k] < v.p.z0 or p.heights[k] > v.p.z1
+
+priv func clipped_triangle(p: *Painter, v: *View, t: array[i64, 3]):
+    q: array[ProjectedVertex, 8]
+    h: array[f64, 8]
+    n := 3
+    for j in 0..3:
+        q[j] = p.vertices[t[j]]
+        h[j] = p.heights[t[j]]
+    for side_len in 0..2:
+        r: array[ProjectedVertex, 8]
+        g: array[f64, 8]
+        m := 0
+        for j in 0..n:
+            i := (j + 1) % n
+            a := v.p.z1 - h[j] if side_len == 0 else h[j] - v.p.z0
+            b := v.p.z1 - h[i] if side_len == 0 else h[i] - v.p.z0
+            if a >= 0.0:
+                r[m] = q[j]
+                g[m] = h[j]
+                m += 1
+            if (a >= 0.0) != (b >= 0.0):
+                u := f32(a / (a - b))
+                x := q[j]
+                y := q[i]
+                r[m] = ProjectedVertex{x.x + (y.x - x.x) * u, x.y + (y.y - x.y) * u, x.w + (y.w - x.w) * u, x.r + (y.r - x.r) * u, x.g + (y.g - x.g) * u, x.b + (y.b - x.b) * u}
+                g[m] = v.p.z1 if side_len == 0 else v.p.z0
+                m += 1
+        q = r
+        h = g
+        n = m
+        if n < 3:
+            return
+    for j in 1..n - 1:
+        triangle3(p, v, q[0], q[j], q[j + 1])
+
+func sphere(p: *Painter, v: *View, c: V3, r: f64, color: u32):
+    clear(p.vertices)
+    for j in 0..=14:
+        for i in 0..=22:
+            a := 6.283185307179586 * f64(i) / 22.0
+            b := 3.141592653589793 * f64(j) / 14.0
+            n := V3{sin(b) * cos(a), sin(b) * sin(a), cos(b)}
+            q := project(v, V3{c.x + n.x * r, c.y + n.y * r, c.z + n.z * r})
+            illuminate(v, n, color, ptr(q), false)
+            append(p.vertices, q)
+    mesh(p, v, 22, 14)
+
+func location_of(e: *SceneGraph, f: i64, t: f64) -> (f64, f64, f64): # A ball can be free, on a surface or following a path.
+    g := ptr(e.figures[f])
+    s := state_at(e, f, t)
+    if g.ref[2] >= 0:
+        c := g.ref[2]
+        x, y := path_step(e, c, t, f64(s[PROGRESS]))
+        return x, y, elevation(e, e.figures[c].ref[1], t, x, y)
+    x := f64(s[X0])
+    y := f64(s[Y0])
+    return x, y, elevation(e, g.ref[1], t, x, y) if g.ref[1] >= 0 else f64(s[X1])
+
+func path_step(e: *SceneGraph, f: i64, t: f64, part_id: f64) -> (f64, f64): # Follow the steepest descent.
+    g := ptr(e.figures[f])
+    x := f64(g.box.x0)
+    y := f64(g.box.y0)
+    n := f64(g.box.x1) * part_id
+    k := 0.0
+    while k < n:
+        gx := (elevation(e, g.ref[1], t, x + 1e-4, y) - elevation(e, g.ref[1], t, x - 1e-4, y)) / 2e-4
+        gy := (elevation(e, g.ref[1], t, x, y + 1e-4) - elevation(e, g.ref[1], t, x, y - 1e-4)) / 2e-4
+        amount := f64(g.box.y1) * min(n - k, 1.0)
+        x -= gx * amount
+        y -= gy * amount
+        k += 1.0
+    return x, y
+
+priv func above(e: *SceneGraph, v: *View, f: i64, t: f64, x: f64, y: f64, height_px: f64) -> V3: # Distance above the surface in world units.
+    gx := (elevation(e, f, t, x + 1e-4, y) - elevation(e, f, t, x - 1e-4, y)) / 2e-4 * v.kz / v.k
+    gy := (elevation(e, f, t, x, y + 1e-4) - elevation(e, f, t, x, y - 1e-4)) / 2e-4 * v.kz / v.k
+    n := unit_vector(V3{-gx, -gy, 1.0})
+    c := world(v, V3{x, y, elevation(e, f, t, x, y)})
+    return V3{c.x + n.x * height_px, c.y + n.y * height_px, c.z + n.z * height_px}
+
+priv func height_color(u: f64, color: u32) -> u32:
+    if color != 0:
+        return blend_colors(blend_colors(0xff121116, color, 0.55), color, f32(u))
+    return blend_colors(MEMORY, CACHE, f32(u * 2.0)) if u < 0.5 else blend_colors(CACHE, DATA, f32(u * 2.0 - 1.0))
+
+func paint_body(p: *Painter, e: *SceneGraph, v: *View, f: i64, t: f64):
+    g := ptr(e.figures[f])
+    s := state_at(e, f, t)
+    switch g.category:
+    case SURFACE:
+        clear(p.vertices)
+        clear(p.heights)
+        margin := v.p.z1 - v.p.z0
+        heights: array[f64, 2209] # (SIDE_COUNT + 3) squared includes a border for normals.
+        n := SIDE_COUNT + 3
+        dx := (v.p.b - v.p.a) / f64(SIDE_COUNT)
+        dy := (v.p.d - v.p.c) / f64(SIDE_COUNT)
+        m := f64(s[BLEND])
+        for j in 0..n:
+            for i in 0..n:
+                x := v.p.a + dx * f64(i - 1)
+                y := v.p.c + dy * f64(j - 1)
+                z := blended(e, g, m, x, y)
+                ground := clamp(0.0, v.p.z0, v.p.z1)
+                z = ground + (z - ground) * f64(s[PROGRESS])
+                z = clamp(z, v.p.z0 - margin, v.p.z1 + margin) if z == z else v.p.z1 + margin
+                if i >= 1 and i < n - 1 and j >= 1 and j < n - 1:
+                    append(p.heights, z)
+                heights[j * n + i] = z
+        for j in 1..n - 1:
+            for i in 1..n - 1:
+                z := heights[j * n + i]
+                q := project(v, world(v, V3{v.p.a + dx * f64(i - 1), v.p.c + dy * f64(j - 1), z}))
+                normal := unit_vector(V3{-(heights[j * n + i + 1] - heights[j * n + i - 1]) * v.kz / (2.0 * dx * v.k), -(heights[(j + 1) * n + i] - heights[(j - 1) * n + i]) * v.kz / (2.0 * dy * v.k), 1.0})
+                illuminate(v, normal, height_color(clamp((z - v.p.z0) / (v.p.z1 - v.p.z0), 0.0, 1.0), g.color), ptr(q))
+                append(p.vertices, q)
+        mesh(p, v, SIDE_COUNT, SIDE_COUNT, true)
+        for k in 0..=SIDE_COUNT / 4:
+            for i in 0..SIDE_COUNT:
+                for a in [k * 4 * (SIDE_COUNT + 1) + i, i * (SIDE_COUNT + 1) + k * 4]:
+                    b := a + 1 if a == k * 4 * (SIDE_COUNT + 1) + i else a + SIDE_COUNT + 1
+                    if outside(p, v, a) or outside(p, v, b):
+                        continue
+                    u := p.vertices[a]
+                    w := p.vertices[b]
+                    color := blend_colors(0xff000000 or u32(i32(u.r)) << 16 or u32(i32(u.g)) << 8 or u32(i32(u.b)), 0xffffffff, 0.22)
+                    line3(p, v, u, w, 1.5, color, 1.0015)
+    case CURVE:
+        a := f64(g.box.x0)
+        b := f64(g.box.y0)
+        n := 240
+        prior_value := ProjectedVertex{}
+        for k in 0..=i64(f64(n) * f64(s[PROGRESS])):
+            u := a + (b - a) * f64(k) / f64(n)
+            q := project(v, world(v, V3{evaluate(e.expressions[g.expressions[0]], u), evaluate(e.expressions[g.expressions[1]], u), evaluate(e.expressions[g.expressions[2]], u)}))
+            if k > 0:
+                line3(p, v, prior_value, q, 6.0, g.color)
+            prior_value = q
+    case PATH3:
+        prior_value := ProjectedVertex{}
+        step_list := i64(g.box.x1)
+        for k in 0..=step_list:
+            u := min(f64(k) / f64(step_list), f64(s[PROGRESS]))
+            x, y := path_step(e, f, t, u)
+            q := project(v, above(e, v, g.ref[1], t, x, y, 0.03))
+            if k > 0:
+                line3(p, v, prior_value, q, 6.0, g.color, 1.001)
+            prior_value = q
+            if u >= f64(s[PROGRESS]):
+                break
+    case BALL:
+        x, y, z := location_of(e, f, t)
+        r := f64(s[Y1]) * f64(s[SCALE_FACTOR])
+        c := world(v, V3{x, y, z})
+        if g.ref[1] >= 0 or g.ref[2] >= 0:
+            c = above(e, v, g.ref[1] if g.ref[1] >= 0 else e.figures[g.ref[2]].ref[1], t, x, y, r)
+        sphere(p, v, c, r, g.color)
+    case VECTOR:
+        a := world(v, V3{f64(g.box.x0), f64(g.box.y0), f64(g.box.x1)})
+        b := world(v, V3{f64(s[X0]), f64(s[Y0]), f64(s[X1])})
+        b = V3{a.x + (b.x - a.x) * f64(s[PROGRESS]), a.y + (b.y - a.y) * f64(s[PROGRESS]), a.z + (b.z - a.z) * f64(s[PROGRESS])}
+        d := subtract(b, a)
+        extent := sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+        if extent < 0.01:
+            return
+        d = unit_vector(d)
+        tip := min(0.16, extent * 0.5)
+        c := V3{b.x - d.x * tip, b.y - d.y * tip, b.z - d.z * tip}
+        pipe_handle(p, v, a, c, 0.018, 0.018, g.color)
+        pipe_handle(p, v, c, b, 0.055, 0.0, g.color)
+    case CUBE, TORUS, CONE:
+        c := world(v, V3{f64(s[X0]), f64(s[Y0]), f64(s[X1])})
+        r := f64(s[Y1]) * v.k * f64(s[SCALE_FACTOR])
+        if g.category == CONE:
+            pipe_handle(p, v, V3{c.x, c.y, c.z - r}, V3{c.x, c.y, c.z + r}, r, 0.0, g.color)
+            return
+        if g.category == TORUS:
+            clear(p.vertices)
+            for j in 0..=20:
+                for i in 0..=48:
+                    a := 6.283185307179586 * f64(i) / 48.0
+                    b := 6.283185307179586 * f64(j) / 20.0
+                    normal := V3{cos(b) * cos(a), cos(b) * sin(a), sin(b)}
+                    q := project(v, V3{c.x + r * (cos(a) + 0.36 * normal.x), c.y + r * (sin(a) + 0.36 * normal.y), c.z + r * 0.36 * normal.z})
+                    illuminate(v, normal, g.color, ptr(q), false)
+                    append(p.vertices, q)
+            mesh(p, v, 48, 20)
+            return
+        for face in 0..6:
+            axis_name := face / 2
+            side_len := 1.0 if face % 2 == 0 else -1.0
+            q: array[ProjectedVertex, 4]
+            for k in 0..4:
+                u := -1.0 if k == 0 or k == 3 else 1.0
+                w := -1.0 if k < 2 else 1.0
+                d := V3{side_len, u, w} if axis_name == 0 else V3{u, side_len, w} if axis_name == 1 else V3{u, w, side_len}
+                q[k] = project(v, V3{c.x + d.x * r, c.y + d.y * r, c.z + d.z * r})
+                illuminate(v, V3{side_len, 0.0, 0.0} if axis_name == 0 else V3{0.0, side_len, 0.0} if axis_name == 1 else V3{0.0, 0.0, side_len}, g.color, ptr(q[k]), false)
+            triangle3(p, v, q[0], q[1], q[2])
+            triangle3(p, v, q[0], q[2], q[3])
+            for k in 0..4:
+                line3(p, v, q[k], q[(k + 1) % 4], 2.0, blend_colors(g.color, 0xffffffff, 0.35), 1.002)
+    case:
+        pass
+
+priv func pipe_handle(p: *Painter, v: *View, a: V3, b: V3, ra: f64, rb: f64, color: u32): # Cylinder or cone between two points.
+    d := unit_vector(subtract(b, a))
+    u := unit_vector(cross_product(d, V3{0.0, 0.0, 1.0} if abs(d.z) < 0.9 else V3{1.0, 0.0, 0.0}))
+    w := cross_product(d, u)
+    clear(p.vertices)
+    for j in 0..2:
+        c := a if j == 0 else b
+        r := ra if j == 0 else rb
+        for i in 0..=16:
+            t := 6.283185307179586 * f64(i) / 16.0
+            n := V3{u.x * cos(t) + w.x * sin(t), u.y * cos(t) + w.y * sin(t), u.z * cos(t) + w.z * sin(t)}
+            q := project(v, V3{c.x + n.x * r, c.y + n.y * r, c.z + n.z * r})
+            illuminate(v, n, color, ptr(q), false)
+            append(p.vertices, q)
+    mesh(p, v, 16, 1)
+    if ra > rb: # Base of the cone.
+        center := project(v, a)
+        illuminate(v, V3{-d.x, -d.y, -d.z}, color, ptr(center), false)
+        for i in 0..16:
+            q := p.vertices[i]
+            r := p.vertices[i + 1]
+            illuminate(v, V3{-d.x, -d.y, -d.z}, color, ptr(q), false)
+            illuminate(v, V3{-d.x, -d.y, -d.z}, color, ptr(r), false)
+            triangle3(p, v, center, q, r)
+
+func paint_space(p: *Painter, e: *SceneGraph, f: i64, s: State, t: f64) -> Box:
+    g := ptr(e.figures[f])
+    l := p.canvas
+    v := view_of(e, p, f, s)
+    q := v.p
+    # Project the box corners and allow room for protrusions.
+    x0 := 1e9
+    y0 := 1e9
+    x1 := -1e9
+    y1 := -1e9
+    for k in 0..8:
+        c := project(v, world(v, V3{q.a if (k and 1) == 0 else q.b, q.c if (k and 2) == 0 else q.d, q.z0 if (k and 4) == 0 else q.z1}))
+        x0 = min(x0, f64(c.x))
+        y0 = min(y0, f64(c.y))
+        x1 = max(x1, f64(c.x))
+        y1 = max(y1, f64(c.y))
+    spacing := 0.18 * v.s
+    v.zone = Box{clamp(i64(x0 - spacing), 0, l.w), clamp(i64(y0 - spacing), 0, l.h), clamp(i64(x1 + spacing), 0, l.w), clamp(i64(y1 + spacing), 0, l.h)}
+    if empty(v.zone):
+        return Box{}
+    width_px := v.zone.x1 - v.zone.x0
+    height_px := v.zone.y1 - v.zone.y0
+    for c in 0..2:
+        while p.deep[c].len < width_px * height_px * 4:
+            append(p.deep[c], 0.0)
+            append(p.ink[c], 0)
+    _ = memset(ptr(p.deep[0][0]) as *byte, 0, width_px * height_px * 16)
+    for y in 0..height_px:
+        for j in 0..4:
+            _ = memcpy(ptr(p.ink[0][(y * 4 + j) * width_px]) as *byte, ptr(l.surface_pixels[(v.zone.y0 + y) * l.w + v.zone.x0]) as *byte, width_px * 4)
+    if g.category == 0: # Include ground and axes.
+        for axis_name in 0..2:
+            start_value := q.a if axis_name == 0 else q.c
+            end_value := q.b if axis_name == 0 else q.d
+            increment := nice_step((end_value - start_value) / 8.0)
+            u := ceil(start_value / increment - 1e-9) * increment
+            while u <= end_value + 1e-9:
+                a := V3{u, q.c, q.z0} if axis_name == 0 else V3{q.a, u, q.z0}
+                b := V3{u, q.d, q.z0} if axis_name == 0 else V3{q.b, u, q.z0}
+                line3(p, v, project(v, world(v, a)), project(v, world(v, b)), 1.6, BORDER, 1.0)
+                u += increment
+        o := V3{q.a, q.c, q.z0}
+        for b in [V3{q.b, q.c, q.z0}, V3{q.a, q.d, q.z0}, V3{q.a, q.c, q.z1}]:
+            line3(p, v, project(v, world(v, o)), project(v, world(v, b)), 3.0, DIM, 1.0005)
+    for iteration in 0..2: # Draw opaque geometry first, then each transparent piece separately.
+        for h in f + 1..e.figures.len:
+            if not e.figures[h].shape is Body or e.figures[h].ref[0] != f:
+                continue
+            opacity := state_at(e, h, t)[ALPHA]
+            if opacity <= 0.002 or (opacity >= 0.995) != (iteration == 0):
+                continue
+            v.layer = iteration
+            if iteration == 0:
+                paint_body(p, e, v, h, t)
+                continue
+            _ = memset(ptr(p.deep[1][0]) as *byte, 0, width_px * height_px * 16)
+            paint_body(p, e, v, h, t)
+            m := u32(i32(opacity * 256.0 + 0.5))
+            cap := opacity > 0.5 # Nearly opaque geometry writes depth.
+            h0 := ptr(p.deep[0][0]) as *byte
+            h1 := ptr(p.deep[1][0]) as *byte
+            t0 := ptr(p.ink[0][0]) as *byte
+            t1 := ptr(p.ink[1][0]) as *byte
+            k := 0
+            while k < width_px * height_px * 16: # Four samples at a time.
+                new_value := ((h1 + k) as *simd[f32, 4]).*
+                previous_value := ((h0 + k) as *simd[f32, 4]).*
+                wins := new_value > previous_value
+                if any(wins):
+                    c := ((t1 + k) as *simd[u32, 4]).*
+                    d := ((t0 + k) as *simd[u32, 4]).*
+                    rb := (((c and 0xff00ff) * m + (d and 0xff00ff) * (256 - m) + 0x800080) >> 8) and 0xff00ff
+                    gg := (((c >> 8) and 0xff) * m + ((d >> 8) and 0xff) * (256 - m) + 0x80) and 0xff00
+                    ((t0 + k) as *simd[u32, 4]).* = select(wins, rb or gg or 0xff000000, d)
+                    if cap:
+                        ((h0 + k) as *simd[f32, 4]).* = select(wins, new_value, previous_value)
+                k += 16
+    all_items := u32(i32(s[ALPHA] * 256.0 + 0.5))
+    for y in 0..height_px: # Average all four samples.
+        a := ptr(p.ink[0][y * 4 * width_px]) as *byte
+        d := ptr(l.surface_pixels[(v.zone.y0 + y) * l.w + v.zone.x0]) as *byte
+        x := 0
+        while x < width_px:
+            q0 := (a + x * 4) as *simd[u32, 4]
+            q1 := (a + (x + width_px) * 4) as *simd[u32, 4]
+            q2 := (a + (x + width_px * 2) * 4) as *simd[u32, 4]
+            q3 := (a + (x + width_px * 3) * 4) as *simd[u32, 4]
+            if x + 4 <= width_px and all_items >= 256:
+                m0 := q0.*
+                m1 := q1.*
+                m2 := q2.*
+                m3 := q3.*
+                rb := (((m0 and 0xff00ff) + (m1 and 0xff00ff) + (m2 and 0xff00ff) + (m3 and 0xff00ff) + 0x20002) >> 2) and 0xff00ff
+                gg := (((m0 >> 8) and 0xff) + ((m1 >> 8) and 0xff) + ((m2 >> 8) and 0xff) + ((m3 >> 8) and 0xff) + 2) >> 2
+                ((d + x * 4) as *simd[u32, 4]).* = rb or (gg << 8) or 0xff000000
+                x += 4
+                continue
+            n0 := u32_at(a, x).*
+            n1 := u32_at(a, x + width_px).*
+            n2 := u32_at(a, x + width_px * 2).*
+            n3 := u32_at(a, x + width_px * 3).*
+            rb := (((n0 and 0xff00ff) + (n1 and 0xff00ff) + (n2 and 0xff00ff) + (n3 and 0xff00ff) + 0x20002) >> 2) and 0xff00ff
+            gg := ((((n0 >> 8) and 0xff) + ((n1 >> 8) and 0xff) + ((n2 >> 8) and 0xff) + ((n3 >> 8) and 0xff) + 2) >> 2) and 0xff
+            u32_at(d, x).* = blend_factor(u32_at(d, x).*, rb or (gg << 8) or 0xff000000, all_items)
+            x += 1
+    touched := v.zone
+    if g.category == 0:
+        for k in 0..3: # Axis labels and endpoints.
+            identifier := "x" if k == 0 else "y" if k == 1 else "z"
+            for j in 0..3:
+                u := 1.12 if j == 2 else f64(j)
+                w := V3{q.a + (q.b - q.a) * u, q.c, q.z0} if k == 0 else V3{q.a, q.c + (q.d - q.c) * u, q.z0} if k == 1 else V3{q.a, q.c, q.z0 + (q.z1 - q.z0) * u}
+                if k < 2 and j < 2: # Beside the line.
+                    w = V3{w.x, q.c - (q.d - q.c) * 0.07, q.z0} if k == 0 else V3{q.a - (q.b - q.a) * 0.07, w.y, q.z0}
+                elif k == 2 and j == 0:
+                    continue
+                if k == 1 and j == 0: # The x label already occupies that corner.
+                    continue
+                c := project(v, world(v, w))
+                screen_x := i64(c.x)
+                screen_y := i64(c.y)
+                if screen_x >= v.zone.x0 and screen_x < v.zone.x1 and screen_y >= v.zone.y0 and screen_y < v.zone.y1 and p.deep[0][((screen_y - v.zone.y0) * 4 + 1) * width_px + screen_x - v.zone.x0] > c.w * 1.01:
+                    continue # Occluded.
+                content := identifier if j == 2 else parse_number(f32(q.a + (q.b - q.a) * u if k == 0 else q.c + (q.d - q.c) * u if k == 1 else q.z1))
+                run_length: f32 = -22.0 if k == 2 and j == 1 else 0.0
+                touched = union_box(touched, draw_label(p, e, content, c.x + run_length * p.k, c.y + 9.0 * p.k, 28.0 if j == 2 else 22.0, INK if j == 2 else DIM, SANS if j == 2 else MONO, 0.5, s[ALPHA]))
+    return touched
+
+func nice_step(x: f64) -> f64: # Choose 1, 2 or 5 times a power of ten.
+    p := pow(10.0, floor(log10(x)))
+    m := x / p
+    return p if m <= 1.0 else 2.0 * p if m <= 2.0 else 5.0 * p if m <= 5.0 else 10.0 * p

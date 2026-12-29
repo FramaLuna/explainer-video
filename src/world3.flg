@@ -1,0 +1,1324 @@
+# Share one GPU3 between open_gpu and close_gpu. Each worker owns a World3 and a Readback3.
+# Before each frame call clear3 and set camera, transform and appearance.
+# image3 writes pixels to a heap-allocated &list[u32].
+# Overlap submit3 and receive3 using separate readbacks. Receive before reusing
+# a readback or closing the GPU. Call free3 on the world and each readback.
+# One list per frame. Transform coordinates and normals when adding each piece.
+use math
+use fs
+use typeface
+use utf8
+use os
+
+type P3:
+    x: f32
+    y: f32
+    z: f32
+
+type Matrix3:
+    x: P3 = P3{1,0,0}
+    y: P3 = P3{0,1,0}
+    z: P3 = P3{0,0,1}
+    source_pos: P3
+
+type Appearance3:
+    color: u32 = 0xff3b82f6
+    opacity: f32 = 1
+    emit_value: f32
+    polish: f32 = 0.22
+    wireframe: bool
+    width_px: f32 = 3
+    material: f32
+
+type Camera3:
+    rotation: f32 = 30
+    elevation: f32 = 25
+    far_clip: f32 # Zero selects automatic framing.
+    look_at: P3
+    aperture: f32 = 35
+
+type Cube3:
+    center: P3
+    side_len: f32
+    color: u32
+    opacity: f32 = 1
+
+priv type Record3: # Match Record in world3.hlsl.
+    p: P3
+    color: u32
+    n: P3
+    opacity: f32
+    emit_value: f32
+    polish: f32
+    width_px: f32
+    tip: f32
+
+priv type Light3:
+    p: P3
+    power: f32
+    color: P3
+    fill_color: f32
+
+# Checking retains the original samples for label occlusion tests
+# without computing normals, colors or triangles.
+priv type Samples3:
+    point_list: &listview[P3]
+    nx: i64
+    indices: &listview[i64]
+
+type World3:
+    samples3d: &list[Samples3]
+    camera: Camera3
+    stable: bool
+    validate: bool
+    template_data: i64
+    repeated: bool
+    series: array[&list[Record3],9]
+    background: u32
+    fog: f32
+    cut_plane: Cut3
+    transform: Matrix3
+    appearance: Appearance3
+    smaller: P3 = P3{1e30,1e30,1e30}
+    larger: P3 = P3{-1e30,-1e30,-1e30}
+    lights: array[Light3,8]
+    light_count: i64
+    opaque_vertices: &list[Record3]
+    translucent_vertices: &list[Record3]
+    cubes: &list[Record3]
+    translucent_boxes: &list[Record3]
+    opaque_lines: &list[Record3]
+    translucent_lines: &list[Record3]
+
+func world3() -> *World3:
+    m := heap(World3{samples3d=heap([]),opaque_vertices=heap([]), translucent_vertices=heap([]), cubes=heap([]), translucent_boxes=heap([]), opaque_lines=heap([]), translucent_lines=heap([]),
+        series=[heap([]), heap([]), heap([]), heap([]), heap([]), heap([]), heap([]), heap([]), heap([])]})
+    return m
+
+func clear3(m: *World3):
+    m.repeated = false
+    for i in 0..9:
+        clear(m.series[i])
+    clear(m.samples3d)
+    clear(m.opaque_vertices)
+    clear(m.translucent_vertices)
+    clear(m.cubes)
+    clear(m.translucent_boxes)
+    clear(m.opaque_lines)
+    clear(m.translucent_lines)
+    m.background = 0
+    m.fog = 0
+    m.camera = Camera3{}
+    m.transform = Matrix3{}
+    m.appearance = Appearance3{}
+    m.smaller = P3{1e30,1e30,1e30}
+    m.larger = P3{-1e30,-1e30,-1e30}
+    m.light_count = 0
+
+func free3(m: *World3):
+    for i in 0..9:
+        free(m.series[i])
+    free(m.samples3d)
+    free(m.opaque_vertices)
+    free(m.translucent_vertices)
+    free(m.cubes)
+    free(m.translucent_boxes)
+    free(m.opaque_lines)
+    free(m.translucent_lines)
+    free(m)
+
+priv inline func add3(a: P3,b: P3) -> P3:
+    return P3{a.x+b.x,a.y+b.y,a.z+b.z}
+
+priv inline func subtract3(a: P3,b: P3) -> P3:
+    return P3{a.x-b.x,a.y-b.y,a.z-b.z}
+
+priv inline func multiply3(a: P3,k: f32) -> P3:
+    return P3{a.x*k,a.y*k,a.z*k}
+
+priv inline func dot3(a: P3,b: P3) -> f32:
+    return a.x*b.x+a.y*b.y+a.z*b.z
+
+priv inline func cross3(a: P3,b: P3) -> P3:
+    return P3{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}
+
+priv inline func normal3(a: P3) -> P3:
+    return multiply3(a,1.0/sqrt(max(1e-24,dot3(a,a))))
+
+priv inline func direction3(t: Matrix3,p: P3) -> P3:
+    return add3(add3(multiply3(t.x,p.x),multiply3(t.y,p.y)),multiply3(t.z,p.z))
+
+func transform3(t: Matrix3,p: P3) -> P3:
+    return add3(t.source_pos,direction3(t,p))
+
+func translate3(t: Matrix3,p: P3) -> Matrix3:
+    return Matrix3{t.x,t.y,t.z,transform3(t,p)}
+
+func scale3(t: Matrix3,p: P3) -> Matrix3:
+    return Matrix3{multiply3(t.x,p.x),multiply3(t.y,p.y),multiply3(t.z,p.z),t.source_pos}
+
+priv func spin3(p: P3,n: P3,c: f32,s: f32) -> P3:
+    return add3(add3(multiply3(p,c),multiply3(cross3(n,p),s)),multiply3(n,dot3(n,p)*(1.0-c)))
+
+func rotate3(t: Matrix3,degrees: f32,axis_name: P3) -> Matrix3:
+    n := normal3(axis_name)
+    c := cos(degrees*0.01745329252)
+    s := sin(degrees*0.01745329252)
+    return Matrix3{direction3(t,spin3(P3{1,0,0},n,c,s)),direction3(t,spin3(P3{0,1,0},n,c,s)),direction3(t,spin3(P3{0,0,1},n,c,s)),t.source_pos}
+
+priv inline func include3(m: *World3,p: P3):
+    m.smaller = P3{min(m.smaller.x,p.x),min(m.smaller.y,p.y),min(m.smaller.z,p.z)}
+    m.larger = P3{max(m.larger.x,p.x),max(m.larger.y,p.y),max(m.larger.z,p.z)}
+
+priv func record3(m: *World3,p: P3,n: P3,color: u32) -> Record3:
+    t := m.transform
+    q := transform3(t,p)
+    include3(m,q)
+    # Cofactors handle nonuniform scaling too.
+    v := direction3(Matrix3{x=cross3(t.y,t.z),y=cross3(t.z,t.x),z=cross3(t.x,t.y)},n)
+    a := m.appearance
+    return Record3{p=q,color=color,n=normal3(v),opacity=a.opacity,emit_value=a.emit_value,polish=a.polish,width_px=a.material}
+
+priv func face3(m: *World3,a: Record3,b: Record3,c: Record3):
+    if a.opacity >= 1.0:
+        append(m.opaque_vertices,a)
+        append(m.opaque_vertices,b)
+        append(m.opaque_vertices,c)
+    elif a.opacity > 0.0:
+        append(m.translucent_vertices,a)
+        append(m.translucent_vertices,b)
+        append(m.translucent_vertices,c)
+
+priv func dash3(m: *World3,p: P3,q: P3,width_px: f32,tip: f32):
+    include3(m,p)
+    include3(m,q)
+    if m.validate:
+        return
+    a := m.appearance
+    d := Record3{p,a.color,q,a.opacity,a.emit_value,0,width_px,tip}
+    if a.opacity >= 1.0:
+        append(m.opaque_lines,d)
+    elif a.opacity > 0.0:
+        append(m.translucent_lines,d)
+
+func line3(m: *World3,p: P3,q: P3,width_px: f32 = 3):
+    dash3(m,transform3(m.transform,p),transform3(m.transform,q),width_px,0)
+
+func arrow3(m: *World3,p: P3,q: P3,width_px: f32 = 6):
+    a := transform3(m.transform,p)
+    b := transform3(m.transform,q)
+    dash3(m,a,b,width_px,1)
+    dash3(m,a,b,width_px,2)
+
+func lamp3(m: *World3,p: P3,color: u32,power: f32 = 4):
+    if m.light_count < 8:
+        rgb := P3{f32((color >> 16) and 255),f32((color >> 8) and 255),f32(color and 255)}
+        m.lights[m.light_count] = Light3{p=transform3(m.transform,p),power=power,color=multiply3(rgb,1.0/255.0)}
+        m.light_count += 1
+
+func box3(m: *World3,p: P3,size_hint: P3):
+    r := multiply3(size_hint,0.5)
+    t := m.transform
+    if m.validate and (m.appearance.wireframe or m.cut_plane.axis_name != 0 or r.z == 0 or t.x.y != 0 or t.x.z != 0 or t.y.x != 0 or t.y.z != 0 or t.z.x != 0 or t.z.y != 0):
+        for i in 0..8:
+            include3(m,transform3(t,add3(p,P3{r.x if (i and 1)==0 else -r.x,r.y if (i and 2)==0 else -r.y,r.z if (i and 4)==0 else -r.z})))
+        return
+    if m.appearance.wireframe:
+        for i in 0..8:
+            a := P3{r.x if (i and 1) == 0 else -r.x,r.y if (i and 2) == 0 else -r.y,r.z if (i and 4) == 0 else -r.z}
+            for j in 0..3:
+                if (i and (1 << j)) == 0 and (j < 2 or r.z != 0.0) and (r.z != 0.0 or i < 4):
+                    b := P3{-a.x if j == 0 else a.x,-a.y if j == 1 else a.y,-a.z if j == 2 else a.z}
+                    line3(m,add3(p,a),add3(p,b),m.appearance.width_px)
+        return
+    # Store each axis-aligned box in one record and generate faces on the GPU.
+    if m.cut_plane.axis_name == 0 and t.x.y == 0.0 and t.x.z == 0.0 and t.y.x == 0.0 and t.y.z == 0.0 and t.z.x == 0.0 and t.z.y == 0.0 and r.z != 0.0:
+        q := transform3(t,p)
+        h := direction3(t,r)
+        include3(m,subtract3(q,h))
+        include3(m,add3(q,h))
+        a := m.appearance
+        d := Record3{p=q,color=a.color,n=h,opacity=a.opacity,emit_value=a.emit_value,polish=a.polish,width_px=a.material}
+        if a.opacity >= 1.0:
+            append(m.cubes,d)
+        elif a.opacity > 0.0:
+            append(m.translucent_boxes,d)
+        return
+    for j in 0..6:
+        if r.z == 0.0 and j != 4:
+            continue
+        s: f32 = 1.0 if j%2 == 0 else -1.0
+        v: array[Record3,4]
+        for i in 0..4:
+            x: f32 = -1.0 if i == 0 or i == 3 else 1.0
+            y: f32 = -1.0 if i < 2 else 1.0
+            b := P3{s,x,y} if j < 2 else P3{x,s,y} if j < 4 else P3{x,y,s}
+            n := P3{s,0,0} if j < 2 else P3{0,s,0} if j < 4 else P3{0,0,s}
+            v[i] = record3(m,add3(p,P3{b.x*r.x,b.y*r.y,b.z*r.z}),n,m.appearance.color)
+        face3(m,v[0],v[1],v[2])
+        face3(m,v[0],v[2],v[3])
+
+func plane3(m: *World3,p: P3,w: f32,h: f32):
+    box3(m,p,P3{w,h,0})
+
+func cubes3(m: *World3,items: &listview[Cube3]):
+    a := m.appearance
+    for c in items:
+        m.appearance.color = c.color
+        m.appearance.opacity = a.opacity*c.opacity
+        if m.appearance.opacity > 0:
+            start_value := m.opaque_vertices.len if m.appearance.opacity >= 1 else m.translucent_vertices.len
+            box3(m,c.center,P3{c.side_len,c.side_len,c.side_len})
+            if m.cut_plane.axis_name != 0:
+                section3(m,start_value,m.appearance.opacity < 1)
+    m.appearance = a
+
+# Join adjacent rings. Wireframes show meridians and parallels without diagonals.
+priv func join3(m: *World3,a: &listview[Record3],b: &listview[Record3],operation_name: i64,ring: bool,last_value: bool):
+    for i in 0..a.len-1:
+        if m.appearance.wireframe:
+            w := m.appearance.width_px
+            if ring:
+                dash3(m,a[i].p,a[i+1].p,w,0)
+            if last_value:
+                dash3(m,b[i].p,b[i+1].p,w,0)
+            if i%operation_name == 0:
+                dash3(m,a[i].p,b[i].p,w,0)
+        else:
+            face3(m,a[i],a[i+1],b[i+1])
+            face3(m,a[i],b[i+1],b[i])
+
+# Use fewer rings when the radius spans only a few dozen pixels.
+priv func small3(m: *World3,r: f32) -> bool:
+    t := m.transform
+    large := max(dot3(t.x,t.x),max(dot3(t.y,t.y),dot3(t.z,t.z)))
+    return not m.appearance.wireframe and m.camera.far_clip > 0 and abs(r)*sqrt(large) < m.camera.far_clip*0.021
+
+# Evaluate the regular polygon's support in direction (x,y). Match the render
+# side count to avoid overestimating the bounds of a rotated piece.
+priv func support3(x: f32,y: f32,operation_name: f32) -> f32:
+    if x == 0 or y == 0:
+        return abs(x)+abs(y)
+    a := round(atan2(y,x)/operation_name)*operation_name
+    return x*cos(a)+y*sin(a)
+
+priv func extent3(t: Matrix3,r: f32,radius: f32,n: i64) -> P3:
+    operation_name := PI/f32(n)
+    v: array[f32,3]
+    for i,e in [P3{t.x.x,t.y.x,t.z.x},P3{t.x.y,t.y.y,t.z.y},P3{t.x.z,t.y.z,t.z.z}]:
+        d := support3(e.x,e.y,operation_name)
+        v[i] = abs(radius)*d+abs(r)*support3(d,e.z,operation_name if radius == 0 else 2*operation_name)
+    return P3{v[0],v[1],v[2]}
+
+# Two records per instance hold origin, three columns, appearance and major radius.
+priv func instance3(m: *World3,i: i64,t: Matrix3,radius: f32):
+    a := m.appearance
+    if a.opacity < 1 or a.wireframe or m.cut_plane.axis_name != 0:
+        return
+    append(m.series[i],Record3{t.source_pos,a.color,t.x,a.opacity,a.emit_value,a.polish,a.material,radius})
+    append(m.series[i],Record3{p=t.y,n=t.z})
+    m.repeated = true
+
+priv func round3(m: *World3,p: P3,r: f32,radius: f32):
+    a: array[Record3,65]
+    b: array[Record3,65]
+    n := 8 if small3(m,radius+r) and abs(r+radius) <= m.camera.far_clip*0.011 else 12 if small3(m,radius+r) else 32
+    if m.template_data > 0:
+        n = m.template_data
+    elif m.validate or (not m.appearance.wireframe and m.cut_plane.axis_name == 0 and m.appearance.opacity >= 1 and r > 0):
+        t := translate3(m.transform,p)
+        h := extent3(t,r,radius,n)
+        include3(m,subtract3(t.source_pos,h))
+        include3(m,add3(t.source_pos,h))
+        i := 0 if n == 8 else 1 if n == 12 else 2
+        if r > 0:
+            instance3(m,i if radius == 0 else i+3,scale3(t,P3{r,r,r}),radius/r)
+        return
+    for j in 0..=n:
+        v := f32(j)*3.14159265/f32(n)
+        v = v-1.570796327 if radius == 0.0 else v*2.0
+        for i in 0..=2*n:
+            u := f32(i)*3.14159265/f32(n)
+            normal := P3{cos(u)*cos(v),sin(u)*cos(v),sin(v)}
+            q := add3(p,add3(multiply3(normal,r),P3{radius*cos(u),radius*sin(u),0}))
+            b[i] = record3(m,q,normal,m.appearance.color)
+        if j > 0:
+            join3(m,a[:2*n+1],b[:2*n+1],4,j%4 == 1,false)
+        a = b
+
+func sphere3(m: *World3,p: P3,r: f32):
+    round3(m,p,r,0)
+
+func torus3(m: *World3,p: P3,radius: f32,r: f32):
+    round3(m,p,r,radius)
+
+priv func pipe3(m: *World3,pts: &listview[P3],r: f32,final_state: f32):
+    if pts.len < 2:
+        return
+    a: array[Record3,49]
+    b: array[Record3,49]
+    u := P3{}
+    sides := 12 if small3(m,r) and r <= m.camera.far_clip*0.01 else 20 if small3(m,r) else 48
+    if m.template_data > 0:
+        sides = m.template_data
+    for j in 0..pts.len:
+        d := subtract3(pts[min(j+1,pts.len-1)],pts[max(j-1,0)])
+        axis_name := normal3(d)
+        # Transport the cross section along the curve without switching axes.
+        u = subtract3(u,multiply3(axis_name,dot3(u,axis_name)))
+        if dot3(u,u) < 1e-8:
+            u = cross3(axis_name,P3{0,0,1} if abs(axis_name.z) < 0.9 else P3{1,0,0})
+        u = normal3(u)
+        v := cross3(axis_name,u)
+        radius := r if j == 0 else final_state
+        if m.template_data == 0 and (m.validate or (pts.len == 2 and final_state == r and r > 0 and not m.appearance.wireframe and m.appearance.opacity >= 1 and m.cut_plane.axis_name == 0)):
+            x := direction3(m.transform,multiply3(u,radius))
+            y := direction3(m.transform,multiply3(v,radius))
+            p := transform3(m.transform,pts[j])
+            operation_name := 2*PI/f32(sides)
+            h := P3{support3(x.x,y.x,operation_name),support3(x.y,y.y,operation_name),support3(x.z,y.z,operation_name)}
+            include3(m,subtract3(p,h))
+            include3(m,add3(p,h))
+            if j == 0 and pts.len == 2 and final_state == r and r > 0:
+                instance3(m,6 if sides == 12 else 7 if sides == 20 else 8,Matrix3{x,y,direction3(m.transform,d),p},0)
+            continue
+        cap := multiply3(axis_name,-1.0 if j == 0 else 1.0)
+        center := record3(m,pts[j],cap,m.appearance.color)
+        for i in 0..=sides:
+            k := f32(i)*6.2831853/f32(sides)
+            n := add3(multiply3(u,cos(k)),multiply3(v,sin(k)))
+            q := add3(pts[j],multiply3(n,radius))
+            b[i] = record3(m,q,add3(n,multiply3(axis_name,(r-final_state)/sqrt(max(1e-12,dot3(d,d))))),m.appearance.color)
+            if i > 0 and radius > 0.0 and (j == 0 or j == pts.len-1) and not m.appearance.wireframe:
+                x := b[i-1]
+                y := b[i]
+                x.n = center.n
+                y.n = center.n
+                face3(m,center,x,y)
+        if j > 0:
+            join3(m,a[:sides+1],b[:sides+1],6,j == 1 or j%6 == 1,j == pts.len-1)
+        a = b
+
+func tube3(m: *World3,pts: &listview[P3],r: f32):
+    pipe3(m,pts,r,r)
+
+func cylinder3(m: *World3,a: P3,b: P3,r: f32):
+    pts := [a,b]
+    pipe3(m,pts[:],r,r)
+
+func cone3(m: *World3,a: P3,b: P3,r: f32):
+    pts := [a,b]
+    pipe3(m,pts[:],r,0)
+
+priv func blend3(a: u32,b: u32,t: f32) -> u32:
+    k := u32(clamp(t,0.0,1.0)*256.0)
+    return blend_factor(a,b,k)
+
+# Rows of nx points. The default ramp runs from blue through green to orange.
+func surface3(m: *World3,pts: &listview[P3],nx: i64):
+    c: array[u32,3] = [0xff3b82f6,0xff14b8a6,0xfff88a00]
+    surface3(m,pts,nx,c[:])
+
+func surface3(m: *World3,pts: &listview[P3],nx: i64,colors: &listview[u32],per_point: bool = false):
+    if nx < 2 or pts.len < 2*nx or pts.len%nx != 0 or colors.len == 0:
+        return
+    if m.validate:
+        for p in pts:
+            include3(m,transform3(m.transform,p))
+        return
+    z0 := pts[0].z
+    z1 := z0
+    for p in pts:
+        z0 = min(z0,p.z)
+        z1 = max(z1,p.z)
+    v: &list[Record3] = heap([])
+    defer free(v)
+    reserve(v,pts.len)
+    for k,p in pts:
+        dx := subtract3(pts[k+1 if k%nx < nx-1 else k],pts[k-1 if k%nx > 0 else k])
+        dy := subtract3(pts[k+nx if k+nx < pts.len else k],pts[k-nx if k >= nx else k])
+        t := (p.z-z0)/max(z1-z0,1e-12)*f32(colors.len-1)
+        i := clamp(i64(t),0,colors.len-1)
+        append(v,record3(m,p,cross3(dx,dy),colors[k] if per_point and k < colors.len else blend3(colors[i],colors[min(i+1,colors.len-1)],t-f32(i))))
+        if m.appearance.wireframe:
+            if k%nx > 0:
+                dash3(m,v[k-1].p,v[k].p,m.appearance.width_px,0)
+            if k >= nx:
+                dash3(m,v[k-nx].p,v[k].p,m.appearance.width_px,0)
+        elif k >= nx and k%nx > 0:
+            face3(m,v[k-nx-1],v[k-nx],v[k])
+            face3(m,v[k-nx-1],v[k],v[k-1])
+
+# Separate convex faces of arbitrary size with -1. Without separators, use triangles.
+func mesh3(m: *World3,pts: &listview[P3],indices: &listview[i64],colors: &listview[u32],per_face: bool = false) -> bool:
+    long_items := false
+    for i in indices:
+        if i < -1 or i >= pts.len:
+            return false
+        long_items = long_items or i == -1
+    if not long_items and indices.len%3 != 0:
+        return false
+    if m.validate:
+        for i in indices:
+            if i >= 0:
+                include3(m,transform3(m.transform,pts[i]))
+        return true
+    initial := 0
+    face := 0
+    for k in 0..=indices.len:
+        if k < indices.len and indices[k] != -1 and (long_items or k-initial < 3):
+            continue
+        if k-initial >= 3:
+            a := pts[indices[initial]]
+            n := cross3(subtract3(pts[indices[initial+1]],a),subtract3(pts[indices[initial+2]],a))
+            first_layer := Record3{}
+            prev_item := Record3{}
+            for j in initial..k:
+                i := indices[j]
+                u := face if per_face else i
+                c := colors[u] if u < colors.len else m.appearance.color
+                d := record3(m,pts[i],n,c)
+                if m.appearance.wireframe:
+                    line3(m,pts[i],pts[indices[j+1 if j+1 < k else initial]],m.appearance.width_px)
+                elif j == initial:
+                    first_layer = d
+                elif j > initial+1:
+                    face3(m,first_layer,prev_item,d)
+                prev_item = d
+            face += 1
+        initial = k+1 if long_items else k
+    return face > 0
+
+priv type Uniforms3:
+    eye: P3
+    near_clip: f32
+    right_side: P3
+    fx: f32
+    top_y: P3
+    fy: f32
+    forward: P3
+    far_clip: f32
+    center: P3
+    radius: f32
+    w: f32
+    h: f32
+    item_count: u32
+    glass: u32
+    shadows: u32
+    focus: u32
+    perspective: f32
+    fog: f32
+    background: u32
+    padding_: array[u32,3]
+    lights: array[Light3,8]
+
+priv func frame_camera3(m: *World3,w: i64,h: i64) -> Uniforms3:
+    c := m.camera
+    a := c.rotation*0.01745329252
+    b := c.elevation*0.01745329252
+    f := P3{-sin(a)*cos(b),cos(a)*cos(b),-sin(b)}
+    d := P3{cos(a),sin(a),0}
+    u := cross3(d,f)
+    fy: f32 = 1.0/tan(clamp(c.aperture,35.0,170.0)*0.00872664626)
+    fx := fy*f32(h)/f32(w)
+    center := add3(multiply3(m.smaller,0.5),multiply3(m.larger,0.5))
+    r := subtract3(m.larger,center)
+    radius: f32 = max(0.001,sqrt(dot3(r,r))) if m.smaller.x <= m.larger.x else 1.0
+    if c.far_clip <= 0.0:
+        c.look_at = center
+        c.far_clip = 0.01
+        if m.stable:
+            # Keep a fixed margin around the origin. Ignore small oscillations
+            # while the object fits the default camera.
+            c.far_clip = 10.0
+            c.look_at = P3{center.x-clamp(center.x,-2.0,2.0),center.y-clamp(center.y,-2.0,2.0),center.z-clamp(center.z,-1.0,1.0)}
+        if m.smaller.x <= m.larger.x:
+            for i in 0..8:
+                p := P3{r.x if (i and 1)==0 else -r.x,r.y if (i and 2)==0 else -r.y,r.z if (i and 4)==0 else -r.z}
+                p = add3(p,subtract3(center,c.look_at))
+                c.far_clip = max(c.far_clip,1.13*max(abs(dot3(p,d))*fx,abs(dot3(p,u))*fy)-dot3(p,f))
+    return Uniforms3{subtract3(c.look_at,multiply3(f,c.far_clip)),c.far_clip*0.001,d,fx,u,fy,f,c.far_clip,center,radius,f32(w),f32(h),u32(m.light_count),u32(m.translucent_vertices.len+m.translucent_boxes.len+m.translucent_lines.len > 0),u32(m.repeated or m.opaque_vertices.len+m.cubes.len > 0),0,clamp(c.aperture/35.0,0.0,1.0),m.fog,m.background,[0,0,0],m.lights}
+
+# Cast a ray to the label to avoid reading back the entire depth buffer.
+# Geometry is immutable once built. Label visibility tests use the same
+# triangles uploaded to the GPU.
+shared context shapes3:
+    bases: Lock[array[*World3,9]]
+
+priv func template3(i: i64) -> *World3:
+    with lock(shapes3.bases):
+        b := shapes3.bases.value[i]
+        if b as u64 == 0:
+            b = world3()
+            divisions := [8,12,32,8,12,32,12,20,48]
+            b.template_data = divisions[i]
+            if i < 6:
+                round3(b,P3{},1,1 if i >= 3 else 0)
+            else:
+                cylinder3(b,P3{},P3{0,0,1},1)
+            shapes3.bases.value[i] = b
+        return b
+
+func project3(m: *World3,p: P3,w: i64,h: i64) -> (f32,f32,bool):
+    v := frame_camera3(m,w,h)
+    d := subtract3(transform3(m.transform,p),v.eye)
+    z := dot3(d,v.forward)
+    divisor := max(v.near_clip,v.far_clip+(z-v.far_clip)*v.perspective)
+    x := (1.0+dot3(d,v.right_side)*v.fx/divisor)*0.5*v.w
+    y := (1.0-dot3(d,v.top_y)*v.fy/divisor)*0.5*v.h
+    source_pos := add3(v.eye,multiply3(subtract3(d,multiply3(v.forward,z)),(1.0-v.perspective)*v.far_clip/divisor))
+    d = subtract3(transform3(m.transform,p),source_pos)
+    if z <= v.near_clip:
+        return x,y,true
+    for c in m.cubes:
+        a := subtract3(c.p,source_pos)
+        b := [a.x,a.y,a.z]
+        e := [d.x,d.y,d.z]
+        r := [abs(c.n.x),abs(c.n.y),abs(c.n.z)]
+        initial_pos := v.near_clip/z
+        final_state: f32 = 0.9999
+        for j in 0..3:
+            if abs(e[j]) < 1e-12:
+                if abs(b[j]) > r[j]:
+                    final_state = -1.0
+            else:
+                t := b[j]/e[j]
+                l := abs(r[j]/e[j])
+                initial_pos = max(initial_pos,t-l)
+                final_state = min(final_state,t+l)
+        if initial_pos < final_state:
+            return x,y,true
+    for sample_set in m.samples3d:
+        pts := sample_set.point_list
+        nx := sample_set.nx
+        if nx > 0:
+            for i in nx+1..pts.len:
+                if i%nx != 0 and (intersect3(pts[i-nx-1],pts[i-nx],pts[i],source_pos,d,v.near_clip/z) or intersect3(pts[i-nx-1],pts[i],pts[i-1],source_pos,d,v.near_clip/z)):
+                    return x,y,true
+        else:
+            initial := 0
+            for k,i in sample_set.indices:
+                if i < 0:
+                    initial = k+1
+                elif k >= initial+2 and intersect3(pts[sample_set.indices[initial]],pts[sample_set.indices[k-1]],pts[i],source_pos,d,v.near_clip/z):
+                    return x,y,true
+    if occludes3(m.opaque_vertices,source_pos,d,v.near_clip/z,0):
+        return x,y,true
+    for i,batch in m.series:
+        if batch.len == 0:
+            continue
+        base := template3(i)
+        for j in 0..batch.len/2:
+            a := batch[j*2]
+            b := batch[j*2+1]
+            u := cross3(b.p,b.n)
+            det := dot3(a.n,u)
+            if abs(det) < 1e-20:
+                continue
+            k := cross3(b.n,a.n)
+            l := cross3(a.n,b.p)
+            q := subtract3(source_pos,a.p)
+            o := multiply3(P3{dot3(q,u),dot3(q,k),dot3(q,l)},1/det)
+            r := multiply3(P3{dot3(d,u),dot3(d,k),dot3(d,l)},1/det)
+            # Reject rays that miss the bounding sphere.
+            near_clip := add3(o,multiply3(r,-dot3(o,r)/max(1e-24,dot3(r,r))))
+            radius := 1.42+abs(a.tip)
+            if dot3(near_clip,near_clip) <= radius*radius and occludes3(base.opaque_vertices,o,r,v.near_clip/z,a.tip):
+                return x,y,true
+    return x,y,false
+
+priv func position3(a: Record3,radius: f32) -> P3:
+    return a.p if radius == 0 else add3(a.n,multiply3(subtract3(a.p,a.n),radius))
+
+priv func occludes3(tris: &listview[Record3],source_pos: P3,d: P3,minimum: f32,radius: f32) -> bool:
+    for j in 0..tris.len/3:
+        a := position3(tris[j*3],radius)
+        if intersect3(a,position3(tris[j*3+1],radius),position3(tris[j*3+2],radius),source_pos,d,minimum):
+            return true
+    return false
+
+priv func intersect3(a: P3,b_: P3,c_: P3,source_pos: P3,d: P3,minimum: f32) -> bool:
+    b := subtract3(b_,a)
+    c := subtract3(c_,a)
+    q := cross3(d,c)
+    det := dot3(b,q)
+    if abs(det) < 1e-12:
+        return false
+    s := subtract3(source_pos,a)
+    r := cross3(s,b)
+    u := dot3(s,q)/det
+    t := dot3(c,r)/det
+    l := dot3(d,r)/det
+    return u >= 0 and t > minimum and t < 0.9999 and l >= 0 and u+l <= 1
+
+func samples3(m: *World3,pts: &list[P3],nx: i64,indices: &listview[i64]):
+    if m.validate and not m.appearance.wireframe and m.appearance.opacity >= 1 and m.cut_plane.axis_name == 0:
+        for i in 0..pts.len:
+            pts[i] = transform3(m.transform,pts[i])
+        append(m.samples3d,Samples3{pts,nx,indices})
+
+where @windows():
+    # Each Direct3D 11 GPU3 owns an immediate context protected by an SRWLOCK.
+    # Caller-owned readback buffers survive resolution changes.
+    priv extern "d3d11":
+        func D3D11CreateDevice(adapter: *byte,value_type: u32,dll: *byte,flags: u32,levels: *u32,n: u32,sdk: u32,gpu: **byte,level: *u32,ctx: **byte) -> i32
+
+    priv extern "d3dcompiler_47":
+        func D3DCompile(data_buf: *byte,n: i64,identifier: cstr,defines: *byte,include: *byte,entry_value: cstr,profile: cstr,flags: u32,flags2: u32,code_block: **byte,error_: **byte) -> i32
+
+    priv extern "kernel32":
+        func AcquireSRWLockExclusive(mutex: *u64)
+        func ReleaseSRWLockExclusive(mutex: *u64)
+
+    priv type Texture3:
+        resource: *byte
+        destination: *byte
+        viewport: *byte
+
+    priv type Batch3:
+        resource: *byte
+        viewport: *byte
+        capacity: i64
+
+    type GPU3:
+        mutex: u64
+        dev: *byte
+        ctx: *byte
+        warp: bool
+        vs: array[*byte,8]
+        ps: array[*byte,5]
+        states: array[*byte,5]
+        literals: *byte
+        batches: array[Batch3,24]
+        vertices: array[i64,9]
+        shadow: Texture3
+        base: Texture3
+        background: Texture3
+        sum_of: Texture3
+        density: Texture3
+        next_item: Texture3
+        layer: Texture3
+        aura: Texture3
+        last_index: Texture3
+        w: i64
+        h: i64
+
+    type Readback3:
+        resource: *byte
+        w: i64
+        h: i64
+
+    priv func com3(o: *byte,k: i64) -> *byte:
+        return (((o as **byte).* + k*8) as **byte).*
+
+    priv func release_gpu3(o: *byte):
+        if o as u64 != 0:
+            _ = (com3(o,2) as extern func(*byte) -> u32)(o)
+
+    priv func success3(hr: i32,operation_name: &strview):
+        if hr < 0:
+            panic("Direct3D 11: " + operation_name + " (" + hr + ")")
+
+    priv func shader3(d: *byte,identifier: cstr,vertex_main: bool) -> *byte:
+        shader_source := @embed("world3.hlsl")
+        directory := (env("LOCALAPPDATA") ifnull ".")+"/video-explicativo/shaders"
+        filename := directory+"/"+hex(hash(view(shader_source)),16)+"-"+identifier+".cso"
+        create_shader := com3(d,12 if vertex_main else 15) as extern func(*byte,*byte,i64,*byte,**byte) -> i32
+        s := 0 as *byte
+        cache := read_file(filename)
+        if cache is &bytes:
+            defer free(cache)
+            if cache.len > 32 and create_shader(d,ptr(cache[0]) as *byte,cache.len,0 as *byte,ptr(s)) >= 0:
+                return s
+        bytes_ := 0 as *byte
+        failure_code := 0 as *byte
+        nil_ptr := 0 as *byte
+        profile: cstr = "vs_5_0" if vertex_main else "ps_5_0"
+        hr := D3DCompile(ptr(shader_source.*) as *byte,shader_source.len,"world3.hlsl",nil_ptr,nil_ptr,identifier,profile,0,0,ptr(bytes_),ptr(failure_code))
+        if hr < 0 and failure_code as u64 != 0:
+            panic("" + (com3(failure_code,3) as extern func(*byte) -> cstr)(failure_code))
+        release_gpu3(failure_code)
+        success3(hr,tr("compile ","compilar ")+identifier)
+        p := (com3(bytes_,3) as extern func(*byte) -> *byte)(bytes_)
+        n := (com3(bytes_,4) as extern func(*byte) -> i64)(bytes_)
+        success3(create_shader(d,p,n,nil_ptr,ptr(s)),tr("create ","crear ")+identifier)
+        code_block: &bytesview
+        code_block = p
+        code_block.len = n
+        _ = make_dir(directory)
+        _ = write_file(filename,code_block)
+        release_gpu3(bytes_)
+        return s
+
+    priv func state3(d: *byte,i: i64,desc: *byte) -> *byte:
+        r := 0 as *byte
+        success3((com3(d,i) as extern func(*byte,*byte,**byte) -> i32)(d,desc,ptr(r)),tr("state ","estado ")+i)
+        return r
+
+    priv func resource3(d: *byte,i: i64,desc: *byte) -> *byte:
+        r := 0 as *byte
+        success3((com3(d,i) as extern func(*byte,*byte,*byte,**byte) -> i32)(d,desc,0 as *byte,ptr(r)),tr("resource ","recurso ")+i)
+        return r
+
+    priv func view3(d: *byte,i: i64,r: *byte,desc: *byte) -> *byte:
+        v := 0 as *byte
+        success3((com3(d,i) as extern func(*byte,*byte,*byte,**byte) -> i32)(d,r,desc,ptr(v)),tr("view ","vista ")+i)
+        return v
+
+    priv func texture3(d: *byte,w: i64,h: i64,fmt: u32,samples3d: u32,mips: bool = false) -> Texture3:
+        z := fmt == 39 # R32_TYPELESS
+        readback := fmt == 87 and samples3d == 0
+        desc: array[u32,11] = [u32(w),u32(h),0 if mips else 1,1,fmt,max(samples3d,1),0,3 if readback else 0,0 if readback else 72 if z else 40,131072 if readback else 0,1 if mips else 0]
+        t := Texture3{resource=resource3(d,5,ptr(desc) as *byte)}
+        if readback:
+            return t
+        if z:
+            ds: array[u32,6] = [40,5 if samples3d > 1 else 3,0,0,0,0]
+            sr: array[u32,6] = [41,6 if samples3d > 1 else 4,0,1,0,0]
+            t.destination = view3(d,10,t.resource,ptr(ds) as *byte)
+            t.viewport = view3(d,7,t.resource,ptr(sr) as *byte)
+        else:
+            t.destination = view3(d,9,t.resource,0 as *byte)
+            t.viewport = view3(d,7,t.resource,0 as *byte)
+        return t
+
+    priv func erase3(t: Texture3):
+        release_gpu3(t.viewport)
+        release_gpu3(t.destination)
+        release_gpu3(t.resource)
+
+    priv func release_targets(g: *GPU3):
+        erase3(g.base)
+        erase3(g.background)
+        erase3(g.sum_of)
+        erase3(g.density)
+        erase3(g.next_item)
+        erase3(g.layer)
+        g.next_item = Texture3{}
+        g.layer = Texture3{}
+        erase3(g.aura)
+        erase3(g.last_index)
+
+    func open_gpu(warp: bool = false) -> *GPU3:
+        g := heap(GPU3{})
+        level: u32 = 0xb000
+        for value_type in 0..2:
+            if warp and value_type == 0:
+                continue
+            hr := D3D11CreateDevice(0 as *byte,1 if value_type == 0 else 5,0 as *byte,0,ptr(level),1,7,ptr(g.dev),0 as *u32,ptr(g.ctx))
+            if hr >= 0:
+                g.warp = value_type == 1
+                break
+            if value_type == 1:
+                success3(hr,tr("open WARP","abrir WARP"))
+        d := g.dev
+        vs: array[cstr,8] = ["mesh","cubes","lineVertex","shadowMesh","shadowBox","screen_quad","instanceVertex","shadowCopy"]
+        ps: array[cstr,5] = ["opaque","transparent","bloom","finish","first_layer"]
+        for i,n in vs:
+            g.vs[i] = shader3(d,n,true)
+        for i,n in ps:
+            g.ps[i] = shader3(d,n,false)
+        # Disable face culling. Translucent geometry only reads depth.
+        raster: array[u32,10] = [3,1,0,0,0,0,1,0,1,0]
+        depth_value: array[u32,13] = [1,0,2,0,0,1,1,1,8,1,1,1,8]
+        blend: array[u32,66]
+        for i in 0..8:
+            for j,v in [1,2,2,1,2,2,1,15]:
+                blend[2+i*8+j] = u32(v)
+        filter_mode: array[u32,13] = [21,3,3,3,0,1,1,0,0,0,0,0,0x7f7fffff]
+        g.states[0] = state3(d,22,ptr(raster) as *byte)
+        g.states[1] = state3(d,21,ptr(depth_value) as *byte)
+        g.states[2] = state3(d,20,ptr(blend) as *byte)
+        g.states[3] = state3(d,23,ptr(filter_mode) as *byte)
+        filter_mode[0] = 149
+        filter_mode[6] = 4
+        g.states[4] = state3(d,23,ptr(filter_mode) as *byte)
+        desc: array[u32,6] = [u32(@sizeof(Uniforms3)),0,4,0,0,0]
+        g.literals = resource3(d,3,ptr(desc) as *byte)
+        g.shadow = texture3(d,3072,3072,39,1)
+        return g
+
+    func close_gpu(g: *GPU3):
+        (com3(g.ctx,110) as extern func(*byte))(g.ctx)
+        release_targets(g)
+        erase3(g.shadow)
+        for l in g.batches:
+            release_gpu3(l.resource)
+            release_gpu3(l.viewport)
+        for s in g.vs:
+            release_gpu3(s)
+        for s in g.ps:
+            release_gpu3(s)
+        for s in g.states:
+            release_gpu3(s)
+        release_gpu3(g.literals)
+        release_gpu3(g.ctx)
+        release_gpu3(g.dev)
+        free(g)
+
+    priv func update3(c: *byte,r: *byte,box: *byte,data_buf: *byte):
+        (com3(c,48) as extern func(*byte,*byte,u32,*byte,*byte,u32,u32))(c,r,0,box,data_buf,0,0)
+
+    priv func upload3(g: *GPU3,i: i64,v: &listview[Record3]):
+        if v.len == 0:
+            return
+        l := ptr(g.batches[i])
+        operation_name := @sizeof(Record3)
+        if l.capacity < v.len:
+            release_gpu3(l.resource)
+            release_gpu3(l.viewport)
+            l.capacity = max(v.len+v.len/4,256)
+            desc: array[u32,6] = [u32(operation_name*l.capacity),0,8,0,64,u32(operation_name)]
+            l.resource = resource3(g.dev,3,ptr(desc) as *byte)
+            sr: array[u32,6] = [0,1,0,u32(l.capacity),0,0]
+            l.viewport = view3(g.dev,7,l.resource,ptr(sr) as *byte)
+        box: array[u32,6] = [0,0,0,u32(operation_name*v.len),1,1]
+        update3(g.ctx,l.resource,ptr(box) as *byte,ptr(v.*) as *byte)
+
+    priv func put3(c: *byte,met: i64,slot: u32,r: *byte):
+        (com3(c,met) as extern func(*byte,u32,u32,**byte))(c,slot,1,ptr(r))
+
+    priv func program3(c: *byte,met: i64,s: *byte):
+        (com3(c,met) as extern func(*byte,*byte,*byte,u32))(c,s,0 as *byte,0)
+
+    priv func target3(c: *byte,w: i64,h: i64,z: *byte,a: *byte,b: *byte):
+        v: array[f32,6] = [0,0,f32(w),f32(h),0,1]
+        (com3(c,44) as extern func(*byte,u32,*f32))(c,1,ptr(v[0]))
+        t := [a,b]
+        (com3(c,33) as extern func(*byte,u32,**byte,*byte))(c,2 if b as u64 != 0 else 1 if a as u64 != 0 else 0,ptr(t[0]),z)
+
+    priv func empty3(c: *byte,t: Texture3):
+        zero: array[f32,4]
+        (com3(c,50) as extern func(*byte,*byte,*f32))(c,t.destination,ptr(zero[0]))
+
+    priv func depth3(c: *byte,t: Texture3):
+        (com3(c,53) as extern func(*byte,*byte,u32,f32,u8))(c,t.destination,1,1.0,0)
+
+    priv func gpu_blend3(g: *GPU3,glass: bool):
+        c := g.ctx
+        n := 0 as *byte
+        (com3(c,35) as extern func(*byte,*byte,*byte,u32))(c,g.states[2] if glass else n,n,0xffffffff)
+        (com3(c,36) as extern func(*byte,*byte,u32))(c,g.states[1] if glass else n,0)
+
+    priv func draw3(g: *GPU3,vs: i64,batch: i64,n: i64):
+        if n > 0:
+            c := g.ctx
+            if vs != 5:
+                put3(c,25,0,g.batches[batch].viewport)
+            program3(c,11,g.vs[vs])
+            (com3(c,13) as extern func(*byte,u32,u32))(c,u32(n),0)
+
+    # Share a template between the shadow pass and all instances in a batch.
+    priv func prepare_series3(g: *GPU3,m: *World3):
+        for i,v in m.series:
+            if v.len == 0:
+                continue
+            upload3(g,6+i,v)
+            if g.vertices[i] == 0:
+                base := template3(i)
+                upload3(g,15+i,base.opaque_vertices)
+                g.vertices[i] = base.opaque_vertices.len
+
+    priv func paint_series3(g: *GPU3,m: *World3,shadow: bool):
+        for i,v in m.series:
+            if v.len == 0:
+                continue
+            c := g.ctx
+            put3(c,25,0,g.batches[6+i].viewport)
+            put3(c,25,8,g.batches[15+i].viewport)
+            program3(c,11,g.vs[7 if shadow else 6])
+            (com3(c,21) as extern func(*byte,u32,u32,u32,u32))(c,u32(g.vertices[i]),u32(v.len/2),0,0)
+
+    func submit3(g: *GPU3,m: *World3,w: i64,h: i64,s: *Readback3):
+        AcquireSRWLockExclusive(ptr(g.mutex))
+        defer ReleaseSRWLockExclusive(ptr(g.mutex))
+        c := g.ctx
+        d := g.dev
+        n := 0 as *byte
+        if w != g.w or h != g.h:
+            release_targets(g)
+            g.base = texture3(d,w,h,10,4)
+            g.background = texture3(d,w,h,39,4)
+            g.sum_of = texture3(d,w,h,10,4)
+            g.density = texture3(d,w,h,34,4)
+            g.aura = texture3(d,(w+3)/4,(h+3)/4,10,1,true)
+            g.last_index = texture3(d,w,h,87,1)
+            g.w = w
+            g.h = h
+        if s.w != w or s.h != h:
+            release_gpu3(s.resource)
+            s.* = Readback3{texture3(d,w,h,87,0).resource,w,h}
+        v := frame_camera3(m,w,h)
+        # For sparse scenes, keep an exact front layer over the weighted accumulation.
+        if v.glass != 0 and m.translucent_boxes.len < 1024:
+            v.glass = 2
+            if g.layer.resource as u64 == 0:
+                g.next_item = texture3(d,w,h,39,4)
+                g.layer = texture3(d,w,h,10,4)
+        update3(c,g.literals,n,ptr(v) as *byte)
+        prepare_series3(g,m)
+        upload3(g,0,m.opaque_vertices)
+        upload3(g,1,m.cubes)
+        upload3(g,2,m.opaque_lines)
+        upload3(g,3,m.translucent_vertices)
+        upload3(g,4,m.translucent_boxes)
+        upload3(g,5,m.translucent_lines)
+        (com3(c,24) as extern func(*byte,u32))(c,4)
+        (com3(c,43) as extern func(*byte,*byte))(c,g.states[0])
+        put3(c,7,0,g.literals)
+        put3(c,16,0,g.literals)
+        put3(c,10,0,g.states[3])
+        put3(c,10,1,g.states[4])
+        if v.shadows != 0:
+            target3(c,1536,1536,g.shadow.destination,n,n)
+            depth3(c,g.shadow)
+            program3(c,9,n)
+            # One atlas quadrant per light.
+            for j in 0..clamp(m.light_count,1,4):
+                if j != 0:
+                    v.focus = u32(j)
+                    update3(c,g.literals,n,ptr(v) as *byte)
+                    vp: array[f32,6] = [f32(j%2)*1536,f32(j/2)*1536,1536,1536,0,1]
+                    (com3(c,44) as extern func(*byte,u32,*f32))(c,1,ptr(vp[0]))
+                draw3(g,3,0,m.opaque_vertices.len)
+                paint_series3(g,m,true)
+                draw3(g,4,1,m.cubes.len*18)
+        target3(c,w,h,g.background.destination,g.base.destination,n)
+        depth3(c,g.background)
+        empty3(c,g.base)
+        put3(c,8,1,g.shadow.viewport)
+        program3(c,9,g.ps[0])
+        draw3(g,0,0,m.opaque_vertices.len)
+        paint_series3(g,m,false)
+        draw3(g,1,1,m.cubes.len*18)
+        draw3(g,2,2,m.opaque_lines.len*6)
+        if v.glass != 0:
+            target3(c,w,h,g.background.destination,g.sum_of.destination,g.density.destination)
+            empty3(c,g.sum_of)
+            empty3(c,g.density)
+            gpu_blend3(g,true)
+            program3(c,9,g.ps[1])
+            draw3(g,0,3,m.translucent_vertices.len)
+            draw3(g,1,4,m.translucent_boxes.len*18)
+            draw3(g,2,5,m.translucent_lines.len*6)
+            gpu_blend3(g,false)
+            if v.glass == 2:
+                target3(c,w,h,n,n,n)
+                (com3(c,47) as extern func(*byte,*byte,*byte))(c,g.next_item.resource,g.background.resource)
+                target3(c,w,h,g.next_item.destination,g.layer.destination,n)
+                empty3(c,g.layer)
+                program3(c,9,g.ps[4])
+                draw3(g,0,3,m.translucent_vertices.len)
+                draw3(g,1,4,m.translucent_boxes.len*18)
+                draw3(g,2,5,m.translucent_lines.len*6)
+        target3(c,(w+3)/4,(h+3)/4,n,g.aura.destination,n)
+        put3(c,8,2,g.base.viewport)
+        put3(c,8,4,g.sum_of.viewport)
+        put3(c,8,5,g.density.viewport)
+        program3(c,9,g.ps[2])
+        draw3(g,5,0,3)
+        target3(c,w,h,n,g.last_index.destination,n)
+        (com3(c,54) as extern func(*byte,*byte))(c,g.aura.viewport)
+        put3(c,8,3,g.background.viewport)
+        put3(c,8,6,g.aura.viewport)
+        put3(c,8,7,g.layer.viewport)
+        program3(c,9,g.ps[3])
+        draw3(g,5,0,3)
+        (com3(c,47) as extern func(*byte,*byte,*byte))(c,s.resource,g.last_index.resource)
+        (com3(c,110) as extern func(*byte))(c)
+
+    priv type ReadbackBuffer3:
+        data_buf: *byte
+        operation_name: u32
+        total: u32
+
+    # Return premultiplied BGRA (u32 AARRGGBB). The readback is reusable after this call.
+    func receive3(g: *GPU3,s: *Readback3,destination: *&list[u32]):
+        c := g.ctx
+        l := ReadbackBuffer3{}
+        if destination.len > s.w*s.h:
+            clear(destination.*)
+        reserve(destination.*,s.w*s.h)
+        while destination.len < s.w*s.h:
+            append(destination.*,0)
+        AcquireSRWLockExclusive(ptr(g.mutex))
+        hr := (com3(c,14) as extern func(*byte,*byte,u32,u32,u32,*ReadbackBuffer3) -> i32)(c,s.resource,0,1,0,ptr(l))
+        ReleaseSRWLockExclusive(ptr(g.mutex))
+        success3(hr,tr("read image","leer imagen"))
+        for j in 0..s.h:
+            _ = memcpy(ptr(destination[j*s.w]) as *byte,l.data_buf+j*i64(l.operation_name),s.w*4)
+        AcquireSRWLockExclusive(ptr(g.mutex))
+        (com3(c,15) as extern func(*byte,*byte,u32))(c,s.resource,0)
+        ReleaseSRWLockExclusive(ptr(g.mutex))
+
+    func free3(s: *Readback3):
+        release_gpu3(s.resource)
+        s.* = Readback3{}
+
+where not @windows():
+    priv func batch_w3(v: &listview[Record3]) -> Submission3:
+        if v.len == 0:
+            return Submission3{}
+        return Submission3{ptr(v.*) as *byte,v.len}
+
+    func submit3(g: *GPU3,m: *World3,w: i64,h: i64,s: *Readback3):
+        v := frame_camera3(m,w,h)
+        if v.glass != 0 and m.translucent_boxes.len < 1024:
+            v.glass = 2
+        batches: array[Submission3,24]
+        batches[0] = batch_w3(m.opaque_vertices)
+        batches[1] = batch_w3(m.cubes)
+        batches[2] = batch_w3(m.opaque_lines)
+        batches[3] = batch_w3(m.translucent_vertices)
+        batches[4] = batch_w3(m.translucent_boxes)
+        batches[5] = batch_w3(m.translucent_lines)
+        for i,l in m.series:
+            if l.len > 0:
+                batches[6+i] = batch_w3(l)
+                batches[15+i] = batch_w3(template3(i).opaque_vertices)
+        with lock(g.mutex):
+            for i in 0..clamp(m.light_count,1,4):
+                v.focus = u32(i)
+                camera_w3(g,i,ptr(v) as *byte,@sizeof(Uniforms3))
+            submit_w3(g,batches[:],w,h,s,clamp(m.light_count,1,4),v.glass,v.shadows)
+
+func image3(g: *GPU3,m: *World3,w: i64,h: i64,s: *Readback3,destination: *&list[u32]):
+    submit3(g,m,w,h,s)
+    receive3(g,s,destination)
+
+# Add labels after readback. Sizes use 1080p pixels.
+func text3(m: *World3,p: P3,content: &strview,font_data: Font,size_hint: f32,s: *Readback3,pix: &listslice[u32]):
+    x,y,occluded := project3(m,p,s.w,s.h)
+    if occluded:
+        return
+    zoom_factor := scale_for(font_data,size_hint*f32(s.h)/1080.0)
+    for c in content:
+        x -= advance_width(font_data,glyph_of(font_data,first_code(c) ifnull 32))*zoom_factor*0.5
+    stencil_mask: &list[u8] = heap([])
+    defer free(stencil_mask)
+    for c in content:
+        clear(stencil_mask)
+        g := render_glyph(font_data,glyph_of(font_data,first_code(c) ifnull 32),zoom_factor,ptr(stencil_mask))
+        for j in 0..i64(g.height):
+            for i in 0..i64(g.width):
+                u := i64(round(x))+i64(g.left)+i
+                v := i64(round(y))-i64(g.top)+j
+                if u >= 0 and v >= 0 and u < s.w and v < s.h:
+                    k := v*s.w+u
+                    a := u32(f32(stencil_mask[j*i64(g.width)+i])*clamp(m.appearance.opacity,0.0,1.0)+0.5)
+                    b := pix[k]
+                    rgb := blend_factor(b,m.appearance.color,a+a/128)
+                    pix[k] = (rgb and 0xffffff) or ((a+(b >> 24)*(255-a)/255) << 24)
+        x += g.advance
+
+priv func rgb_obj3(t: &listview[&strview],i: i64) -> u32:
+    c: u32 = 255
+    for k in i..i+3:
+        c = (c << 8) or channel_byte(parse_float(t[k]) ifnull 0.0)
+    return c
+
+priv func materials3(filepath: &strview,color_map: *&map[&strview,u32]):
+    data_buf := read_file(filepath)
+    if data_buf is FsError:
+        return
+    defer free(data_buf)
+    identifier := ""
+    for l in split(view(data_buf),"\n"):
+        t := words(l)
+        if t.len >= 2 and t[0] == "newmtl":
+            identifier = t[1]
+        if t.len >= 4 and t[0] == "Kd":
+            color_map[(" "+identifier)[1:]] = rgb_obj3(t,1)
+
+# OBJ supports optional vertex RGB, normals, v/vt/vn faces, negative indices and MTL Kd.
+func model3(m: *World3,filename: &strview) -> bool:
+    with scratch():
+        data_buf := read_file(filename)
+        if data_buf is FsError:
+            return false
+        defer free(data_buf)
+        dir := max(find_last(filename,"/") ifnull -1,find_last(filename,"\\") ifnull -1)+1
+        materials: &map[&strview,u32] = heap({})
+        defer free(materials)
+        point_list: &list[P3] = heap([])
+        normals: &list[P3] = heap([])
+        inks: &list[u32] = heap([])
+        face: &list[Record3] = heap([])
+        defer free(point_list)
+        defer free(normals)
+        defer free(inks)
+        defer free(face)
+        color := m.appearance.color
+        has_any := false
+        for l in split(view(data_buf),"\n"):
+            t := words(l[:find(l,"#") ifnull l.len])
+            if t.len < 2:
+                continue
+            if t[0] == "mtllib":
+                materials3(filename[:dir]+t[1],ptr(materials))
+            elif t[0] == "usemtl":
+                color = materials[t[1]] ifnull m.appearance.color
+            elif (t[0] == "v" or t[0] == "vn") and t.len >= 4:
+                p := P3{f32(parse_float(t[1]) ifnull return false),f32(parse_float(t[2]) ifnull return false),f32(parse_float(t[3]) ifnull return false)}
+                if t[0] == "vn":
+                    append(normals,p)
+                else:
+                    append(point_list,p)
+                    append(inks,rgb_obj3(t,4) if t.len >= 7 else 0)
+            elif t[0] == "f" and t.len >= 4:
+                clear(face)
+                for word_text in t[1:]:
+                    subparts := split(word_text,"/")
+                    i := parse_int(subparts[0]) ifnull return false
+                    i = i-1 if i >= 0 else point_list.len+i
+                    if i < 0 or i >= point_list.len:
+                        return false
+                    n := P3{}
+                    if subparts.len >= 3 and subparts[2].len > 0:
+                        j := parse_int(subparts[2]) ifnull return false
+                        j = j-1 if j >= 0 else normals.len+j
+                        if j < 0 or j >= normals.len:
+                            return false
+                        n = normals[j]
+                    if m.validate:
+                        include3(m,transform3(m.transform,point_list[i]))
+                    else:
+                        append(face,record3(m,point_list[i],n,inks[i] if inks[i] != 0 else color))
+                if m.validate:
+                    has_any = true
+                    continue
+                normal := normal3(cross3(subtract3(face[1].p,face[0].p),subtract3(face[2].p,face[0].p)))
+                for k in 0..face.len:
+                    if dot3(face[k].n,face[k].n) == 0.0:
+                        face[k].n = normal
+                    if m.appearance.wireframe:
+                        dash3(m,face[k].p,face[(k+1)%face.len].p,m.appearance.width_px,0)
+                    elif k >= 2:
+                        face3(m,face[0],face[k-1],face[k])
+                has_any = true
+        return has_any
+
+func arena_world3(a: *Arena) -> *World3:
+    m := arena(a,World3{samples3d=arena(a,[]),stable=true,opaque_vertices=arena(a,[]),translucent_vertices=arena(a,[]),cubes=arena(a,[]),translucent_boxes=arena(a,[]),opaque_lines=arena(a,[]),translucent_lines=arena(a,[]),
+        series=[arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[])]})
+    return m
+
+func bounds3(m: *World3,lo: P3,hi: P3,w: i64,h: i64) -> Box:
+    v := frame_camera3(m,w,h)
+    b := Box{}
+    for i in 0..8:
+        p := P3{lo.x if (i and 1)==0 else hi.x,lo.y if (i and 2)==0 else hi.y,lo.z if (i and 4)==0 else hi.z}
+        d := subtract3(p,v.eye)
+        z := max(v.near_clip,v.far_clip+(dot3(d,v.forward)-v.far_clip)*v.perspective)
+        x := clamp((1.0+dot3(d,v.right_side)*v.fx/z)*0.5*v.w,0.0,v.w)
+        y := clamp((1.0-dot3(d,v.top_y)*v.fy/z)*0.5*v.h,0.0,v.h)
+        b.x0 = min(b.x0,i64(floor(x)))
+        b.y0 = min(b.y0,i64(floor(y)))
+        b.x1 = max(b.x1,i64(ceil(x)))
+        b.y1 = max(b.y1,i64(ceil(y)))
+    return b
+
+type Cut3:
+    axis_name: i64
+    val: f32
+    color: u32
+
+priv func cut_distance3(c: Cut3,p: P3) -> f32:
+    return c.val-p.y if c.axis_name == 2 else (p.x if c.axis_name == 1 else p.z)-c.val
+
+# Clip triangles in world space and keep segments to cap the cut.
+func section3(m: *World3,initial: i64,glass: bool):
+    c := m.cut_plane
+    v := ptr(m.translucent_vertices) if glass else ptr(m.opaque_vertices)
+    if c.axis_name == 0 or v.len <= initial:
+        return
+    originals := heap(v[initial:])
+    defer free(originals)
+    while v.len > initial:
+        _ = pop(v.*)
+    borders: &list[P3] = heap([])
+    defer free(borders)
+    for i in 0..originals.len/3:
+        pol: array[Record3,4]
+        n := 0
+        for j in 0..3:
+            a := originals[i*3+j]
+            b := originals[i*3+(j+1)%3]
+            x := cut_distance3(c,a.p)
+            y := cut_distance3(c,b.p)
+            if x <= 0:
+                pol[n] = a
+                n += 1
+            if (x > 0) != (y > 0):
+                t := x/(x-y)
+                a.p = add3(a.p,multiply3(subtract3(b.p,a.p),t))
+                a.n = normal3(add3(a.n,multiply3(subtract3(b.n,a.n),t)))
+                a.color = blend3(a.color,b.color,t)
+                pol[n] = a
+                n += 1
+                append(borders,a.p)
+        for j in 2..n:
+            face3(m,pol[0],pol[j-1],pol[j])
+    if borders.len < 6:
+        return
+    # Sweep in bands. Pair crossings to preserve holes and disconnected
+    # regions such as a torus cross section.
+    normal := P3{1,0,0} if c.axis_name == 1 else P3{0,-1,0} if c.axis_name == 2 else P3{0,0,1}
+    u := P3{0,1,0} if c.axis_name == 1 else P3{1,0,0}
+    axis_name := cross3(normal,u)
+    heights: &list[f32] = heap([])
+    sides: &list[Segment] = heap([])
+    active: &list[Segment] = heap([])
+    pair_count: &list[Vec2] = heap([])
+    defer free(heights)
+    defer free(sides)
+    defer free(active)
+    defer free(pair_count)
+    for j in 0..borders.len/2:
+        a := borders[2*j]
+        b := borders[2*j+1]
+        p := Vec2{dot3(a,u),dot3(a,axis_name)}
+        r := Vec2{dot3(b,u),dot3(b,axis_name)}
+        if p.y != r.y:
+            append(heights,p.y)
+            append(heights,r.y)
+            append(sides,Segment{p,r} if p.y < r.y else Segment{r,p})
+    sort(heights)
+    sort(sides,side_order3)
+    first_layer := 0
+    base := multiply3(normal,-c.val if c.axis_name == 2 else c.val)
+    for j in 1..heights.len:
+        y := heights[j-1]
+        final_state := heights[j]
+        if final_state == y:
+            continue
+        while first_layer < sides.len and sides[first_layer].a.y <= y:
+            append(active,sides[first_layer])
+            first_layer += 1
+        clear(pair_count)
+        k := 0
+        while k < active.len:
+            l := active[k]
+            if l.b.y <= y:
+                active[k] = active[active.len-1]
+                _ = pop(active)
+                continue
+            slope_at := (l.b.x-l.a.x)/(l.b.y-l.a.y)
+            append(pair_count,Vec2{l.a.x+slope_at*(y-l.a.y),l.a.x+slope_at*(final_state-l.a.y)})
+            k += 1
+        sort(pair_count,pair_order3)
+        for i in 0..pair_count.len/2:
+            left_edge := pair_count[2*i]
+            right_edge := pair_count[2*i+1]
+            pol: array[Record3,4]
+            for t,p in [Vec2{left_edge.x,y},Vec2{right_edge.x,y},Vec2{right_edge.y,final_state},Vec2{left_edge.y,final_state}]:
+                pt := add3(base,add3(multiply3(u,p.x),multiply3(axis_name,p.y)))
+                pol[t] = Record3{p=pt,n=normal,color=c.color,opacity=m.appearance.opacity,polish=0.15}
+            face3(m,pol[0],pol[1],pol[2])
+            face3(m,pol[0],pol[2],pol[3])
+
+priv func side_order3(a: Segment,b: Segment) -> bool:
+    return a.a.y < b.a.y
+
+priv func pair_order3(a: Vec2,b: Vec2) -> bool:
+    return a.x+a.y < b.x+b.y

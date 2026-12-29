@@ -102,7 +102,7 @@ jobs:
           assert int(video['nb_frames']) < 10 * float(video['duration']), 'Expected variable frame durations'
           PY
       - if: matrix.sistema == 'linux-x86_64'
-        run: find examples src/prueba -path '*cache/tex*' -type f -delete
+        run: find examples tests -path '*cache/tex*' -type f -delete
       - name: Check the guides and run every example in both languages
         if: matrix.sistema == 'linux-x86_64'
         run: python3 guide/check.py ./video
@@ -110,9 +110,9 @@ jobs:
       - name: Compare bilingual scripts and drawings
         if: matrix.sistema == 'linux-x86_64'
         run: |
-          (cd src && "$FLAGC" test *.flg prueba/dictionary.flg -- bilingual)
-          python3 src/prueba/bilingual.py ./video
-          python3 src/prueba/drawing_languages.py ./video
+          (cd src && "$FLAGC" test *.flg ../tests/dictionary.flg -- bilingual)
+          python3 tests/bilingual.py ./video
+          python3 tests/drawing_languages.py ./video
       - run: ./test.sh video
       - run: ./test.sh voice
       - if: always()

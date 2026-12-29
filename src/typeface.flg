@@ -1,4 +1,4 @@
-module letras
+module typeface
 use math
 
 priv ON_CURVE = 1
@@ -325,10 +325,10 @@ func render_glyph(f: Font, glyph: i32, scale: f32, into: *&list[u8]) -> Glyph:
                 cells[row + i1] += d * am
             x = next
     reserve(into, into.len + width * height)
-    area: f32 = 0.0
+    plot_area: f32 = 0.0
     for k in 0..width * height:
-        area += cells[k]
-        append(into, u8(min(abs(area), 1.0) * 255.0 + 0.5))
+        plot_area += cells[k]
+        append(into, u8(min(abs(plot_area), 1.0) * 255.0 + 0.5))
     return Glyph{i32(width), i32(height), i32(left), i32(-top), advance}
 
 priv func outline(f: Font, glyph: i64, m: Matrix, edges: *&list[Edge], parts: *i64):
@@ -743,18 +743,18 @@ priv func read(b: &bytesview, at: i64, size: i64) -> i64: # big-endian, 0 past t
             n = n << 8 or b[k]
     return n
 
-# --- agregado para el motor de video: contornos y espaciado GPOS ---
+# Video engine extensions for outlines and GPOS spacing
 
-func contorno(f: Font, glyph: i32, scale: f32) -> &list[Edge]: # en pixeles, con y para abajo
+func glyph_outline(f: Font, glyph: i32, scale: f32) -> &list[Edge]: # Pixel coordinates with y increasing downward.
     edges: &list[Edge] = heap([])
     parts := 64
     outline(f, glyph, Matrix{scale, 0.0, 0.0, -scale, 0.0, 0.0}, edges, parts)
     return edges
 
-func avance(f: Font, glyph: i32) -> f32:
+func advance_width(f: Font, glyph: i32) -> f32:
     return f32(read(f.data, f.hmtx + 4 * min(i64(glyph), f.advances - 1), 2))
 
-func espacio(f: Font, a: i32, b: i32) -> f32: # lo que se corrige el avance entre dos letras
+func space(f: Font, a: i32, b: i32) -> f32: # Adjust the advance between two glyphs.
     d := f.data
     at, size := table(d, "GPOS", 0) iferror return 0.0
     if size == 0:
@@ -778,7 +778,7 @@ func espacio(f: Font, a: i32, b: i32) -> f32: # lo que se corrige el avance entr
                     value := pair(d, sub, a, b)
                     if value != null:
                         return f32(value)
-        return 0.0 # todos los idiomas comparten la misma tabla en estas fuentes
+        return 0.0 # These fonts share one table across languages.
     return 0.0
 
 priv func pair(d: &bytesview, sub: i64, a: i64, b: i64) -> i64?:

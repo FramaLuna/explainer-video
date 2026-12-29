@@ -1,0 +1,325 @@
+# Build with canvas.flg, typeface.flg, world3.flg, lang.flg and wgpu.flg. Run from the repository root.
+# No arguments generates plates and checks concurrency. Use cpuq bench for timing.
+use math
+use os
+use fs
+use image
+use typeface
+
+func save(g: *GPU3,m: *World3,identifier: &strview,w: i64 = 960,h: i64 = 540):
+    s := Readback3{}
+    defer free3(ptr(s))
+    pix: &list[u32] = heap([])
+    defer free(pix)
+    image3(g,m,w,h,ptr(s),ptr(pix))
+    if identifier == "meshes":
+        data_buf := trust read_file("src/fonts/SourceSansPro-Regular.ttf")
+        defer free(data_buf)
+        font_id := trust decode_font(data_buf)
+        defer free(font_id)
+        for i,t in ["Vertices","Faces","Edges"]:
+            text3(m,P3{f32(i-1)*3.15,0,2.75},t,font_id,50,ptr(s),pix[:])
+    output_data := filled(w*h*4,u8(255))
+    defer free(output_data)
+    for k,c in pix:
+        a := 255-(c >> 24)
+        output_data[4*k] = u8(min(255,((c >> 16) and 255)+a*18/255))
+        output_data[4*k+1] = u8(min(255,((c >> 8) and 255)+a*17/255))
+        output_data[4*k+2] = u8(min(255,(c and 255)+a*22/255))
+    png := encode_png(Image{i32(w),i32(h),output_data})
+    _ = write_file("salida/world3/"+identifier+".png",png)
+    free(png)
+
+func main():
+    _ = make_dir("salida/world3")
+    if args().len > 1:
+        benchmark3()
+        return
+    g := open_gpu()
+    defer close_gpu(g)
+    m := world3()
+    defer free3(m)
+    workers: &list[Thread[null]] = heap([])
+    for i in 0..4:
+        append(workers,parallel worker3(g,i))
+    for worker in workers:
+        wait(worker)
+    free(workers)
+    plates(g,m)
+    clear3(m)
+    room(m)
+    software := open_gpu(true)
+    defer close_gpu(software)
+    save(software,m,"room-warp")
+
+func little_cubes(m: *World3,n: i64):
+    v: &list[Cube3] = heap([])
+    defer free(v)
+    for z in 0..n:
+        for y in 0..n:
+            for x in 0..n:
+                p := P3{f32(x),f32(y),f32(z)}
+                c: u32 = 0xff3b82f6 if z < n/3 else 0xff14b8a6 if z < 2*n/3 else 0xfff88a00
+                append(v,Cube3{p,0.78,c,0.08+0.02*f32(x%4)})
+    cubes3(m,v)
+
+func measure3(g: *GPU3,m: *World3,n: i64,step_list: i64):
+    copies: array[Readback3,3]
+    pix: &list[u32] = heap([])
+    defer free(pix)
+    for iteration in 0..2:
+        t := clock()
+        total := n if iteration == 1 else step_list
+        for i in 0..total+step_list-1:
+            if i < total:
+                m.camera.rotation = 25.0+0.1*f32(i%100)
+                submit3(g,m,1920,1080,ptr(copies[i%step_list]))
+            if i >= step_list-1:
+                receive3(g,ptr(copies[(i+1)%step_list]),ptr(pix))
+        if iteration == 1:
+            print("software requested ",g.warp," in flight ",step_list," frames ",total," ms ",fixed((clock()-t)*1000.0/f64(total),3))
+    for i in 0..step_list:
+        free3(ptr(copies[i]))
+
+func benchmark3() where not @windows():
+    g := open_gpu()
+    defer close_gpu(g)
+    m := world3()
+    defer free3(m)
+    for identifier in ["shapes","room","cubes"]:
+        clear3(m)
+        if identifier == "shapes":
+            shapes(m)
+        elif identifier == "room":
+            room(m)
+        else:
+            little_cubes(m,32)
+        print(identifier," samples ",g.samples3d)
+        measure3(g,m,3,1)
+
+func benchmark3() where @windows():
+    for warp in [false,true]:
+        g := open_gpu(warp)
+        defer close_gpu(g)
+        m := world3()
+        defer free3(m)
+        room(m)
+        measure3(g,m,2 if warp else 60,1)
+        if not warp:
+            measure3(g,m,180,3)
+            memory3()
+            measure3(g,m,1000,3)
+            memory3()
+            measure3(g,m,1000,3)
+            memory3()
+        clear3(m)
+        little_cubes(m,32)
+        measure3(g,m,2 if warp else 80,1 if warp else 3)
+
+func room(m: *World3):
+    m.camera = Camera3{rotation=27,elevation=24,far_clip=17,look_at=P3{0,0,1.6}}
+    m.appearance.color = 0xff52627a
+    box3(m,P3{0,0,-0.1},P3{9,6,0.2})
+    m.appearance.color = 0xff8495ae
+    box3(m,P3{-4.5,0,2},P3{0.18,6,4})
+    box3(m,P3{0,3,0.7},P3{9,0.18,1.4})
+    box3(m,P3{0,3,3.8},P3{9,0.18,0.4})
+    for side_len in [-1.0,1.0]:
+        x := f32(side_len)
+        box3(m,P3{3.15*x,3,2.5},P3{2.7,0.18,2.2})
+    m.appearance = Appearance3{color=0xff6db8fb,emit_value=0.16}
+    box3(m,P3{0,3.1,2.5},P3{3.6,0.05,2.2})
+    m.appearance = Appearance3{color=0xff43516b}
+    for x in [-1.8,0.0,1.8]:
+        box3(m,P3{f32(x),2.9,2.5},P3{0.09,0.14,2.2})
+    for z in [1.4,2.5,3.6]:
+        box3(m,P3{0,2.9,f32(z)},P3{3.7,0.14,0.08})
+    box3(m,P3{0,2.79,1.37},P3{3.95,0.4,0.12})
+    for i in 0..3:
+        for j in 0..2:
+            x := f32(i-1)*2.85
+            y := f32(j)*2.3-1.3
+            m.appearance.color = 0xff253550
+            for dx in [-0.86,0.86]:
+                for dy in [-0.28,0.28]:
+                    box3(m,P3{x+f32(dx),y+f32(dy),0.39},P3{0.11,0.11,0.78})
+            m.appearance.color = 0xffe29a58
+            for k in 0..3:
+                box3(m,P3{x,y+f32(k-1)*0.31,0.83},P3{2.12,0.29,0.12})
+            m.appearance.color = 0xff14b8a6 if i != 1 else 0xfff1dfc8
+            box3(m,P3{x-0.48,y,0.93},P3{0.55,0.67,0.08})
+    m.appearance.color = 0xff24344b
+    cylinder3(m,P3{-1.55,0,3.5},P3{-1.55,0,4.28},0.027)
+    m.appearance.color = 0xff14b8a6
+    cone3(m,P3{-1.55,0,3.24},P3{-1.55,0,3.78},0.55)
+    m.appearance = Appearance3{color=0xffffd187,emit_value=2.4}
+    sphere3(m,P3{-1.55,0,3.17},0.22)
+    lamp3(m,P3{-1.55,0,2.91},0xffffcc8c,8)
+    lamp3(m,P3{0,2.2,2.6},0xff76caff,1.35)
+
+func nested(m: *World3):
+    for i in 0..3:
+        m.appearance = Appearance3{wireframe=true,width_px=4,color=0xff3b82f6 if i == 2 else 0xff14b8a6 if i == 1 else 0xfff88a00}
+        t := 3.6+f32(i)*2.25
+        box3(m,P3{},P3{t,t,t})
+    m.appearance = Appearance3{}
+    for i in 0..27:
+        m.appearance.color = 0xfff88a00 if i%3 == 0 else 0xfff2b455 if i%3 == 1 else 0xffffda91
+        box3(m,P3{f32(i%3-1),f32((i/3)%3-1),f32(i/9-1)},P3{0.81,0.81,0.81})
+
+func waves(m: *World3):
+    v: &list[P3] = heap([])
+    defer free(v)
+    for j in 0..101:
+        for i in 0..101:
+            x := f32(i-50)*0.08
+            y := f32(j-50)*0.08
+            r := sqrt(x*x+y*y)
+            append(v,P3{x,y,2.45*cos(r*2.5)/(1.0+0.5*r*r)})
+    surface3(m,v,101)
+    m.appearance = Appearance3{color=0xfff2ece1,wireframe=true,width_px=1.3,opacity=0.36}
+    for j in 0..101:
+        for i in 0..101:
+            k := i+j*101
+            if i > 0 and j%5 == 0:
+                line3(m,v[k-1],v[k],1.3)
+            if j > 0 and i%5 == 0:
+                line3(m,v[k-101],v[k],1.3)
+    m.camera = Camera3{rotation=26,elevation=27,far_clip=14,look_at=P3{0,0,0.28}}
+
+func sailboat(m: *World3):
+    if not model3(m,"tests/es/velero.obj"):
+        panic("Could not load sailboat")
+    m.appearance.color = 0xffe6ceaf
+    cylinder3(m,P3{0,0,0.7},P3{0,0,4.27},0.044)
+    m.appearance = Appearance3{color=0xff14b8a6,opacity=0.62}
+    plane3(m,P3{0,0,0.1},6,3.8)
+    m.camera = Camera3{rotation=26,elevation=18,far_clip=11.5,look_at=P3{0,0,1.6}}
+
+func shapes(m: *World3):
+    m.camera = Camera3{rotation=10,elevation=22,far_clip=12,look_at=P3{0,0,1.35}}
+    m.appearance.color = 0xff35425a
+    plane3(m,P3{},10.6,5.2)
+    m.appearance.color = 0xff3b82f6
+    sphere3(m,P3{-3.7,1,1.1},1.1)
+    m.appearance.color = 0xfff88a00
+    cone3(m,P3{-1.2,1,0},P3{-1.2,1,2.6},1.05)
+    m.appearance.color = 0xff14b8a6
+    cylinder3(m,P3{1.3,1,0},P3{1.3,1,2},0.91)
+    m.appearance.color = 0xffed6695
+    m.transform = rotate3(translate3(Matrix3{},P3{3.7,1,1.15}),65,P3{1,0,0})
+    torus3(m,P3{},0.88,0.29)
+    m.transform = Matrix3{}
+    begin_path: array[P3,121]
+    for i in 0..121:
+        t := f32(i)*0.15707963
+        begin_path[i] = P3{-4.6+f32(i)/40.0,-1.35+0.55*cos(t),0.75+0.55*sin(t)}
+    m.appearance.color = 0xffa782ff
+    tube3(m,begin_path[:],0.115)
+    m.appearance = Appearance3{color=0xfff2ece1,emit_value=0.45}
+    arrow3(m,P3{-0.9,-1.4,0.7},P3{1.1,-1.4,0.7},8)
+    m.appearance = Appearance3{color=0xff3b82f6,opacity=0.55}
+    box3(m,P3{2.45,-1.2,0.84},P3{1.6,1.6,1.6})
+    m.appearance.color = 0xfff88a00
+    sphere3(m,P3{3.3,-1.25,0.93},0.93)
+
+func plates(g: *GPU3,m: *World3):
+    wireframes(m)
+    save(g,m,"rings")
+    clear3(m)
+    crossings(m)
+    save(g,m,"crossings")
+    clear3(m)
+    meshes(m)
+    save(g,m,"meshes")
+    clear3(m)
+    nested(m)
+    save(g,m,"wireframe")
+    clear3(m)
+    waves(m)
+    save(g,m,"surface")
+    clear3(m)
+    sailboat(m)
+    save(g,m,"model")
+    clear3(m)
+    shapes(m)
+    save(g,m,"shapes")
+    clear3(m)
+    little_cubes(m,32)
+    save(g,m,"cubes")
+    clear3(m)
+    room(m)
+    save(g,m,"room")
+    for i in 0..8:
+        m.camera.rotation = 7.0+f32(i)*5.0
+        save(g,m,"camera"+i,640,360)
+
+func meshes(m: *World3):
+    point_list := [P3{-1,-1,0},P3{1,-1,0},P3{1,1,0},P3{-1,1,0},P3{0,0,2.35}]
+    faces := [0,1,2,3,-1,0,1,4,-1,1,2,4,-1,2,3,4,-1,3,0,4,-1]
+    colors: array[u32,5] = [0xff3b82f6,0xff14b8a6,0xfff88a00,0xfffc618a,0xffa881f5]
+    m.camera = Camera3{rotation=14,elevation=18,far_clip=10,look_at=P3{0,0,1.4}}
+    for i in 0..3:
+        m.transform = rotate3(translate3(Matrix3{},P3{f32(i-1)*3.15,0,0}),-15,P3{0,0,1})
+        m.appearance = Appearance3{color=0xfff2ece1,wireframe=i == 2,width_px=5}
+        if not mesh3(m,point_list[:],faces[:],colors[:],i == 1):
+            panic("Invalid mesh")
+    m.transform = Matrix3{}
+
+func worker3(g: *GPU3,i: i64):
+    m := world3()
+    defer free3(m)
+    s := Readback3{}
+    defer free3(ptr(s))
+    pix: &list[u32] = heap([])
+    defer free(pix)
+    m.camera = Camera3{rotation=0,elevation=0,far_clip=6}
+    box3(m,P3{},P3{1,1,1})
+    x,y,cap := project3(m,P3{0,1,0},320,180)
+    if not cap or x != 160.0 or y != 90.0:
+        panic("Incorrect projection")
+    for k in 0..24:
+        clear3(m)
+        m.appearance.color = 0xffee3311 if i%2 == 0 else 0xff1133ee
+        box3(m,P3{},P3{1,1,1})
+        image3(g,m,320,180,ptr(s),ptr(pix))
+        c := pix[90*320+160]
+        if pix[0] != 0 or c >> 24 != 255 or (((c >> 16) and 255) > (c and 255)) != (i%2 == 0):
+            panic("Frames got mixed up")
+
+where @windows():
+    priv extern "kernel32":
+        func GetCurrentProcess() -> *byte
+        func K32GetProcessMemoryInfo(h: *byte,p: *byte,n: u32) -> i32
+
+    func memory3():
+        counters: array[u64,10]
+        if K32GetProcessMemoryInfo(GetCurrentProcess(),ptr(counters) as *byte,80) != 0:
+            print("Private memory (KiB) ",counters[9]/1024)
+
+where not @windows():
+    func memory3():
+        return
+
+func wireframes(m: *World3):
+    m.camera = Camera3{rotation=8,elevation=21,far_clip=13,look_at=P3{0,0,1.2}}
+    m.appearance = Appearance3{color=0xff3b82f6,wireframe=true,width_px=2.6}
+    sphere3(m,P3{-4.25,0,1},1.12)
+    m.appearance.color = 0xff14b8a6
+    cylinder3(m,P3{-1.5,0,0},P3{-1.5,0,2},0.96)
+    m.appearance.color = 0xfff88a00
+    cone3(m,P3{1.32,0,0},P3{1.32,0,2.5},1.1)
+    m.transform = rotate3(translate3(Matrix3{},P3{4.2,0,1}),50,P3{1,0,0})
+    m.appearance.color = 0xffed6695
+    torus3(m,P3{},0.96,0.32)
+
+func crossings(m: *World3):
+    m.camera = Camera3{rotation=0,elevation=20,far_clip=11}
+    for i in 0..3:
+        m.transform = rotate3(Matrix3{},f32(i-1)*52,P3{0,0,1})
+        m.transform = rotate3(m.transform,90,P3{1,0,0})
+        m.appearance = Appearance3{color=0xff3b82f6 if i == 0 else 0xfff88a00 if i == 1 else 0xff14b8a6,opacity=0.57}
+        plane3(m,P3{},7,3.4)
+    m.transform = Matrix3{}
+    m.appearance = Appearance3{color=0xfff2ece1,emit_value=1.2}
+    arrow3(m,P3{-3,-2,-0.5},P3{3,2,0.5},9)
