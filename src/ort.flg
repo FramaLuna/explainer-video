@@ -1,13 +1,14 @@
 module ort
-# ONNX Runtime uses DirectML on Windows and CPU on Linux and macOS. Numbers index OrtApi.
+# Slots are offsetof(OrtApi, member) / sizeof(void*) in the ONNX Runtime 1.32 C header.
 use os
+use win32
 
 type Engine:
     api: *byte
     env: *byte
     opts: *byte
     memory: *byte
-    on_gpu: bool
+    device: &strview = "CPU"
 
 type Model:
     engine: *Engine
@@ -29,39 +30,107 @@ priv func check_status(m: *Engine, status: *byte):
     if status as u64 != 0:
         panic("" + (function_at(m, 2) as extern func(*byte) -> cstr)(status))
 
-func open_engine(directory: &strview) -> *Engine|LoadError:
+func accelerator_library(directory: &strview) -> &strview:
+    return directory+("/DirectML.dll" if @windows() else "/libonnxruntime_providers_webgpu.dylib" if @macos() else "/libonnxruntime_providers_webgpu.so")
+
+func open_engine(directory: &strview, gpu: bool) -> *Engine|LoadError:
+    name := "/onnxruntime.dll" if @windows() else "/libonnxruntime.dylib" if @macos() else "/libonnxruntime.so"
+    if @macos() and gpu:
+        name = "/libonnxruntime_gpu.dylib"
     if @windows():
-        _ = load_library(directory + "/DirectML.dll") # Load this version explicitly to avoid the old system copy.
-    l := try load_library(directory + ("/onnxruntime.dll" if @windows() else "/libonnxruntime.dylib" if @macos() else "/libonnxruntime.so"))
+        _ = load_library(accelerator_library(directory))
+    l := try load_library(directory+name)
     base := (trust find_symbol(l, "OrtGetApiBase") as extern func() -> *Base)()
     m := heap(Engine{})
-    m.api = (base.api)(23)
+    m.api = (base.api)(32 if gpu and not @windows() else 23)
+    if m.api as u64 == 0:
+        exit(1)
     check_status(m, (function_at(m, 3) as extern func(i32, cstr, **byte) -> *byte)(3, "voice", ptr(m.env)))
-    prepare(m)
-    dml := find_symbol(l, "OrtSessionOptionsAppendExecutionProvider_DML")
-    if dml != null and env("VIDEO_VOICE_CPU") is null:
-        check_status(m, (function_at(m, 17) as extern func(*byte) -> *byte)(m.opts)) # DirectML does not support memory patterns.
-        check_status(m, (function_at(m, 24) as extern func(*byte, i32) -> *byte)(m.opts, 1)) # One CPU thread suffices when the GPU runs the model.
-        failure_code := (dml as extern func(*byte, i32) -> *byte)(m.opts, 0)
-        m.on_gpu = failure_code as u64 == 0
-        if not m.on_gpu: # No compatible GPU.
-            (function_at(m, 93) as extern func(*byte))(failure_code)
-            prepare(m)
+    check_status(m, (function_at(m, 10) as extern func(**byte) -> *byte)(ptr(m.opts)))
+    if gpu:
+        if @windows():
+            append_dml := trust find_symbol(l,"OrtSessionOptionsAppendExecutionProvider_DML")
+            attach_dml(m,append_dml as *byte)
+        else:
+            attach_gpu(m,accelerator_library(directory))
     check_status(m, (function_at(m, 69) as extern func(i32, i32, **byte) -> *byte)(1, 0, ptr(m.memory)))
     return m
 
-priv func prepare(m: *Engine): # Retry with fresh CPU options.
-    check_status(m, (function_at(m, 10) as extern func(**byte) -> *byte)(ptr(m.opts)))
+# DirectML takes the index from IDXGIFactory::EnumAdapters. EnumAdapters1
+# preserves this order and reports DXGI_ADAPTER_FLAG_SOFTWARE.
+priv func dxgi_method(object: *byte, index: i64) -> *byte:
+    return (((object as **byte).* + 8*index) as **byte).*
+
+priv func attach_dml(m: *Engine, add: *byte) where @windows():
+    lib := load_library("dxgi.dll")
+    if lib is LoadError:
+        exit(1)
+    create := trust find_symbol(lib,"CreateDXGIFactory1") as extern func(*GUID,**byte) -> i32
+    iid := GUID{0x770aae78,0xf26f,0x4dba,[0xa8,0x29,0x25,0x3c,0x83,0xd1,0xb3,0x87]}
+    factory := 0 as *byte
+    if create(ptr(iid),ptr(factory)) < 0:
+        exit(1)
+    enum_adapter := dxgi_method(factory,12) as extern func(*byte,u32,**byte) -> i32
+    selected := -1
+    capacity := 0
+    for i in 0..64:
+        adapter := 0 as *byte
+        if enum_adapter(factory,u32(i),ptr(adapter)) < 0:
+            break
+        # DXGI_ADAPTER_DESC1 on x64: 128 wide characters, four IDs,
+        # three SIZE_T memory fields, LUID and flags.
+        desc := tmp(312)
+        result := (dxgi_method(adapter,10) as extern func(*byte,*byte) -> i32)(adapter,desc)
+        (dxgi_method(adapter,2) as extern func(*byte) -> u32)(adapter)
+        if result < 0 or (((desc+304) as *u32).* and 2) != 0:
+            continue
+        dedicated := ((desc+272) as *i64).*
+        if selected < 0 or dedicated > capacity:
+            selected = i
+            capacity = dedicated
+            m.device = heap(tmp(desc as wstr))
+    (dxgi_method(factory,2) as extern func(*byte) -> u32)(factory)
+    if selected < 0:
+        exit(1)
+    check_status(m,(function_at(m,17) as extern func(*byte) -> *byte)(m.opts))
+    check_status(m,(function_at(m,24) as extern func(*byte,i32) -> *byte)(m.opts,1))
+    check_status(m,(add as extern func(*byte,i32) -> *byte)(m.opts,i32(selected)))
+
+priv func attach_dml(m: *Engine, add: *byte) where not @windows():
+    exit(1)
+
+priv func attach_gpu(m: *Engine, path: &strview):
+    check_status(m,(function_at(m,301) as extern func(*byte,cstr,cstr) -> *byte)(m.env,"webgpu",cstr(path)))
+    devices := 0 as **byte
+    count := 0
+    check_status(m,(function_at(m,303) as extern func(*byte,***byte,*i64) -> *byte)(m.env,ptr(devices),ptr(count)))
+    adapter := VulkanAdapter{}
+    if @linux():
+        adapter = hardware_adapter()
+    best := 0 as *byte
+    for i in 0..count:
+        ep := ((devices as *byte+8*i) as **byte).*
+        if view((function_at(m,312) as extern func(*byte) -> cstr)(ep)) != "WebGpuExecutionProvider":
+            continue
+        hw := (function_at(m,316) as extern func(*byte) -> *byte)(ep)
+        if (function_at(m,307) as extern func(*byte) -> i32)(hw) != 1:
+            continue
+        id := (function_at(m,308) as extern func(*byte) -> u32)(hw)
+        if @linux() and adapter.vendor != id:
+            continue
+        best = ep
+        m.device = adapter.name if @linux() else "Apple GPU"
+        break
+    if best as u64 == 0:
+        exit(1)
+    check_status(m,(function_at(m,24) as extern func(*byte,i32) -> *byte)(m.opts,1))
+    key := cstr("powerPreference")
+    value := cstr("high-performance")
+    check_status(m,(function_at(m,304) as extern func(*byte,*byte,**byte,i64,*cstr,*cstr,i64) -> *byte)(m.opts,m.env,ptr(best),1,ptr(key),ptr(value),1))
 
 func open_model(m: *Engine, filename: &strview) -> Model:
     o := Model{m, 0 as *byte}
-    failure_code := open_session(m, filename, ptr(o.session))
-    if failure_code as u64 != 0 and m.on_gpu: # Fall back to CPU if the GPU cannot run this model.
-        (function_at(m, 93) as extern func(*byte))(failure_code)
-        m.on_gpu = false
-        prepare(m)
-        failure_code = open_session(m, filename, ptr(o.session))
-    check_status(m, failure_code)
+    check_status(m,open_session(m,filename,ptr(o.session)))
     return o
 
 priv func open_session(m: *Engine, filename: &strview, session: **byte) -> *byte:
@@ -101,3 +170,44 @@ func execute(o: Model, identifiers: &listview[cstr], inputs: &listview[Tensor], 
 
 func release(m: *Engine, t: Tensor):
     (function_at(m, 96) as extern func(*byte))(t.val)
+
+# Linux ORT enumerates PCI hardware even when the only usable Vulkan
+# driver is a CPU rasterizer. Check Vulkan itself before starting Dawn.
+priv type VulkanAdapter:
+    name: &strview = ""
+    vendor: u32
+
+priv func hardware_adapter() -> VulkanAdapter:
+    lib := load_library("libvulkan.so.1")
+    if lib is LoadError:
+        exit(1)
+    create := trust find_symbol(lib,"vkCreateInstance") as extern func(*byte,*byte,**byte) -> i32
+    destroy := trust find_symbol(lib,"vkDestroyInstance") as extern func(*byte,*byte)
+    enumerate := trust find_symbol(lib,"vkEnumeratePhysicalDevices") as extern func(*byte,*u32,**byte) -> i32
+    properties := trust find_symbol(lib,"vkGetPhysicalDeviceProperties") as extern func(*byte,*byte)
+    # VkInstanceCreateInfo, sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO.
+    info: array[u64,8]
+    info[0] = 1
+    instance := 0 as *byte
+    if create(ptr(info) as *byte,0 as *byte,ptr(instance)) != 0:
+        exit(1)
+    defer destroy(instance,0 as *byte)
+    count: u32 = 0
+    if enumerate(instance,ptr(count),0 as **byte) != 0 or count == 0:
+        exit(1)
+    devices := tmp(i64(count)*8)
+    if enumerate(instance,ptr(count),devices as **byte) != 0:
+        exit(1)
+    selected := VulkanAdapter{}
+    for i in 0..i64(count):
+        # VkPhysicalDeviceProperties starts with five uint32 fields and deviceName.
+        props := tmp(4096)
+        properties(((devices+8*i) as **byte).*,props)
+        kind := ((props+16) as *u32).*
+        if kind == 1 or kind == 2: # integrated or discrete GPU
+            selected = VulkanAdapter{heap(view((props+20) as cstr)),((props+8) as *u32).*}
+            if kind == 2:
+                break
+    if selected.name == "":
+        exit(1)
+    return selected

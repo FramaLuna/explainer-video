@@ -68,7 +68,7 @@ priv extern "c":
     func dup2(fd: i32, target: i32) -> i32
     func fcntl(fd: i32, cmd: i32, ...) -> i32
 
-priv func launch_voice(args_list: &list[&strview], folder: &strview, errors: *File) -> Process|FsError:
+func launch_voice(args_list: &list[&strview], folder: &strview, errors: *File) -> Process|FsError:
     fds: array[i32,2]
     failure := FsError{5,"pipe","stderr"}
     if @windows():
@@ -100,7 +100,7 @@ priv func launch_voice(args_list: &list[&strview], folder: &strview, errors: *Fi
         defer dup2(old,2)
         return spawn(args_list,folder)
 
-priv func drain_voice(stream: File, keep: bool) -> &str:
+func drain_voice(stream: File, keep: bool) -> &str:
     tail := heap("")
     defer close(stream)
     while true:

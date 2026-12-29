@@ -282,6 +282,9 @@ func cli_args() -> &list[&strview]:
     return result
 
 func main():
+    if args().len == 6 and args()[1] == "-supertonic-worker":
+        gpu_worker()
+        return
     t0 := clock()
     lang.arguments = cli_args()
     lang.speech = lang.ui
@@ -382,7 +385,7 @@ func main():
     if not check_only and not contains(lang.arguments, "-no-voice"):
         how_many, seconds := record_missing(texts, script.lexicon, voices)
         if how_many > 0:
-            print(tr("Voice: ","voz: "), how_many, tr(" sentence, "," oración, ") if how_many == 1 else tr(" sentences, "," oraciones, "), fixed(seconds, 1), tr(" s of audio in "," s de audio en "), fixed(clock() - t1, 1), " s")
+            print(tr("Voice: ","voz: "), how_many, tr(" sentence, "," oración, ") if how_many == 1 else tr(" sentences, "," oraciones, "), fixed(seconds, 1), tr(" s of audio in "," s de audio en "), fixed(clock() - t1, 1), " s", " ("+speech_device.name+")" if speech_device.name != "" else "")
     t2 := clock()
     fonts := load_fonts()
     total_duration := 0.0

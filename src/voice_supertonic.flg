@@ -60,9 +60,11 @@ type Speaker:
     style: &list[f32] # 50 x 256
     pace: &list[f32] # 8 x 16
 
-func open_speaker(dll: &strview, models: &strview) -> *Speaker:
-    m := open_engine(dll)
+func open_speaker(dll: &strview, models: &strview, gpu: bool) -> *Speaker:
+    m := open_engine(dll,gpu)
     if m is LoadError:
+        if @macos() and not gpu:
+            abort_with_error(tr("Built-in speech needs macOS 13.4 or later. Check the runtime in lib/. ","La voz incluida requiere macOS 13.4 o posterior. Revisá las bibliotecas en lib/. ")+m)
         panic("" + m)
     l := heap(Speaker{engine = m, indices = heap([]), style = heap([]), pace = heap([])})
     l.duration_s = open_model(m, models + "/onnx/duration_predictor.onnx")
@@ -192,7 +194,10 @@ func record_audio(l: *Speaker, batch: &listview[Sentence], directory: &strview):
     audio_samples: &list[i64] = heap([])
     step_list := 0
     for k in 0..n:
-        s := i64(((durations.data_buf + 4 * k) as *f32).* / f32(SPEED) * 44100.0)
+        duration := ((durations.data_buf + 4 * k) as *f32).* / f32(SPEED)
+        if not (duration > 0.0 and duration < 3600.0):
+            exit(1)
+        s := i64(duration * 44100.0)
         append(audio_samples, s)
         step_list = max(step_list, (s + CHUNK_SIZE - 1) / CHUNK_SIZE)
     noise := zeros(n * 144 * step_list)
@@ -226,6 +231,16 @@ func record_audio(l: *Speaker, batch: &listview[Sentence], directory: &strview):
         current_time = follows
     wave := execute(l.pronounce, ptr([cstr("latent")]), ptr([current_time]), "wav_tts")
     interval := wave.total / n
+    if m.device != "CPU": # Validate the entire batch before publishing any of it.
+        for k in 0..n:
+            peak := 0.0
+            for j in 0..min(interval,audio_samples[k]):
+                x := f64(((wave.data_buf+4*(k*interval+j)) as *f32).*)
+                if not (abs(x) < 1e6):
+                    exit(1)
+                peak = max(peak,abs(x))
+            if peak < 0.002:
+                exit(1)
     for k, o in batch:
         if not save_voice(wave.data_buf + 4 * interval * k, min(audio_samples[k], interval), directory + "/" + hex(o.lookup_key, 16) + ".i16"):
             abort_with_error(lang.voice+tr(": silent recording: ",": grabación sin sonido: ")+o.spoken)
@@ -246,10 +261,95 @@ func supertonic(remaining: &list[Sentence], directory: &strview):
         print(tr("Downloading missing voice files (up to 400 MB, once)","falta la voz; la bajo una sola vez (400 MB)"))
         download_voice()
     sort(remaining, shortest) # Batch sentences of similar length.
-    l := open_speaker(dll, models)
+    speech_device.name = "CPU"
+    if remaining.len > 2 and env("VIDEO_VOICE_CPU") is null and path_exists(accelerator_library(dll)):
+        pending := heap(remaining[:])
+        try_gpu(ptr(pending),directory)
+        if pending.len > 0:
+            synthesize_batches(open_speaker(dll,models,false),pending,directory)
+        return
+    synthesize_batches(open_speaker(dll,models,false),remaining,directory)
+
+context speech_device:
+    name: &strview = ""
+
+# A lost device can abort the driver process. Keep the renderer and CPU
+# runtime outside it. Only complete, atomically published clips survive.
+priv func try_gpu(remaining: *&list[Sentence], directory: &strview):
+    folder := voice_workspace()
+    manifest := folder+"/sentences"
+    data := heap("")
+    for o in remaining:
+        data += o.spoken
+        add_byte(data,0)
+    failure := write_file(manifest,data)
+    free(data)
+    if failure is null:
+        run_gpu_worker(manifest,directory)
+        device := read_file(folder+"/device")
+        if not (device is FsError):
+            before := remaining.len
+            for i in reverse 0..remaining.len:
+                if path_exists(directory+"/"+hex(remaining[i].lookup_key,16)+".i16"):
+                    _ = remove(remaining,i)
+            if remaining.len < before:
+                speech_device.name = heap(trim(view(device))+(" + CPU" if remaining.len > 0 else ""))
+            free(device)
+    _ = remove_file(manifest)
+    _ = remove_file(folder+"/device")
+    _ = remove_file(folder)
+
+# Bound a stalled driver without imposing a limit on the video duration.
+priv func run_gpu_worker(manifest: &strview, directory: &strview):
+    command: &list[&strview] = heap([program_path(),"-supertonic-worker",lang.voice,lang.speech,manifest,directory])
+    errors := File{fd=-1}
+    p := launch_voice(command,"",ptr(errors))
+    if p is FsError:
+        if errors.fd >= 0:
+            close(errors)
+        return
+    close(p.input)
+    diagnostics := parallel drain_voice(errors,false)
+    output := parallel drain_voice(p.output,false)
+    last := clock()
+    progress := file_dir(manifest)+"device"
+    size := 0
+    while not done(p):
+        sleep(0.05)
+        current := file_size(progress) iferror 0
+        if current > size:
+            size = current
+            last = clock()
+        if clock()-last > 120.0:
+            kill(p)
+            break
+    _ = wait(ptr(p))
+    a := wait(diagnostics)
+    b := wait(output)
+    free(a)
+    free(b)
+
+func gpu_worker():
+    a := args()
+    if not contains(words(SUPER_VOICES),a[2]) or not contains(words(SUPER_LANGUAGES),a[3]):
+        exit(1)
+    lang.speech = a[3]
+    select_voice(a[2],false)
+    raw := trust read_file(a[4])
+    pending: &list[Sentence] = heap([])
+    for text in split(view(raw),"\x00"):
+        if text != "":
+            append(pending,Sentence{heap(""),heap(text),heap([]),heap([]),voice_hash(provider.prefix+text)})
+    speaker := open_speaker(file_dir(program_path())+"lib",voice_folder(),true)
+    trust write_file(file_dir(a[4])+"device",speaker.engine.device)
+    synthesize_batches(speaker,pending,a[5],file_dir(a[4])+"device")
+
+priv func synthesize_batches(l: *Speaker, remaining: &list[Sentence], directory: &strview, progress: &strview = ""):
     k := 0
     while k < remaining.len:
         end_value := min(k + BATCH_SIZE, remaining.len)
         with scratch():
             record_audio(l, remaining[k:end_value], directory)
+        if progress != "":
+            _ = append_to_file(progress,"\n")
         k = end_value
