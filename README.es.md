@@ -2,42 +2,40 @@
 
 # Video explicativo
 
-Con esta skill, tu IA te responde con un video narrado en vez de darte un texto largo para leer. Los gráficos y las animaciones están hechos para tu pregunta. Pedilo del largo que quieras, desde un resumen de un minuto hasta una clase de una hora.
+Una skill para agentes de IA (Claude Code, Codex y otros que admiten skills). Con ella, tu IA te arma rápido un video narrado para explicarte algo, con gráficos y animaciones hechos para tu pregunta, así no tenés que leer la respuesta como texto. El video puede durar lo que pidas, desde un minuto hasta una hora. Recibís un MP4 con animaciones en 2D y 3D y un archivo de subtítulos.
 
 - «Explicame con un video por qué hay dos mareas altas por día».
 - «Explicame con un video por qué este código es lento».
 - «Mostrame cómo funciona esta parte de mi proyecto».
 - «Haceme un video de una hora que me enseñe paso a paso cómo funcionan las redes neuronales».
 
-![Contenedores, una neurona, la luz en una sala y engranajes, animados](docs/muestra.webp)
-
-Funciona con Claude Code, Codex y otros agentes que admiten skills. Recibís un MP4 con animaciones en 2D y 3D y un archivo de subtítulos.
-
-El agente escribe un guion y unos programas cortos para dibujar. Un motor propio hecho en [Flag](https://github.com/FramaLuna/flag-lang) anima los dibujos al ritmo de la voz. Un video de dos o tres minutos se dibuja en menos de un minuto, a 1080p y 60 cuadros por segundo, en Windows con una GTX 1070.
+![Escenas animadas de contenedores, una neurona, luz en una sala y engranajes](docs/muestra.webp)
 
 ## Instalar
 
-1. Bajá el archivo de tu sistema de [Releases](https://github.com/FramaLuna/explainer-video/releases/latest) y descomprimilo. Elegí el paquete con el ejecutable. Queda una carpeta `explainer-video`.
-2. Si ya tenés `video-explicativo` o `explainer-video`, mové la versión anterior fuera de la carpeta de skills de tu agente. Dejá solo la nueva en esa carpeta.
+1. Bajá el archivo para tu sistema y procesador desde [Releases](https://github.com/FramaLuna/explainer-video/releases/latest) y descomprimilo. Elegí el paquete de tu plataforma, que trae el ejecutable y deja una carpeta `explainer-video`.
+2. Si ya tenías `video-explicativo` o `explainer-video`, mové esa carpeta vieja fuera del directorio de skills de tu agente y poné ahí la nueva `explainer-video`. Dejá una sola copia por agente.
    - Claude Code: `~/.claude/skills/`
    - Codex: `~/.codex/skills/`
-3. Hacé una pregunta, por ejemplo *«¿Me mostrás con un video en qué parte tarda más mi programa?»*.
+3. Hacé una pregunta, por ejemplo: *«¿Me mostrás con un video en qué parte tarda más mi programa?»*.
 
-El modelo de voz admite 31 idiomas y diez perfiles. Se descarga la primera vez (unos 400 MB). Los paquetes incluyen todo lo necesario para grabar el MP4.
+La primera vez que lo usás, el motor baja el modelo de voz (unos 400 MB), que admite 31 idiomas y diez voces. En Windows usa la placa de video si es compatible con DirectX 12; en Mac, Linux o Windows sin DirectX 12 usa el procesador. Los paquetes ya traen todo lo necesario para grabar el MP4.
 
 | | Windows | Mac | Linux |
 |---|---|---|---|
 | Grabar el video | Media Foundation | AVFoundation (macOS 11+) | FFmpeg mínimo incluido |
 | Fórmulas (opcional) | [MiKTeX](https://miktex.org/download) | `brew install --cask mactex-no-gui` | `sudo apt install texlive-latex-extra dvisvgm` |
-| Dibujos 3D | nada | nada | un controlador de Vulkan; sin placa, `sudo apt install mesa-vulkan-drivers` |
+| Dibujos 3D | incluido | incluido | un controlador de Vulkan; sin placa, `sudo apt install mesa-vulkan-drivers` |
 
-La voz usa la placa de video en Windows si es compatible con DirectX 12; si no, el procesador, igual que en Mac y Linux.
+En Mac el ejecutable no está firmado. Si el sistema lo bloquea, verificá el archivo descargado con el `SHA256SUMS` de la versión y usá **Abrir de todos modos** en Privacidad y seguridad si confiás en el ejecutable.
 
-En Mac el programa no está firmado. Si el sistema lo bloquea, verificá la descarga con `SHA256SUMS` de la versión y usá **Abrir de todos modos** en Privacidad y seguridad si confiás en el ejecutable.
+## Cómo funciona
 
-## Cómo se ve un video por dentro
+El agente escribe un guion en texto plano y programas de dibujo en un subconjunto de Python. Un motor hecho en [Flag](https://github.com/FramaLuna/flag-lang) dibuja y anima todo al ritmo de la voz. En una PC con Windows y una GTX 1070, genera dos o tres minutos de video a 1080p y 60 cuadros por segundo en menos de un minuto.
 
-El guion dice qué se escucha y qué se mueve con cada palabra. Guardalo como `luz.guion`.
+![Cuadros de cinco videos: engranajes, una neurona, contenedores, pixeles y círculos](docs/videos.jpg)
+
+El guion ata cada movimiento a las palabras que se escuchan (`luz.guion`):
 
 ```text
 idioma: es
@@ -50,7 +48,7 @@ La luz entra {entra}por la ventana y avanza columna por columna, hasta pasar por
     @lamp señala s.lampara, mientras s.giro -> 40 durante 3
 ```
 
-Guardá el dibujo en `codigo/sala.py` junto al guion. El motor ejecuta un subconjunto de Python.
+El dibujo va junto al guion en `codigo/sala.py` y corre directo en el motor:
 
 ```python
 # codigo/sala.py
@@ -66,7 +64,7 @@ def dibuja(avance=0, giro=0):            # esto corre en cada cuadro; los parám
     texto(12, 13.1, f"columna {int(avance)}", tam=34)
 ```
 
-La [guía en español](guide/es.md) explica el lenguaje y los cinco pasos. Para probarlo a mano, corré el ejecutable desde la carpeta de la skill con las rutas a tus archivos.
+Para probarlo a mano, corré el ejecutable desde la carpeta de la skill con la ruta a tu guion:
 
 ```sh
 ./video luz.guion -revisa
@@ -74,21 +72,17 @@ La [guía en español](guide/es.md) explica el lenguaje y los cinco pasos. Para 
 ./video -biblioteca
 ```
 
-Usá `idioma: es` para narrar en español u otro código admitido como `pt`. Con `voz: F2` podés elegir entre F1–F5 y M1–M5. Por defecto se usa M3. Con `-ffmpeg` le das prioridad al FFmpeg instalado. Los [ejemplos](examples/) traen un `.guion` en español y un `.script` en inglés.
+Poné `idioma: es` (u otro código admitido, como `pt`) y `voz: F2` (`F1`–`F5` o `M1`–`M5`; la predeterminada es `M3`) para cambiar de idioma o de voz. Con `-ffmpeg` le das prioridad al FFmpeg instalado en tu sistema. La [guía en español](guide/es.md) explica el lenguaje completo y los cinco pasos, y en [ejemplos](examples/) hay archivos `.guion` en español y `.script` en inglés.
 
-![Cuadros de cinco videos](docs/videos.jpg)
+## Biblioteca de dibujos
 
-## La biblioteca
+Los guiones pueden usar directo cualquiera de los 51 dibujos animados incluidos, o importarlos dentro de un dibujo propio.
 
-51 dibujos animados con parámetros, para usar directo o adentro de otro:
+![Los dibujos de la biblioteca con sus nombres](docs/biblioteca.jpg)
 
-![Los dibujos de la biblioteca](docs/biblioteca.jpg)
+## Compilar desde el código fuente
 
-## Compilar
-
-Hace falta `flagc` 0.9.0 de [Flag](https://github.com/FramaLuna/flag-lang/releases) y un compilador de C.
-
-Las pruebas usan Python 3.10 o posterior. La suite completa usa FFmpeg y ffprobe para revisar el resultado. En Linux, las compilaciones locales usan el FFmpeg del sistema. Si querés compilar también el grabador de la versión distribuida, instalá make, pkg-config y NASM y ejecutá `BUILD_RECORDER=1 ./libraries.sh`.
+Necesitás `flagc` 0.9.0 de [Flag](https://github.com/FramaLuna/flag-lang/releases) y un compilador de C. Las pruebas usan Python 3.10 o posterior, y la suite completa usa FFmpeg y ffprobe para revisar la salida. En Linux, las compilaciones locales usan el FFmpeg del sistema; si querés compilar también el grabador de los paquetes, instalá make, pkg-config y NASM y corré `BUILD_RECORDER=1 ./libraries.sh`.
 
 ```sh
 ./libraries.sh
@@ -99,8 +93,10 @@ python3 guide/check.py ./video
 ./install.sh                     # o ./install.sh ~/.codex/skills
 ```
 
-El instalador usa Claude Code por defecto y guarda las versiones anteriores de ambos nombres en `salida/`. El diseño está en [DESIGN.md](DESIGN.md) y las novedades en [CHANGELOG.md](CHANGELOG.md).
+`./install.sh` instala en Claude Code por defecto y guarda las versiones anteriores de ambos nombres en `salida/`. El diseño del motor está en [DESIGN.md](DESIGN.md) y los cambios por versión en [CHANGELOG.md](CHANGELOG.md).
 
 ## Licencias
 
-El código es [MIT](LICENSE). La voz es [Supertonic 3](https://huggingface.co/Supertone/supertonic-3), de Supertone, con licencia OpenRAIL-M, que pone condiciones de uso: se baja de su sitio y no viene en este repositorio. Las letras son Source Sans Pro (Adobe) y Cascadia Mono (Microsoft), con licencia OFL. Las costas de los mapas son de [Natural Earth](https://www.naturalearthdata.com), de dominio público. Los paquetes incluyen [ONNX Runtime](https://github.com/microsoft/onnxruntime), DirectML en Windows y [wgpu-native](https://github.com/gfx-rs/wgpu-native) en Linux y Mac; sus licencias están en `licencias/`. En Linux se incluye además un ejecutable independiente de FFmpeg con x264 bajo la GPL, con el código fuente y las instrucciones de compilación en `lib/ffmpeg-source.tar`.
+El motor es [MIT](LICENSE). La voz es [Supertonic 3](https://huggingface.co/Supertone/supertonic-3), de Supertone, bajo OpenRAIL-M, que pone condiciones de uso: se baja aparte y no viene en este repositorio. Las tipografías son Source Sans Pro (Adobe) y Cascadia Mono (Microsoft), bajo licencia OFL. Las costas de los mapas son de [Natural Earth](https://www.naturalearthdata.com), de dominio público.
+
+Los paquetes incluyen [ONNX Runtime](https://github.com/microsoft/onnxruntime), DirectML en Windows y [wgpu-native](https://github.com/gfx-rs/wgpu-native) en Linux y Mac. En Linux se suma un ejecutable independiente de FFmpeg con x264 bajo la GPL, junto con su código fuente y las instrucciones de compilación en `lib/ffmpeg-source.tar`. Las licencias de terceros están en `licencias/`.
