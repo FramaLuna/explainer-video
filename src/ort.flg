@@ -1,0 +1,88 @@
+module ort
+# Lo justo de ONNX Runtime para correr modelos: en Windows, en la placa con DirectML; en Linux y Mac, en el procesador. Los numeros son el lugar de cada funcion en OrtApi.
+use os
+
+type Motor:
+    api: *byte
+    env: *byte
+    opciones: *byte
+    memoria: *byte
+
+type Modelo:
+    motor: *Motor
+    sesion: *byte
+
+type Tensor:
+    valor: *byte
+    datos: *byte
+    total: i64
+
+priv type Base:
+    api: extern func(u32) -> *byte
+    version: extern func() -> cstr
+
+priv func funcion(m: *Motor, k: i64) -> *byte:
+    return ((m.api + 8 * k) as **byte).*
+
+priv func bien(m: *Motor, estado: *byte):
+    if estado as u64 != 0:
+        panic("" + (funcion(m, 2) as extern func(*byte) -> cstr)(estado))
+
+func abre_motor(carpeta: &strview) -> *Motor|LoadError:
+    if @windows():
+        _ = load_library(carpeta + "/DirectML.dll") # tiene que ser esta y no la vieja del sistema
+    l := try load_library(carpeta + ("/onnxruntime.dll" if @windows() else "/libonnxruntime.dylib" if @macos() else "/libonnxruntime.so"))
+    base := (trust find_symbol(l, "OrtGetApiBase") as extern func() -> *Base)()
+    m := heap(Motor{})
+    m.api = (base.api)(23)
+    bien(m, (funcion(m, 3) as extern func(i32, cstr, **byte) -> *byte)(3, "voz", ptr(m.env)))
+    bien(m, (funcion(m, 10) as extern func(**byte) -> *byte)(ptr(m.opciones)))
+    bien(m, (funcion(m, 17) as extern func(*byte) -> *byte)(m.opciones)) # DirectML no admite el patron de memoria
+    if @windows():
+        bien(m, (funcion(m, 24) as extern func(*byte, i32) -> *byte)(m.opciones, 1))
+    dml := find_symbol(l, "OrtSessionOptionsAppendExecutionProvider_DML")
+    if dml != null:
+        bien(m, (dml as extern func(*byte, i32) -> *byte)(m.opciones, 0))
+    bien(m, (funcion(m, 69) as extern func(i32, i32, **byte) -> *byte)(1, 0, ptr(m.memoria)))
+    return m
+
+func abre_modelo(m: *Motor, archivo: &strview) -> Modelo:
+    o := Modelo{m, 0 as *byte}
+    if @windows():
+        bien(m, (funcion(m, 7) as extern func(*byte, wstr, *byte, **byte) -> *byte)(m.env, wstr(archivo), m.opciones, ptr(o.sesion)))
+    else:
+        bien(m, (funcion(m, 7) as extern func(*byte, cstr, *byte, **byte) -> *byte)(m.env, cstr(archivo), m.opciones, ptr(o.sesion)))
+    return o
+
+priv func tensor_de(m: *Motor, datos: *byte, largo: i64, forma: &listview[i64], tipo: i32) -> *byte:
+    v := 0 as *byte
+    copia := heap(forma)
+    defer free(copia)
+    bien(m, (funcion(m, 49) as extern func(*byte, *byte, i64, *i64, i64, i32, **byte) -> *byte)(m.memoria, datos, largo, ptr(copia[0]), copia.len, tipo, ptr(v)))
+    return v
+
+func tensor(m: *Motor, datos: &list[f32], forma: &listview[i64]) -> Tensor: # los datos tienen que seguir vivos
+    return Tensor{tensor_de(m, ptr(datos[0]) as *byte, datos.len * 4, forma, 1), ptr(datos[0]) as *byte, datos.len}
+
+func tensor(m: *Motor, datos: &list[i64], forma: &listview[i64]) -> Tensor:
+    return Tensor{tensor_de(m, ptr(datos[0]) as *byte, datos.len * 8, forma, 7), ptr(datos[0]) as *byte, datos.len}
+
+func corre(o: Modelo, nombres: &listview[cstr], entradas: &listview[Tensor], salida: cstr) -> Tensor:
+    m := o.motor
+    valores: array[*byte, 8]
+    letras: array[cstr, 8]
+    for k in 0..entradas.len:
+        valores[k] = entradas[k].valor
+        letras[k] = nombres[k]
+    sale := salida
+    t := Tensor{}
+    bien(m, (funcion(m, 9) as extern func(*byte, *byte, *cstr, **byte, i64, *cstr, i64, **byte) -> *byte)(o.sesion, 0 as *byte, ptr(letras[0]), ptr(valores[0]), entradas.len, ptr(sale), 1, ptr(t.valor)))
+    bien(m, (funcion(m, 51) as extern func(*byte, **byte) -> *byte)(t.valor, ptr(t.datos)))
+    info := 0 as *byte
+    bien(m, (funcion(m, 65) as extern func(*byte, **byte) -> *byte)(t.valor, ptr(info)))
+    bien(m, (funcion(m, 64) as extern func(*byte, *i64) -> *byte)(info, ptr(t.total)))
+    (funcion(m, 99) as extern func(*byte))(info)
+    return t
+
+func suelta(m: *Motor, t: Tensor):
+    (funcion(m, 96) as extern func(*byte))(t.valor)

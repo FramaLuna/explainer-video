@@ -1,0 +1,5 @@
+Python=páiton
+PyTorch=páitorch
+GPT-2=ge pe te dos
+GPT-3=ge pe te tres
+LeNet=lenet

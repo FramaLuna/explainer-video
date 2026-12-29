@@ -1,0 +1,67 @@
+# derivada | Funciones
+
+Una {curva}curva cualquiera, y un punto que se mueve. {recta}Esta recta la toca en un solo lugar. {mueve}Si el punto camina, la recta gira con él.
+    @ grafico g = x -3..3 y -2..7 izquierda
+    @curva curva f = g "x^2" "x²"
+        punto p = f 1
+    @recta tangente t = p, valor v = "pendiente: " pendiente p derecha
+    @mueve p -> -2 durante 2
+        p -> 2.4
+
+La {area}suma de estos rectángulos se {parece}parece cada vez más al área. Y la curva puede {cambia}cambiar.
+    @ saca t, saca p
+    @area area a = f 0..2 partes 4, valor s = "suma: " area a decimales 3 derecha
+    @parece a -> partes 40
+    @cambia f -> "2+sin(2x)"
+
+# formulas | Fórmulas que se transforman
+
+La {def}definición es un límite. {abre}Abrimos el cuadrado, {queda}y queda el doble de equis.
+    @ texto t = "La derivada de *x²*" grande arriba
+    @def formula d = "\lim_{h\to 0}\frac{(x+h)^2-x^2}{h}"
+    @abre d -> "\lim_{h\to 0}\frac{\dato{2xh+h^2}}{h}"
+    @queda d -> "\dato{2x}"
+
+# datos | Tablas, barras y listas
+
+Una {tabla}tabla, con {fila}una fila marcada, y {celda}un valor que cambia.
+    @tabla tabla t = nombre hp mana / ana 100 20 / bo 35 80 / cy 70 10 izquierda
+    @fila marca t.fila2, pinta t.hp dato
+    @celda t.2.hp -> 30
+        señala t.3.mana
+
+Y unas {barras}barras que se comparan solas, {uno}con una lista {dos}al costado.
+    @barras barras b = "Python" 900 "C" 12.5 "Flag" 14 unidad "ms" abajo
+    @uno lista l = "SIMD: ocho cuentas a la vez" "Hilos: cuatro núcleos trabajando" derecha
+    @dos sigue l
+
+# redes | Diagramas y redes
+
+Así viaja {entra}un dato por {pasa}el sistema. Y así es una {red}red, cuando {piensa}piensa.
+    @ diagrama d = a "Texto" -> b "Tokens" -> c "Modelo" -> e "Respuesta"; b -> m "Memoria" -> c; a -> c arriba
+    @entra pulso d a b c e
+    @pasa pinta d.c dato
+    @red red r = 3 5 5 2 abajo
+    @piensa pulso r
+
+# espacio | En tres dimensiones
+
+Una {sup}superficie tiene valles. {bola}Una bola {baja}baja por donde más cae. Y la {gira}miramos de costado.
+    @ espacio e = x -3..3 y -3..3 z 0..6
+    @sup superficie s = e "0.4*(x^2+y^2)+sin(2x)*0.6+1"
+    @bola bola b = s 2.4 2.2
+    @baja camino c = s 2.4 2.2 pasos 40 ritmo 0.12 rosa
+    @gira gira e 100 durante 3
+
+También {solidos}sólidos, {curva}curvas y {vector}vectores.
+    @ limpia
+        espacio k = x -3..3 y -3..3 z -2..2 izquierda, espacio j = x -2..2 y -2..2 z 0..4 derecha
+    @solidos cubo c1 = k -1.5 -1 0 tam 0.8 azul, toro c2 = k 1.4 1 0 tam 0.9 naranja, esfera c3 = k 1.2 -1.6 0 tam 0.7 verde
+    @curva curva3 h = j "cos(t)*1.3" "sin(t)*1.3" "t/4" 0..14 rosa
+    @vector vector v = j 1.5 1.5 3 verde, mientras gira k 60 durante 3
+
+# codigo | Código
+
+Este {bucle}bucle ordena. {aca}Acá cambia dos de lugar.
+    @bucle codigo c = orden.py
+    @aca foco c 5..7

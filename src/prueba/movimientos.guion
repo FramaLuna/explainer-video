@@ -1,0 +1,44 @@
+# carrera | Una carrera
+
+Las tres visitan los mismos números, y {salen}salen juntas. Una llega enseguida, otra tarda un poco, y la última todavía sigue caminando, sigue, sigue, y recién ahora llega.
+    @salen barras b = "fórmula" 3.3 "lista" 85 "cadena" 659 unidad "ms" carrera durante 6
+
+# vector | De a ocho
+
+El cursor {va}avanza de a ocho celdas, y en cada paso hace las ocho cuentas a la vez, hasta el final de la tira.
+    @ tira a = "precio" x32 azul arriba
+        tira b = "total" x32 azul centro
+    @va recorre a 1..32 verde de 8 durante 3, recorre b 1..32 naranja de 8 durante 3.4
+
+# hilos | Cuatro hilos
+
+Cada hilo {va}toma su parte, y los cuatro avanzan a la vez.
+    @ tira a = "filas" x32 azul
+    @va recorre a 1..8 verde de 2 durante 3, recorre a 9..16 naranja de 2 durante 3.2, recorre a 17..24 violeta de 2 durante 2.8, recorre a 25..32 rosa de 2 durante 3.1
+
+# orden | Ordenar
+
+Las ventas {or}se ordenan por cliente, y el monto las sigue. Después {vis}salto a una, a otra y a otra, y {vu}un valor vuela a su lugar, {ca}y otro cambia.
+    @ tira c = "cliente" 2 1 3 2 1 2 azul grande arriba
+        tira m = "monto" 30 10 50 20 40 60 naranja grande centro
+        tira t = "total" x3 verde grande abajo
+    @or ordena c m
+    @vis visita m 5 1 4 2 rosa durante 2
+    @vu vuela m.1 t.1 dato
+    @ca m.6 -> 7
+
+# cambia | Un programa que cambia
+
+Este programa suma. {uno}Ahora le agrego una pregunta, {dos}y ahora lo hago con todas las filas a la vez.
+    @ codigo c = "total = 0" "for s in Sales:" "    total += s.amount" "print(total)"
+    @uno c -> "total = 0" "for s in Sales:" "    if s.day == 3:" "        total += s.amount" "print(total)"
+    @dos c -> "total = 0" "forall s in Sales:" "    if s.day == 3:" "        total += s.amount" "print(total)"
+        foco c 2
+
+# suma | Dos valores que se juntan
+
+El segundo {va}vale la suma de sus dos vecinos, {otro}y el cuarto también.
+    @ tira a = "antes" 1 4 2 5 3 azul grande arriba
+        tira d = "después" x5 verde grande abajo
+    @va suma a.1 a.3 en d.2 3
+    @otro suma a.3 a.5 en d.4 5

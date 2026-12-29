@@ -1,0 +1,4 @@
+interface:
+  display_name: "Video explicativo"
+  short_description: "Videos narrados estilo 3Blue1Brown, en minutos"
+  default_prompt: "Usá $video-explicativo para explicar esto con un video."

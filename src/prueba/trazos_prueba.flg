@@ -1,0 +1,287 @@
+# Desde la raiz, compilar como compila.sh sustituyendo main.flg por este archivo
+# e incluyendo trazos.flg. Sin argumentos hace las laminas, con banco mide.
+use math
+use fs
+use os
+use image
+use letras
+
+func termina_mal(s: &strview) -> never:
+    panic(s)
+
+priv func fuentes2(e: *Escena):
+    for nombre in ["SourceSansPro-Regular.ttf","CascadiaMono.ttf","SourceSansPro-SemiBold.ttf"]:
+        datos := read_file("C:/Windows/Fonts/"+nombre)
+        if datos is FsError:
+            datos = read_file((env("LOCALAPPDATA") ifnull "")+"/Microsoft/Windows/Fonts/"+nombre)
+        if datos is FsError:
+            panic(nombre)
+        f := decode_font(datos)
+        if f is FontError:
+            panic(nombre)
+        append(e.fuentes,f)
+
+priv func png2(l: *Lienzo, nombre: &strview, x: i64 = 0, y: i64 = 0, zoom: i64 = 1):
+    w := l.w if zoom == 1 else 960
+    h := l.h if zoom == 1 else 600
+    pix := lleno(w*h*4,u8(255))
+    for j in 0..h:
+        for i in 0..w:
+            c := l.obra[(y+j/zoom)*l.w+x+i/zoom]
+            k := 4*(j*w+i)
+            pix[k] = u8((c>>16) and 255)
+            pix[k+1] = u8((c>>8) and 255)
+            pix[k+2] = u8(c and 255)
+    _ = write_file("salida/trazos/"+nombre+".png",encode_png(Image{i32(w),i32(h),pix}))
+    free(pix)
+
+priv func fondo2(c: u32) -> Estilo2:
+    return Estilo2{fondo=Pintura2{color=c}}
+
+priv func titulo2(p: *Pluma,e: *Escena, x: f32,y: f32,s: &strview):
+    _ = texto2(p,e,x,y,s,30,2,0,fondo2(0xffb4acbf))
+
+priv func lamina2(p: *Pluma, e: *Escena):
+    l := p.pintor.lienzo
+    limpia(l)
+    colores: array[u32,3] = [0xff3b82f6,0xff14b8a6,0xffffe9b0]
+    tinta := Pintura2{colores=ptr(colores),grados=26}
+    s := inicia2(p)
+    rect2(s,0,0,1920,1080)
+    _ = pinta2(p,s,Estilo2{fondo=Pintura2{colores=ptr([0xff121116,0xff252337]),grados=25}})
+    titulo2(p,e,90,74,"01    Curvas y longitud")
+    titulo2(p,e,715,74,"02    Recorte y opacidad")
+    titulo2(p,e,1320,74,"03    Texto y fórmula")
+    s = inicia2(p)
+    assert svg2(s,"M90 310 c120-420 250 230 360-80 s140-50 165 62")
+    a := linea2(0xff484561,6)
+    _ = pinta2(p,s,a)
+    a.borde = tinta
+    a.ancho = 8
+    a.trazo = 0.87
+    a.flecha = true
+    a.brillo = 14
+    _ = pinta2(p,s,a)
+    s = inicia2(p)
+    assert svg2(s,"M90 405q65-105 130 0t130 0T480 405 Q545 300 610 405")
+    a = linea2(HILO,6)
+    a.raya = 17
+    _ = pinta2(p,s,a)
+    s = inicia2(p)
+    assert svg2(s,"M740 165 h430 v265 h-430z M945 207 a90 90 0 1 0 0 180 A90 90 0 1 0 945 207z")
+    _ = recorta2(p,s)
+    guarda2(p,0.62)
+    for i in 0..4:
+        s = inicia2(p)
+        arco2(s,760+130*f32(i),290,142,190)
+        _ = pinta2(p,s,fondo2(CACHE))
+    _ = restaura2(p)
+    _ = restaura2(p)
+    s = inicia2(p)
+    arco2(s,945,297,72,72,-90,158,true)
+    _ = pinta2(p,s,Estilo2{fondo=Pintura2{colores=ptr([0xffffe9b0,DATO,0xffdf3657]),radial=true},sombra=24})
+    s = inicia2(p)
+    arco2(s,1575,445,236,252,202,338)
+    _ = texto2(p,e,0,0,"La luz sigue la curva",46,2,0.5,Estilo2{fondo=tinta},s)
+    f := "\\frac{1}{\\sqrt{2\\pi}}e^{-x^2/2}"
+    err := compone(ptr([f]),"salida/trazos/tex")
+    if err is ErrorDeTex:
+        panic(err.que)
+    _ = formula2(p,e,1575,355,formula_de(f,"salida/trazos/tex"),62)
+    titulo2(p,e,90,555,"04    Interpolación de contornos")
+    uno := Senda{}
+    dos := Senda{}
+    assert svg2(ptr(uno),"M0-99 L94-31 58 80 -58 80 -94-31Z")
+    assert svg2(ptr(dos),"M80 80 V-80 H-80 V80 Z")
+    for i in 0..5:
+        s = inicia2(p)
+        morfa2(s,ptr(uno),ptr(dos),f32(i)/4)
+        for j in 0..s.pts.len:
+            s.pts[j].x += 182+228*f32(i)
+            s.pts[j].y += 758
+        _ = pinta2(p,s,Estilo2{fondo=tinta,sombra=20})
+        _ = texto2(p,e,182+228*f32(i),926,""+(25*i)+" %",26,1)
+    libera2(ptr(uno))
+    libera2(ptr(dos))
+    titulo2(p,e,1320,555,"05    Matriz y desenfoque")
+    guarda2(p)
+    mueve2(p,1575,765)
+    gira2(p,-14)
+    escala2(p,1.15,1.05)
+    guarda2(p,0.9,22)
+    s = inicia2(p)
+    rect2(s,-180,-66,360,132,30)
+    _ = pinta2(p,s,Estilo2{fondo=tinta})
+    _ = restaura2(p)
+    _ = texto2(p,e,0,0,"Óptica",86,2,0.5,Estilo2{fondo=Pintura2{color=0xff131426},borde=Pintura2{color=TINTA},ancho=2})
+    _ = restaura2(p)
+    png2(l,"formas")
+    png2(l,"borde",442,148,5)
+
+priv func datos2(p: *Pluma,e: *Escena, v: &listview[f32]):
+    l := p.pintor.lienzo
+    limpia(l)
+    titulo2(p,e,80,70,"01    Celdas y avance por columnas")
+    titulo2(p,e,990,70,"02    Interpolación bilineal")
+    z := Mapa2{datos=v,nx=1000,ny=1000,minimo=-1,maximo=1,hasta=862.5}
+    _ = mapa2(p,80,120,850,350,z)
+    z.suave = true
+    z.hasta = 1000
+    _ = mapa2(p,990,120,850,350,z)
+    z = Mapa2{datos=ptr([0.1,0.3,0.5,0.7,0.9,0.8,0.6,0.4,0.2,0.0,0.3,0.5,0.7,0.9,1.0]),nx=5,ny=3,hasta=4.65,decimales=1}
+    _ = mapa2(p,80,530,850,280,z,e)
+    foto := read_file("src/prueba/foto.png")
+    if foto is FsError:
+        panic("foto")
+    im := decode_png(foto)
+    if im is ImageError:
+        panic("png")
+    t := textura2(im)
+    guarda2(p)
+    mueve2(p,1410.3,760.8)
+    gira2(p,9)
+    _ = imagen2(p,-270,-175,540,350,ptr(t),Estilo2{sombra=24})
+    _ = restaura2(p)
+    libera_textura2(ptr(t))
+    v2: &list[Punto] = heap([])
+    seg: &list[Lado] = heap([])
+    for i in 0..2000:
+        x := 80+f32(i)*0.42
+        y := 930+48*sin(x*0.03)
+        append(v2,Punto{x,y+25*sin(x*1.2)})
+        append(seg,Lado{Punto{x,y+50},Punto{x+0.5,y+59}})
+    _ = puntos2(p,v2,1.6,fondo2(CACHE))
+    _ = segmentos2(p,seg,linea2(HILO,0.7))
+    png2(l,"datos")
+
+priv func cuadro2(p: *Pluma,e: *Escena,modo: i64,v: &listview[f32],fase: f32):
+    limpia(p.pintor.lienzo)
+    if modo == 4:
+        _ = mapa2(p,460.2,40.4,985.6,965.6,Mapa2{datos=v,nx=1000,ny=1000,suave=true,hasta=900+fase,minimo=-1,maximo=1})
+        return
+    if modo >= 2:
+        _ = mapa2(p,460,40,1000,1000,Mapa2{datos=v,nx=1000,ny=1000,suave=modo == 3,minimo=-1,maximo=1})
+        return
+    for i in 0..200:
+        x := 68+94*f32(i%20)+fase
+        y := 55+96*f32(i/20)
+        s := inicia2(p)
+        a := fondo2(CACHE)
+        if i%2 == 0:
+            arco2(s,x,y,24,24)
+        else:
+            rect2(s,x-30,y-21,60,42,7)
+            a = fondo2(DATO)
+        if i%40 == 0 and modo == 1:
+            a.brillo = 16
+        _ = pinta2(p,s,a)
+    for i in 0..20:
+        _ = texto2(p,e,68+94*f32(i)+fase,1010,"Luz "+i,26,0)
+
+func main():
+    e := Escena{}
+    fuentes2(ptr(e))
+    p := pluma2(pintor(1080,FONDO))
+    defer libera_pluma2(p)
+    datos := lleno(1000000,f32(0))
+    for i in 0..datos.len:
+        x := f32(i%1000)-500
+        y := f32(i/1000)-500
+        datos[i] = sin(sqrt(x*x+y*y)*0.055)*cos(x*0.014)
+    if args().len == 1:
+        verifica2(p)
+        lamina2(p,ptr(e))
+        datos2(p,ptr(e),datos)
+        muestras2(p,ptr(e))
+        return
+    # 0 referencia, 1 cuadro con brillo, 2 y 3 mapa 1:1, 4 bilineal a otra escala.
+    for modo in 0..5:
+        for i in 0..8:
+            cuadro2(p,ptr(e),modo,datos,f32(i)*0.1)
+        for vuelta in 0..3:
+            t := clock()
+            for i in 0..40:
+                cuadro2(p,ptr(e),modo,datos,f32(i)*0.1)
+            print(modo,"  ",fixed((clock()-t)*25,3)," ms")
+
+
+priv func verifica2(p: *Pluma):
+    l := p.pintor.lienzo
+    guarda2(p,0.5)
+    for i in 0..2:
+        s := inicia2(p)
+        rect2(s,10+20*f32(i),10,40,40)
+        _ = pinta2(p,s,fondo2(CACHE))
+    c := restaura2(p)
+    assert c == Caja{10,10,70,50}
+    assert l.obra[20*l.w+15] == l.obra[20*l.w+35]
+    assert l.obra[20*l.w+15] == mezcla(FONDO,CACHE,128)
+    s := inicia2(p)
+    assert svg2(s,"m10 10 30 0 0 30 -30 0z M15 15 v20 h20 V15 H15Z")
+    _ = recorta2(p,s)
+    s = inicia2(p)
+    rect2(s,-5,-5,80,80)
+    _ = pinta2(p,s,fondo2(DATO))
+    _ = restaura2(p)
+    assert l.obra[20*l.w+12] == DATO and l.obra[20*l.w+20] != DATO
+    assert p.nivel == 0 and p.pila.len == 0
+    s = inicia2(p)
+    assert svg2(s,"M1e2 1e2 l-2.5.5 C0 0 10 10 30 30 S12 15 17 19 a10 10 45 0110 20 Z")
+    assert not svg2(s,"M0 0 L12 !")
+    s = inicia2(p)
+    assert svg2(s,"M50 50 L150 50 M250 50 L350 50")
+    e := linea2(TINTA,4)
+    e.punta = 0
+    e.trazo = 0.75
+    c = pinta2(p,s,e)
+    assert c.x1 == 300
+    assert l.obra[50*l.w+280] == TINTA and l.obra[50*l.w+310] == FONDO
+    z := Mapa2{datos=ptr([0.0,1.0]),nx=2,ny=1,hasta=1.5}
+    c = mapa2(p,400.25,100,600,180,z)
+    assert c.x1 == 851 and l.obra[110*l.w+851] == FONDO
+    assert l.obra[110*l.w+850] == mezcla(FONDO,0xffffe9b0,64)
+
+priv func muestras2(p: *Pluma,e: *Escena):
+    l := p.pintor.lienzo
+    limpia(l)
+    titulo2(p,e,80,72,"Uniones y extremos")
+    for i in 0..3:
+        x := 105+310*f32(i)
+        s := inicia2(p)
+        camino2(s,ptr([Punto{x,350},Punto{x+115,170},Punto{x+220,350}]))
+        a := linea2(HILO,45)
+        a.union = i
+        a.punta = 3 if i == 2 else i
+        _ = pinta2(p,s,a)
+    titulo2(p,e,1030,72,"Curva suave y trazo parcial")
+    s := inicia2(p)
+    camino2(s,ptr([Punto{1030,220},Punto{1230,350},Punto{1420,135},Punto{1610,280},Punto{1820,155}]),false,true)
+    a := linea2(CACHE,10)
+    a.trazo = 0.93
+    a.flecha = true
+    _ = pinta2(p,s,a)
+    titulo2(p,e,80,500,"Imagen como pintura")
+    # JPG opcional de la prueba, si falta usa el PNG del repositorio.
+    datos := read_file("salida/trazos/foto.jpg")
+    jpg := datos is &bytes
+    if datos is FsError:
+        datos = read_file("src/prueba/foto.png")
+    if datos is FsError:
+        panic("foto")
+    im := decode_jpg(datos) if jpg else decode_png(datos)
+    if im is ImageError:
+        panic("imagen")
+    t := textura2(im)
+    s = inicia2(p)
+    arco2(s,510,765,415,219)
+    _ = pinta2(p,s,Estilo2{fondo=Pintura2{imagen=ptr(t),matriz=Afin2{1.0/830,0,0,1.0/438,-95.0/830,-546.0/438}},borde=Pintura2{color=HILO},ancho=3})
+    titulo2(p,e,1030,500,"Rotación y reducción")
+    for i in 0..4:
+        guarda2(p)
+        mueve2(p,1200+400*f32(i%2),664+245*f32(i/2))
+        gira2(p,-12+8*f32(i))
+        _ = imagen2(p,-165,-91,330,182,ptr(t))
+        _ = restaura2(p)
+    libera_textura2(ptr(t))
+    png2(l,"muestras")
+    png2(l,"union",335,245,4)

@@ -1,0 +1,234 @@
+# Formulas: LaTeX las compone todas en una pasada, y de ahi salen los contornos de cada simbolo. Quedan guardadas.
+use fs
+use os
+
+type Curva: # cubica; `corta` empieza un contorno nuevo
+    a: Punto
+    b: Punto
+    c: Punto
+    d: Punto
+    corta: bool
+
+type Trazado: # un simbolo
+    curvas: &list[Curva]
+    clave: u64
+
+type Simbolo: # un trazado en su lugar, en puntos de LaTeX a cuerpo 10
+    trazado: i64
+    x: f32
+    y: f32
+    color: u32 # 0: el de la formula
+    caja: Medida
+
+type Formula:
+    simbolos: &list[Simbolo]
+    caja: Medida
+
+type error ErrorDeTex:
+    formula: &strview
+    que: &strview
+
+shared context trazados: # los comparten todas las escenas; se llena antes de dibujar
+    todos: &list[Trazado] = heap([])
+
+priv ANTES_TEX = "\\documentclass{article}\n\\usepackage{amsmath,amssymb,xcolor}\n\\usepackage[active,tightpage]{preview}\n\\newcommand{\\dato}[1]{\\textcolor[HTML]{F88A00}{#1}}\n\\newcommand{\\cache}[1]{\\textcolor[HTML]{14B8A6}{#1}}\n\\newcommand{\\mal}[1]{\\textcolor[HTML]{FF7B9F}{#1}}\n\\newcommand{\\memoria}[1]{\\textcolor[HTML]{7FA9F5}{#1}}\n\\newcommand{\\hilo}[1]{\\textcolor[HTML]{D0B3FF}{#1}}\n\\newcommand{\\tenue}[1]{\\textcolor[HTML]{A39C94}{#1}}\n\\begin{document}\n"
+
+func huella_de(s: &bytesview) -> u64:
+    h: u64 = 14695981039346656037
+    for b in s:
+        h = (h xor b) * 1099511628211
+    return h
+
+priv func archivo_de(carpeta: &strview, formula: &strview) -> &strview:
+    return carpeta + "/" + hex(huella_de("v2" + formula), 16) + ".svg"
+
+func compone(formulas: &listview[&strview], carpeta: &strview) -> ErrorDeTex?: # las que todavia no estan
+    faltan: &list[&strview] = heap([])
+    defer free(faltan)
+    for f in formulas:
+        if not path_exists(archivo_de(carpeta, f)) and not contains(faltan, f):
+            append(faltan, f)
+    if faltan.len == 0:
+        return null
+    _ = make_dir(carpeta)
+    fuente := heap(ANTES_TEX)
+    for f in faltan:
+        fuente += "\\begin{preview}$\\displaystyle " + f + "$\\end{preview}\n"
+    fuente += "\\end{document}\n"
+    _ = write_file(carpeta + "/todas.tex", fuente)
+    salio := run_with_output(ptr(["latex", "-interaction=nonstopmode", "-halt-on-error", "todas.tex"]), carpeta)
+    if salio is FsError:
+        return ErrorDeTex{"", "no encuentro latex; hace falta MiKTeX o TeX Live"}
+    if salio.0 != 0:
+        que := "LaTeX no la entiende"
+        cual := 0
+        for linea in split(salio.1, "\n"):
+            if starts_with(linea, "! "):
+                que = heap(trim(linea[2:]))
+            elif starts_with(linea, "l."):
+                cual = (parse_int(words(linea[2:])[0]) ifnull 0) - 11
+        return ErrorDeTex{faltan[clamp(cual, 0, faltan.len - 1)], que}
+    otro := run_with_output(ptr(["dvisvgm", "--no-fonts", "--exact-bbox", "-v0", "-p1-", "-o", "p%p.svg", "todas.dvi"]), carpeta)
+    if otro is FsError or otro.0 != 0:
+        return ErrorDeTex{"", "dvisvgm no pudo sacar los contornos"}
+    cifras := ("" + faltan.len).len
+    for k, f in faltan:
+        n := "" + (k + 1)
+        while n.len < cifras:
+            n = "0" + n
+        _ = rename_file(carpeta + "/p" + n + ".svg", archivo_de(carpeta, f))
+    return null
+
+priv func atributo(marca: &strview, nombre: &strview) -> &strview:
+    en := find(marca, " " + nombre + "='") ifnull return ""
+    desde := en + nombre.len + 3
+    return marca[desde:desde + (find(marca[desde:], "'") ifnull 0)]
+
+priv func numero_de(marca: &strview, nombre: &strview) -> f32:
+    return f32(parse_float(atributo(marca, nombre)) ifnull 0.0)
+
+priv func color_hex(s: &strview) -> u32:
+    if s.len == 4: # #f80
+        return u32(parse_hex("" + s[1:2] + s[1:2] + s[2:3] + s[2:3] + s[3:4] + s[3:4]) ifnull 0) or 0xff000000
+    return u32(parse_hex(s[1:]) ifnull 0) or 0xff000000
+
+priv func curvas_de(d: &strview) -> &list[Curva]:
+    s: &list[Curva] = heap([])
+    k := 0
+    p := Punto{}
+    inicio := p
+    control := p
+    orden: byte = 'M'
+    corta := true
+    v: array[f32, 6]
+    while k < d.len:
+        c := d[k]
+        if c == ' ' or c == ',' or c == '\n':
+            k += 1
+            continue
+        if c >= 'A' and c <= 'Z' or c >= 'a' and c <= 'z':
+            orden = c
+            k += 1
+            if c == 'Z' or c == 'z':
+                if p != inicio:
+                    append(s, Curva{p, p, inicio, inicio, corta})
+                p = inicio
+                control = p
+                corta = true
+                continue
+        cuantos := 1 if orden == 'H' or orden == 'V' else 6 if orden == 'C' else 4 if orden == 'S' or orden == 'Q' else 2
+        for j in 0..cuantos:
+            while k < d.len and (d[k] == ' ' or d[k] == ',' or d[k] == '\n'):
+                k += 1
+            desde := k
+            if k < d.len and (d[k] == '-' or d[k] == '+'):
+                k += 1
+            punto := false
+            while k < d.len and (d[k] >= '0' and d[k] <= '9' or d[k] == '.' and not punto):
+                punto = punto or d[k] == '.'
+                k += 1
+            v[j] = f32(parse_float(d[desde:k]) ifnull 0.0)
+            if k == desde:
+                return s # algo que no entendemos
+        switch orden:
+        case 'M':
+            p = Punto{v[0], v[1]}
+            inicio = p
+            control = p
+            corta = true
+            orden = 'L'
+            continue
+        case 'L', 'H', 'V':
+            q := Punto{v[0], v[1]} if orden == 'L' else Punto{v[0], p.y} if orden == 'H' else Punto{p.x, v[0]}
+            append(s, Curva{p, p, q, q, corta})
+            p = q
+            control = p
+        case 'C':
+            append(s, Curva{p, Punto{v[0], v[1]}, Punto{v[2], v[3]}, Punto{v[4], v[5]}, corta})
+            control = Punto{v[2], v[3]}
+            p = Punto{v[4], v[5]}
+        case 'S':
+            append(s, Curva{p, Punto{2.0 * p.x - control.x, 2.0 * p.y - control.y}, Punto{v[0], v[1]}, Punto{v[2], v[3]}, corta})
+            control = Punto{v[0], v[1]}
+            p = Punto{v[2], v[3]}
+        case 'Q', 'T':
+            q := Punto{v[0], v[1]} if orden == 'Q' else Punto{2.0 * p.x - control.x, 2.0 * p.y - control.y}
+            z := Punto{v[2], v[3]} if orden == 'Q' else Punto{v[0], v[1]}
+            append(s, Curva{p, Punto{p.x + (q.x - p.x) * 2.0 / 3.0, p.y + (q.y - p.y) * 2.0 / 3.0}, Punto{z.x + (q.x - z.x) * 2.0 / 3.0, z.y + (q.y - z.y) * 2.0 / 3.0}, z, corta})
+            control = q
+            p = z
+        case:
+            return s
+        corta = false
+    return s
+
+priv func trazado_de(curvas: &list[Curva], clave: u64) -> i64:
+    for k, t in trazados.todos:
+        if t.clave == clave:
+            free(curvas)
+            return k
+    append(trazados.todos, Trazado{curvas, clave})
+    return trazados.todos.len - 1
+
+priv func caja_de(t: i64, x: f32, y: f32) -> Medida:
+    m := Medida{1e9, 1e9, -1e9, -1e9}
+    for c in trazados.todos[t].curvas:
+        for p in [c.a, c.b, c.c, c.d]:
+            m = Medida{min(m.x0, x + p.x), min(m.y0, y + p.y), max(m.x1, x + p.x), max(m.y1, y + p.y)}
+    return m
+
+func formula_de(texto: &strview, carpeta: &strview) -> Formula:
+    f := Formula{heap([]), Medida{1e9, 1e9, -1e9, -1e9}}
+    datos := read_file(archivo_de(carpeta, texto))
+    if datos is FsError:
+        return f
+    defer free(datos)
+    s := view(datos)
+    nombres: &map[&strview, i64] = heap({})
+    defer free(nombres)
+    colores: &list[u32] = heap([0])
+    defer free(colores)
+    en_defs := false
+    k := 0
+    while true:
+        k += find(s[k:], "<") ifnull break
+        fin := k + (find(s[k:], ">") ifnull break)
+        marca := s[k:fin]
+        k = fin
+        if starts_with(marca, "<defs"):
+            en_defs = true
+        elif starts_with(marca, "</defs"):
+            en_defs = false
+        elif starts_with(marca, "<g"):
+            relleno := atributo(marca, "fill")
+            append(colores, color_hex(relleno) if relleno.len > 0 else colores[colores.len - 1])
+        elif starts_with(marca, "</g"):
+            _ = pop(colores)
+        else:
+            t := -1
+            x := numero_de(marca, "x")
+            y := numero_de(marca, "y")
+            if starts_with(marca, "<path"):
+                d := atributo(marca, "d")
+                t = trazado_de(curvas_de(d), huella_de(d))
+                if en_defs:
+                    nombres[atributo(marca, "id")] = t
+                    continue
+            elif starts_with(marca, "<rect"):
+                w := numero_de(marca, "width")
+                h := numero_de(marca, "height")
+                q := [Punto{0.0, 0.0}, Punto{w, 0.0}, Punto{w, h}, Punto{0.0, h}]
+                lados: &list[Curva] = heap([])
+                for j in 0..4:
+                    append(lados, Curva{q[j], q[j], q[(j + 1) % 4], q[(j + 1) % 4], j == 0})
+                t = trazado_de(lados, huella_de("r" + w + "x" + h))
+            elif starts_with(marca, "<use"):
+                href := atributo(marca, "xlink:href")
+                t = nombres[href[1:]] ifnull -1
+            if t < 0 or trazados.todos[t].curvas.len == 0:
+                continue
+            relleno := atributo(marca, "fill")
+            m := caja_de(t, x, y)
+            append(f.simbolos, Simbolo{t, x, y, color_hex(relleno) if relleno.len > 0 else colores[colores.len - 1], m})
+            f.caja = Medida{min(f.caja.x0, m.x0), min(f.caja.y0, m.y0), max(f.caja.x1, m.x1), max(f.caja.y1, m.y1)}
+    return f

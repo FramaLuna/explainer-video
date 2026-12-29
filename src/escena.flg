@@ -1,0 +1,733 @@
+# Una escena es datos: figuras con propiedades, y animaciones que las cambian. Cada cuadro sale solo del tiempo.
+use letras
+use math
+use image
+use utf8
+
+ALFA = 0
+X0 = 1 # rectangulo: dos esquinas; linea y flecha: dos puntas; texto: donde empieza la linea de base; circulo: el centro
+Y0 = 2
+X1 = 3
+Y1 = 4 # circulo: el radio
+PARTE = 5 # cuanto se dibujo, de 0 a 1
+ANCHO = 6 # del trazo
+ESCALA = 7
+MEZCLA = 8 # de la primera cuenta a la segunda
+TINTE = 9 # lugar en la paleta, o -1 si va con su color
+PROPIEDADES = 10
+
+type Estado = array[f32, 10]
+type enum Forma = Rectangulo|Linea|Texto|Circulo|Flecha|Funcion|Area|PuntoEn|Tangente|Secante|Valor|Foto|Espacio|Cuerpo|Camara|Pulso|Arco|Dibujo
+
+type Figura: # medidas en pixeles de 1080p
+    forma: Forma
+    inicio: Estado
+    fin: Estado # como queda despues de todas las animaciones escritas hasta ahora
+    color: u32
+    borde: u32
+    radio: f32
+    raya: f32 # largo de cada raya, o 0 si es continua
+    desde: i64 # sus letras
+    hasta: i64
+    caja: Medida # de un texto, contada desde su punto; de un cuerpo, sus datos fijos
+    renglon: i64 # del guion, para los avisos
+    pieza: i64 # a cual pertenece
+    ref: array[i64, 3] = [-1, -1, -1] # otras figuras de las que depende
+    cuentas: array[i64, 12] = [-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1] # la mezcla va de una a la siguiente
+    plano: i64 = -1
+    clase: i64 # de un cuerpo o de un valor
+    nota: &strview = "" # lo que va antes de un valor
+    cola: &strview = "" # y despues
+
+type Medida:
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+
+type Letra:
+    fuente: i64 # o -1: un trazado de una formula
+    glifo: i32
+    x: f32
+    y: f32
+    escala: f32
+    color: u32
+
+type Plano: # donde esta un grafico en la pantalla, y que valores muestra
+    x0: f32
+    y0: f32
+    x1: f32
+    y1: f32
+    a: f64
+    b: f64
+    c: f64
+    d: f64
+    z0: f64
+    z1: f64
+
+type Animacion:
+    figura: i64
+    propiedad: i64
+    desde: f32
+    hasta: f32
+    t0: f64
+    t1: f64
+    pareja: bool # sin acelerar ni frenar
+
+type Escena:
+    dibujos: &list[*DibujoGuion] = heap([])
+    focos: &list[FocoDibujo] = heap([])
+    fondos: &list[i64] = heap([])
+    figuras: &list[Figura] = heap([])
+    letras: &list[Letra] = heap([])
+    animaciones: &list[Animacion] = heap([])
+    primera: &list[i64] = heap([]) # de cada figura, y una mas al final
+    momentos: &list[f64] = heap([]) # cuando termina cada accion
+    planos: &list[Plano] = heap([])
+    cuentas: &list[Cuenta] = heap([])
+    paleta: &list[u32] = heap([])
+    fotos: &list[Image] = heap([])
+    fuentes: &list[Font] = heap([])
+    dura: f64
+
+func suave(t: f64) -> f64: # la misma curva que `smooth` de Manim
+    borde := 0.0066928509242848554
+    return clamp((1.0 / (1.0 + exp(-10.0 * (t - 0.5))) - borde) / (1.0 - 2.0 * borde), 0.0, 1.0)
+
+func ordena(e: *Escena): # las animaciones de cada figura quedan juntas y en orden
+    sort(e.animaciones, antes)
+    clear(e.primera)
+    k := 0
+    for f in 0..e.figuras.len + 1:
+        while k < e.animaciones.len and e.animaciones[k].figura < f:
+            k += 1
+        append(e.primera, k)
+
+priv func antes(a: Animacion, b: Animacion) -> bool:
+    return a.figura < b.figura or a.figura == b.figura and a.t0 < b.t0
+
+func estado(e: *Escena, f: i64, t: f64) -> Estado:
+    s := e.figuras[f].inicio
+    for k in e.primera[f]..e.primera[f + 1]:
+        a := ptr(e.animaciones[k])
+        if t < a.t0:
+            break
+        if t >= a.t1:
+            s[a.propiedad] = a.hasta
+        else:
+            u := (t - a.t0) / (a.t1 - a.t0)
+            s[a.propiedad] = a.desde + (a.hasta - a.desde) * f32(u if a.pareja else suave(u))
+    if f == 0 and e.focos.len > 0:
+        sigue_grupo(e,t,s)
+    return s
+
+func cambia(e: *Escena, f: i64, desde: f64, hasta: f64) -> bool: # ella, o algo de lo que depende
+    for k in e.primera[f]..e.primera[f + 1]:
+        a := ptr(e.animaciones[k])
+        if a.t0 <= hasta and a.t1 > desde:
+            return true
+    if f == 0:
+        for foco in e.focos:
+            if foco.desde <= hasta and foco.fin > desde and cambia(e,foco.figura,desde,hasta):
+                return true
+    g := ptr(e.figuras[f])
+    if g.forma is Cuerpo: # lo dibuja su espacio
+        return false
+    if g.ref[0] < 0 and not g.forma is Espacio or estado(e, f, hasta)[ALFA] <= 0.002:
+        return false
+    if g.forma is Espacio:
+        for h in f + 1..e.figuras.len:
+            if e.figuras[h].forma is Cuerpo and e.figuras[h].ref[0] == f:
+                for k in e.primera[h]..e.primera[h + 1]:
+                    a := ptr(e.animaciones[k])
+                    if a.t0 <= hasta and a.t1 > desde:
+                        return true
+    for r in g.ref:
+        if r >= 0 and cambia(e, r, desde, hasta):
+            return true
+    return false
+
+# --- graficos de funciones ---
+
+func en_x(p: Plano, x: f64) -> f32:
+    return p.x0 + f32((x - p.a) / (p.b - p.a)) * (p.x1 - p.x0)
+
+func en_y(p: Plano, y: f64) -> f32:
+    return p.y1 - f32((y - p.c) / (p.d - p.c)) * (p.y1 - p.y0)
+
+func mezclada(e: *Escena, g: *Figura, m: f64, x: f64, y: f64) -> f64: # mezcla 1.5: entre la segunda cuenta y la tercera
+    k := i64(m)
+    u := m - f64(k)
+    a := evalua(e.cuentas[g.cuentas[k]], x, y)
+    return a if u <= 0.0 else a + (evalua(e.cuentas[g.cuentas[k + 1]], x, y) - a) * u
+
+func altura(e: *Escena, f: i64, t: f64, x: f64, y: f64 = 0.0) -> f64: # de una funcion o una superficie, que puede estar cambiando
+    return mezclada(e, ptr(e.figuras[f]), f64(estado(e, f, t)[MEZCLA]), x, y)
+
+func pendiente(e: *Escena, f: i64, t: f64, x: f64) -> f64:
+    return (altura(e, f, t, x + 1e-5) - altura(e, f, t, x - 1e-5)) / 2e-5
+
+func suma_area(e: *Escena, f: i64, t: f64) -> f64: # la de sus rectangulos, o la de la curva
+    g := ptr(e.figuras[f])
+    s := estado(e, f, t)
+    a := f64(s[X0])
+    b := f64(s[X1])
+    n := i64(s[Y0] + 0.5)
+    de_verdad := n < 1
+    if de_verdad:
+        n = 400
+    h := (b - a) / f64(n)
+    total := 0.0
+    for k in 0..n:
+        total += altura(e, g.ref[0], t, a + h * (f64(k) + (0.5 if de_verdad else 0.0))) * h
+    return total
+
+func valor_de(e: *Escena, f: i64, t: f64) -> f64:
+    g := ptr(e.figuras[f])
+    r := g.ref[0]
+    if g.clase == 0:
+        return f64(estado(e, f, t)[X1])
+    s := estado(e, r, t)
+    switch g.clase:
+    case 1: # pendiente en un punto, o de una secante
+        if e.figuras[r].forma is Secante:
+            a := e.figuras[r].ref[0]
+            b := e.figuras[r].ref[1]
+            xa := f64(estado(e, a, t)[X0])
+            xb := f64(estado(e, b, t)[X0])
+            c := e.figuras[a].ref[0]
+            return (altura(e, c, t, xb) - altura(e, c, t, xa)) / (xb - xa) if abs(xb - xa) > 1e-6 else pendiente(e, c, t, xa)
+        return pendiente(e, e.figuras[r].ref[0], t, f64(s[X0]))
+    case 2:
+        return f64(s[X0])
+    case 3:
+        return altura(e, e.figuras[r].ref[0], t, f64(s[X0]))
+    case 4:
+        return suma_area(e, r, t)
+    case:
+        x, y, z := lugar_de(e, r, t) # altura de una bola sobre una superficie
+        return z
+
+func en_castellano(v: f64, decimales: i32) -> &strview: # 175.000 y 4,80
+    s := "" + fixed(abs(v), decimales)
+    punto := find(s, ".") ifnull s.len
+    entera := s[:punto]
+    salida: &strview = "," + s[punto + 1:] if punto < s.len else ""
+    while entera.len > 3 and abs(v) >= 10000.0:
+        salida = "." + entera[entera.len - 3:] + salida
+        entera = entera[:entera.len - 3]
+    menos := false # -0,00 es 0,00
+    for c in s:
+        menos = menos or v < 0.0 and c != "0" and c != "."
+    return ("−" if menos else "") + entera + salida
+
+func medida(e: *Escena, f: i64, s: Estado) -> Medida:
+    g := ptr(e.figuras[f])
+    switch g.forma:
+    case Texto, Valor:
+        return Medida{s[X0] + g.caja.x0, s[Y0] + g.caja.y0, s[X0] + g.caja.x1, s[Y0] + g.caja.y1}
+    case Circulo:
+        r := s[Y1] + s[ANCHO] / 2.0
+        return Medida{s[X0] - r, s[Y0] - r, s[X0] + r, s[Y0] + r}
+    case Funcion, Area, PuntoEn, Tangente, Secante, Espacio:
+        p := e.planos[g.plano]
+        return Medida{p.x0, p.y0, p.x1, p.y1}
+    case:
+        x := s[X0] + (s[X1] - s[X0]) * (s[PARTE] if g.forma is Linea or g.forma is Flecha else 1.0)
+        m := s[ANCHO] / 2.0
+        return Medida{min(s[X0], x) - m, min(s[Y0], s[Y1]) - m, max(s[X0], x) + m, max(s[Y0], s[Y1]) + m}
+
+# --- dibujar ---
+
+type Clave:
+    fuente: i64
+    glifo: i64
+    escala: f32
+    nada: u32
+
+type Pintor: # cada hilo tiene el suyo
+    memoria_py: Arena
+    pluma_py: *Pluma? = null
+    lienzo: *Lienzo
+    base: f32 # pixeles por unidad sin acercar la camara
+    k: f32 # con la camara
+    cx: f32
+    cy: f32
+    guardados: &map[Clave, i64] # donde empieza el contorno de cada letra en `bordes`
+    bordes: &list[Lado] = heap([])
+    largos: &list[i64] = heap([])
+    donde: &list[i64] = heap([])
+    fotos: &map[(i64, i64, i64), &list[u32]] = heap({}) # ya achicadas
+    hondo: array[&list[f32], 2] = [heap([]), heap([])] # lo del espacio: 4 muestras por pixel
+    tinta: array[&list[u32], 2] = [heap([]), heap([])]
+    vertices: &list[Vertice] = heap([])
+    alturas: &list[f64] = heap([])
+
+func pintor(alto: i64, fondo: u32) -> *Pintor:
+    k := f32(alto) / 1080.0
+    return heap(Pintor{lienzo = lienzo(alto * 16 / 9, alto, fondo), base = k, k = k, cx = 960.0, cy = 540.0, guardados = heap({})})
+
+inline func px(p: *Pintor, x: f32) -> f32:
+    return (x - p.cx) * p.k + 960.0 * p.base
+
+inline func py(p: *Pintor, y: f32) -> f32:
+    return (y - p.cy) * p.k + 540.0 * p.base
+
+func mezcla_de(a: u32, b: u32, m: f32) -> u32:
+    return mezcla(a, b, u32(i32(clamp(m, 0.0, 1.0) * 256.0 + 0.5)))
+
+priv func color_en(e: *Escena, propio: u32, s: Estado) -> u32:
+    if s[TINTE] < 0.0:
+        return propio
+    k := i64(s[TINTE])
+    return mezcla_de(e.paleta[k], e.paleta[min(k + 1, e.paleta.len - 1)], s[TINTE] - f32(i32(k)))
+
+priv func contorno_de(p: *Pintor, e: *Escena, fuente: i64, glifo: i64, escala: f32) -> i64:
+    clave := Clave{fuente, glifo, escala, 0}
+    ya := p.guardados[clave]
+    if ya is i64:
+        return ya
+    append(p.donde, p.bordes.len)
+    if fuente >= 0:
+        lados := contorno(e.fuentes[fuente], i32(glifo), escala)
+        for a in lados:
+            append(p.bordes, Lado{Punto{a.from.x, a.from.y}, Punto{a.to.x, a.to.y}})
+        free(lados)
+    else:
+        for c in trazados.todos[glifo].curvas:
+            fx := max(abs(c.a.x - 2.0 * c.b.x + c.c.x), abs(c.b.x - 2.0 * c.c.x + c.d.x)) * escala
+            fy := max(abs(c.a.y - 2.0 * c.b.y + c.c.y), abs(c.b.y - 2.0 * c.c.y + c.d.y)) * escala
+            n := clamp(i64(sqrt(0.75 * sqrt(fx * fx + fy * fy) / 0.05)) + 1, 1, 32)
+            antes := Punto{c.a.x * escala, c.a.y * escala}
+            for k in 1..=n:
+                t := f32(i32(k)) / f32(i32(n))
+                u := 1.0 - t
+                q := Punto{(u * u * u * c.a.x + 3.0 * u * u * t * c.b.x + 3.0 * u * t * t * c.c.x + t * t * t * c.d.x) * escala, (u * u * u * c.a.y + 3.0 * u * u * t * c.b.y + 3.0 * u * t * t * c.c.y + t * t * t * c.d.y) * escala}
+                append(p.bordes, Lado{antes, q})
+                antes = q
+    append(p.largos, p.bordes.len - p.donde[p.donde.len - 1])
+    p.guardados[clave] = p.donde.len - 1
+    return p.donde.len - 1
+
+priv func escalon(k: f32) -> f32: # mientras la camara se acerca no se guarda un contorno por cuadro
+    s: f32 = 1.0
+    while s < k:
+        s *= 1.5
+    return s
+
+func pinta_letra(p: *Pintor, e: *Escena, l: Letra, x: f32, y: f32, z: f32): # agrega sus lados; x, y ya en pixeles
+    justa := l.escala * p.k * z
+    guardada := l.escala * p.base * z if p.k == p.base else l.escala * p.base * escalon(p.k * z / p.base)
+    if z != 1.0 and p.k == p.base:
+        guardada = l.escala * p.base * escalon(z)
+    f := justa / guardada
+    c := contorno_de(p, e, l.fuente, l.glifo, guardada)
+    for j in p.donde[c]..p.donde[c] + p.largos[c]:
+        b := p.bordes[j]
+        append(p.lienzo.lados, Lado{Punto{x + b.a.x * f, y + b.a.y * f}, Punto{x + b.b.x * f, y + b.b.y * f}})
+
+func letrero(p: *Pintor, e: *Escena, texto: &strview, x: f32, y: f32, tam: f32, color: u32, fuente: i64, alinea: f32, alfa: f32) -> Caja: # un texto armado en el momento; x, y en pixeles
+    l := p.lienzo
+    escala := escala_de(fuente, tam)
+    total: f32 = 0.0
+    for c in texto:
+        total += avance(e.fuentes[fuente], glyph_of(e.fuentes[fuente], first_code(c) ifnull 32)) * escala
+    clear(l.lados)
+    pluma := x - total * alinea * p.k
+    for c in texto:
+        g := glyph_of(e.fuentes[fuente], first_code(c) ifnull 32)
+        if c != " ":
+            pinta_letra(p, e, Letra{fuente, g, 0.0, 0.0, escala, color}, pluma, y, 1.0)
+        pluma += avance(e.fuentes[fuente], g) * escala * p.k
+    return pinta(l, color, alfa)
+
+priv func camino(l: *Lienzo): # empieza un contorno nuevo
+    append(l.contornos, Contorno{l.puntos.len, l.puntos.len, false})
+
+priv func nuevo(l: *Lienzo):
+    clear(l.puntos)
+    clear(l.contornos)
+    camino(l)
+
+priv func va(l: *Lienzo, x: f32, y: f32):
+    append(l.puntos, Punto{x, y})
+    l.contornos[l.contornos.len - 1].hasta = l.puntos.len
+
+func disco(l: *Lienzo, x: f32, y: f32, r: f32):
+    nuevo(l)
+    n := clamp(i64(sqrt(max(r, 0.0)) * 6.0) + 8, 12, 160)
+    for k in 0..=n:
+        a := 2.0 * PI * f32(i32(k % n)) / f32(i32(n))
+        va(l, x + r * cos(a), y + r * sin(a))
+    l.contornos[0].cerrado = true
+
+priv func linea(p: *Pintor, a: Punto, b: Punto, ancho: f32, raya: f32, color: u32, alfa: f32) -> Caja: # en pixeles
+    l := p.lienzo
+    largo := distancia(a, b)
+    if largo < 0.01:
+        return Caja{}
+    paso := raya if raya > 0.0 else largo
+    clear(l.puntos)
+    clear(l.contornos)
+    desde: f32 = 0.0
+    while desde < largo:
+        hasta := min(desde + paso, largo)
+        camino(l)
+        va(l, a.x + (b.x - a.x) * desde / largo, a.y + (b.y - a.y) * desde / largo)
+        va(l, a.x + (b.x - a.x) * hasta / largo, a.y + (b.y - a.y) * hasta / largo)
+        desde += paso * 2.0
+    lados_de_trazo(l, ancho / 2.0, 0, 0)
+    return pinta(l, color, alfa)
+
+func pinta_figura(p: *Pintor, e: *Escena, f: i64, t: f64) -> Caja:
+    s := estado(e, f, t)
+    if s[ALFA] <= 0.002:
+        return Caja{}
+    g := ptr(e.figuras[f])
+    l := p.lienzo
+    alfa := s[ALFA]
+    color := color_en(e, g.color, s)
+    ancho := s[ANCHO] * p.k
+    tocado := Caja{}
+    switch g.forma:
+    case Camara, Cuerpo:
+        pass
+    case Dibujo:
+        return pinta_dibujo(p,e,e.dibujos[g.clase],t,alfa)
+    case Texto:
+        cx := s[X0] + (g.caja.x0 + g.caja.x1) / 2.0
+        cy := s[Y0] + (g.caja.y0 + g.caja.y1) / 2.0
+        z := s[ESCALA]
+        n := f32(i32(max(g.hasta - g.desde, 1)))
+        clear(l.lados)
+        for i in g.desde..g.hasta:
+            letra := e.letras[i]
+            letra.color = color_en(e, letra.color, s)
+            x := px(p, cx + (s[X0] + letra.x - cx) * z)
+            y := py(p, cy + (s[Y0] + letra.y - cy) * z)
+            if s[PARTE] < 1.0: # se escribe: primero el contorno, despues se llena
+                demora: f32 = min(0.08, 1.5 / n)
+                suya := clamp(s[PARTE] * (1.0 + demora * (n - 1.0)) - demora * f32(i32(i - g.desde)), 0.0, 1.0)
+                clear(l.lados)
+                pinta_letra(p, e, letra, x, y, z)
+                hasta := i64(f32(i32(l.lados.len)) * min(suya * 2.0, 1.0))
+                if suya > 0.5:
+                    tocado = juntas(tocado, pinta(l, letra.color, alfa * (suya * 2.0 - 1.0)))
+                if suya < 1.0 and hasta > 0:
+                    clear(l.puntos)
+                    clear(l.contornos)
+                    for j in 0..hasta:
+                        b := l.lados[j]
+                        if j == 0 or l.puntos[l.puntos.len - 1] != b.a:
+                            camino(l)
+                            va(l, b.a.x, b.a.y)
+                        va(l, b.b.x, b.b.y)
+                    lados_de_trazo(l, 0.8 * p.base, 0, 0)
+                    tocado = juntas(tocado, pinta(l, letra.color, alfa * min(1.0, 2.0 - suya * 2.0)))
+                clear(l.lados)
+                continue
+            pinta_letra(p, e, letra, x, y, z)
+            if i + 1 == g.hasta or e.letras[i + 1].color != e.letras[i].color:
+                tocado = juntas(tocado, pinta(l, letra.color, alfa))
+                clear(l.lados)
+    case Valor:
+        centrado := g.raya < 0.0
+        numero := numero_temporal(s[X1]) if centrado else en_castellano(valor_de(e, f, t), i32(g.raya))
+        tam := min(g.radio, g.caja.x1 * 3.0 / f32(i32(max(numero.len, 1)))) if centrado else g.radio
+        tocado = letrero(p, e, g.nota + numero + g.cola, px(p, s[X0]), py(p, s[Y0]), tam, color, i64(s[Y1]), 0.5 if centrado else 0.0, alfa)
+    case Rectangulo:
+        if g.ref[0] >= 0 and g.nota != "" and e.figuras[g.ref[0]].forma is Dibujo:
+            c := caja_grupo(e,g.ref[0],g.nota,t)
+            if vacia(c):
+                return Caja{}
+            s[X0] = f32(c.x0)-10
+            s[Y0] = f32(c.y0)-10
+            s[X1] = f32(c.x1)+10
+            s[Y1] = f32(c.y1)+10
+        x0 := px(p, min(s[X0], s[X1]))
+        y0 := py(p, min(s[Y0], s[Y1]))
+        x1 := px(p, max(s[X0], s[X1]))
+        y1 := py(p, max(s[Y0], s[Y1]))
+        if s[ESCALA] != 1.0:
+            mx := (x0 + x1) / 2.0
+            my := (y0 + y1) / 2.0
+            x0 = mx + (x0 - mx) * s[ESCALA]
+            x1 = mx + (x1 - mx) * s[ESCALA]
+            y0 = my + (y0 - my) * s[ESCALA]
+            y1 = my + (y1 - my) * s[ESCALA]
+        r := min(g.radio * p.k, min(x1 - x0, y1 - y0) / 2.0)
+        nuevo(l)
+        if r < 0.1:
+            for q in [Punto{x0, y0}, Punto{x1, y0}, Punto{x1, y1}, Punto{x0, y1}, Punto{x0, y0}]:
+                va(l, q.x, q.y)
+        else:
+            for esquina in 0..4:
+                ox := x1 - r if esquina == 1 or esquina == 2 else x0 + r
+                oy := y1 - r if esquina >= 2 else y0 + r
+                for j in 0..=8:
+                    a := (f32(i32(esquina)) + f32(i32(j)) / 8.0 - 2.0) * PI / 2.0
+                    va(l, ox + r * cos(a), oy + r * sin(a))
+            primero := l.puntos[0]
+            va(l, primero.x, primero.y)
+        l.contornos[0].cerrado = true
+        if g.color != 0:
+            lados_de_relleno(l)
+            tocado = pinta(l, color, alfa * (g.caja.x0 + s[MEZCLA]) if g.caja.x0 > 0.0 else alfa) # un fondo suave, que `pinta` hace mas fuerte
+        if s[ANCHO] > 0.0:
+            lados_de_trazo(l, ancho / 2.0, 0, 0)
+            tocado = juntas(tocado, pinta(l, color_en(e, g.borde, s) if g.color == 0 or g.caja.x0 > 0.0 else g.borde, alfa))
+    case Circulo:
+        r := s[Y1] * s[ESCALA] * p.k
+        disco(l, px(p, s[X0]), py(p, s[Y0]), r)
+        if g.color != 0:
+            lados_de_relleno(l)
+            tocado = pinta(l, color, alfa)
+        if s[ANCHO] > 0.0:
+            disco(l, px(p, s[X0]), py(p, s[Y0]), r)
+            lados_de_trazo(l, ancho / 2.0, 0, 0)
+            tocado = juntas(tocado, pinta(l, g.borde, alfa))
+    case Linea:
+        a := Punto{px(p, s[X0]), py(p, s[Y0])}
+        b := Punto{px(p, s[X0] + (s[X1] - s[X0]) * s[PARTE]), py(p, s[Y0] + (s[Y1] - s[Y0]) * s[PARTE])}
+        tocado = linea(p, a, b, ancho, g.raya * p.k, color, alfa)
+    case Flecha:
+        a := Punto{px(p, s[X0]), py(p, s[Y0])}
+        b := Punto{px(p, s[X0] + (s[X1] - s[X0]) * s[PARTE]), py(p, s[Y0] + (s[Y1] - s[Y0]) * s[PARTE])}
+        tocado = flecha(p, a, b, ancho, color, alfa)
+    case Arco:
+        nuevo(l)
+        n := 48
+        meta := en_arco(s, s[PARTE])
+        fin := Punto{px(p, meta.x), py(p, meta.y)}
+        punta: f32 = ancho * 4.0 if s[PARTE] >= 1.0 else 0.0
+        antes := Punto{px(p, s[X0]), py(p, s[Y0])}
+        for k in 0..=n: # la linea llega hasta la base de la flecha
+            q := en_arco(s, s[PARTE] * f32(i32(k)) / f32(i32(n)))
+            z := Punto{px(p, q.x), py(p, q.y)}
+            if distancia(z, fin) < punta * 0.8:
+                break
+            va(l, z.x, z.y)
+            antes = z
+        largo := distancia(antes, fin)
+        if largo > 0.01 and punta > 0.0:
+            va(l, fin.x - (fin.x - antes.x) / largo * punta * 0.8, fin.y - (fin.y - antes.y) / largo * punta * 0.8)
+        lados_de_trazo(l, ancho / 2.0, 1, 0)
+        tocado = pinta(l, color, alfa)
+        if largo > 0.01 and punta > 0.0:
+            dx := (fin.x - antes.x) / largo
+            dy := (fin.y - antes.y) / largo
+            clear(l.lados)
+            triangulo(l, fin, Punto{fin.x - dx * punta - dy * punta * 0.45, fin.y - dy * punta + dx * punta * 0.45}, Punto{fin.x - dx * punta + dy * punta * 0.45, fin.y - dy * punta - dx * punta * 0.45})
+            tocado = juntas(tocado, pinta(l, color, alfa))
+    case Pulso: # un punto que recorre a otra figura de punta a punta
+        r := estado(e, g.ref[0], t)
+        x := px(p, r[X0] + (r[X1] - r[X0]) * s[PARTE])
+        y := py(p, r[Y0] + (r[Y1] - r[Y0]) * s[PARTE])
+        if e.figuras[g.ref[0]].forma is Arco:
+            q := en_arco(r, s[PARTE])
+            disco(l, px(p, q.x), py(p, q.y), s[Y1] * p.k)
+            lados_de_relleno(l)
+            return pinta(l, color, alfa)
+        disco(l, x, y, s[Y1] * p.k)
+        lados_de_relleno(l)
+        tocado = pinta(l, color, alfa * min(1.0, 8.0 * min(s[PARTE], 1.0 - s[PARTE])))
+    case Funcion:
+        q := e.planos[g.plano]
+        n := 360
+        hasta := f64(s[X0]) + f64(s[X1] - s[X0]) * f64(s[PARTE])
+        clear(l.puntos)
+        clear(l.contornos)
+        sigue := false
+        m := f64(s[MEZCLA])
+        for k in 0..=n:
+            x := min(f64(s[X0]) + f64(s[X1] - s[X0]) * f64(k) / f64(n), hasta)
+            v := mezclada(e, g, m, x, 0.0)
+            margen := (q.d - q.c) * 0.02
+            if not (v >= q.c - margen and v <= q.d + margen): # tambien corta en lo que no es un numero
+                sigue = false
+            else:
+                if not sigue:
+                    camino(l)
+                va(l, px(p, en_x(q, x)), py(p, en_y(q, v)))
+                sigue = true
+            if x >= hasta:
+                break
+        lados_de_trazo(l, ancho / 2.0, 1, 1)
+        tocado = pinta(l, color, alfa)
+    case Area:
+        q := e.planos[g.plano]
+        n := i64(s[Y0] + 0.5)
+        cero := py(p, en_y(q, clamp(0.0, q.c, q.d)))
+        if n >= 1:
+            h := f64(s[X1] - s[X0]) / f64(n)
+            for k in 0..n:
+                x := f64(s[X0]) + h * f64(k)
+                y := py(p, en_y(q, clamp(altura(e, g.ref[0], t, x), q.c, q.d)))
+                nuevo(l)
+                a := px(p, en_x(q, x))
+                b := px(p, en_x(q, x + h))
+                aire := min((b - a) * 0.06, 2.0 * p.k)
+                for z in [Punto{a + aire, cero}, Punto{b - aire, cero}, Punto{b - aire, y}, Punto{a + aire, y}, Punto{a + aire, cero}]:
+                    va(l, z.x, z.y)
+                lados_de_relleno(l)
+                tocado = juntas(tocado, pinta(l, color, alfa))
+        else:
+            nuevo(l)
+            va(l, px(p, en_x(q, f64(s[X0]))), cero)
+            for k in 0..=200:
+                x := f64(s[X0]) + f64(s[X1] - s[X0]) * f64(k) / 200.0
+                va(l, px(p, en_x(q, x)), py(p, en_y(q, clamp(altura(e, g.ref[0], t, x), q.c, q.d))))
+            va(l, px(p, en_x(q, f64(s[X1]))), cero)
+            lados_de_relleno(l)
+            tocado = pinta(l, color, alfa)
+    case PuntoEn:
+        q := e.planos[g.plano]
+        x := f64(s[X0])
+        disco(l, px(p, en_x(q, x)), py(p, en_y(q, altura(e, g.ref[0], t, x))), s[Y1] * s[ESCALA] * p.k)
+        lados_de_relleno(l)
+        tocado = pinta(l, color, alfa)
+    case Tangente, Secante:
+        q := e.planos[g.plano]
+        c := e.figuras[g.ref[0]].ref[0]
+        xa := f64(estado(e, g.ref[0], t)[X0])
+        ya := altura(e, c, t, xa)
+        m := 0.0
+        if g.forma is Secante:
+            xb := f64(estado(e, g.ref[1], t)[X0])
+            m = (altura(e, c, t, xb) - ya) / (xb - xa) if abs(xb - xa) > 1e-6 else pendiente(e, c, t, xa)
+        else:
+            m = pendiente(e, c, t, xa)
+        dx := 1.0
+        largo := f64(distancia(Punto{en_x(q, 0.0), en_y(q, 0.0)}, Punto{en_x(q, dx), en_y(q, m * dx)}))
+        medio := f64(s[X1]) / largo * f64(s[PARTE]) # del largo pedido en la pantalla, y sin salir del grafico
+        a := xa - medio
+        b := xa + medio
+        if g.forma is Secante:
+            a = q.a
+            b = q.b
+        if abs(m) > 1e-9:
+            u := xa + (q.c - ya) / m
+            v := xa + (q.d - ya) / m
+            a = max(a, min(u, v))
+            b = min(b, max(u, v))
+        a = max(a, q.a)
+        b = min(b, q.b)
+        tocado = linea(p, Punto{px(p, en_x(q, a)), py(p, en_y(q, ya + m * (a - xa)))}, Punto{px(p, en_x(q, b)), py(p, en_y(q, ya + m * (b - xa)))}, ancho, 0.0, color, alfa)
+    case Foto:
+        tocado = pinta_foto(p, e, g.clase, px(p, s[X0]), py(p, s[Y0]), px(p, s[X1]), py(p, s[Y1]), alfa, p.k / p.base)
+    case Espacio:
+        tocado = pinta_espacio(p, e, f, s, t)
+    return tocado
+
+func en_arco(s: Estado, u: f32) -> Punto: # sube mas cuanto mas lejos llega
+    alto := min(abs(s[X1] - s[X0]) * 0.55 + 24.0, 250.0)
+    mx := (s[X0] + s[X1]) / 2.0
+    my := (s[Y0] + s[Y1]) / 2.0 - alto * 1.6
+    v := 1.0 - u
+    return Punto{v * v * s[X0] + 2.0 * u * v * mx + u * u * s[X1], v * v * s[Y0] + 2.0 * u * v * my + u * u * s[Y1]}
+
+func flecha(p: *Pintor, a: Punto, b: Punto, ancho: f32, color: u32, alfa: f32) -> Caja:
+    l := p.lienzo
+    largo := distancia(a, b)
+    if largo < 0.5:
+        return Caja{}
+    punta := min(ancho * 4.5, largo)
+    dx := (b.x - a.x) / largo
+    dy := (b.y - a.y) / largo
+    c := Punto{b.x - dx * punta, b.y - dy * punta}
+    tocado := linea(p, a, Punto{b.x - dx * punta * 0.9, b.y - dy * punta * 0.9}, ancho, 0.0, color, alfa)
+    clear(l.lados)
+    triangulo(l, b, Punto{c.x - dy * punta * 0.42, c.y + dx * punta * 0.42}, Punto{c.x + dy * punta * 0.42, c.y - dx * punta * 0.42})
+    return juntas(tocado, pinta(l, color, alfa))
+
+priv func pinta_foto(p: *Pintor, e: *Escena, foto: i64, x0: f32, y0: f32, x1: f32, y1: f32, alfa: f32, zoom: f32) -> Caja: # guarda una sola version, la de la camara quieta; de cerca se estira
+    w := i64((x1 - x0) / zoom + 0.5)
+    h := i64((y1 - y0) / zoom + 0.5)
+    if w < 1 or h < 1:
+        return Caja{}
+    hecha := p.fotos[{foto, w, h}]
+    chica: &list[u32] = heap([])
+    if hecha is &list[u32]:
+        chica = hecha
+    else:
+        o := ptr(e.fotos[foto])
+        reserve(chica, w * h)
+        ow := i64(o.width)
+        for y in 0..h:
+            ya := y * i64(o.height) / h
+            yb := max((y + 1) * i64(o.height) / h, ya + 1)
+            for x in 0..w:
+                xa := x * ow / w
+                xb := max((x + 1) * ow / w, xa + 1)
+                suma: array[i64, 3]
+                for j in ya..yb:
+                    for i in xa..xb:
+                        for c in 0..3:
+                            suma[c] += o.pixels[(j * ow + i) * 4 + c]
+                n := (yb - ya) * (xb - xa)
+                append(chica, 0xff000000 or u32(suma[0] / n) << 16 or u32(suma[1] / n) << 8 or u32(suma[2] / n))
+        p.fotos[{foto, w, h}] = chica
+    l := p.lienzo
+    c := Caja{i64(max(x0, 0.0)), i64(max(y0, 0.0)), min(i64(max(x1, 0.0)), l.w), min(i64(max(y1, 0.0)), l.h)}
+    if vacia(c):
+        return Caja{}
+    a := u32(i32(alfa * 256.0 + 0.5))
+    for y in c.y0..c.y1:
+        for x in c.x0..c.x1:
+            q := ptr(l.obra[y * l.w + x])
+            if zoom == 1.0:
+                q.* = mezcla(q.*, chica[min(y - i64(y0), h - 1) * w + min(x - i64(x0), w - 1)], a)
+                continue
+            u := clamp((f32(i32(x)) + 0.5 - x0) / zoom - 0.5, 0.0, f32(i32(w)) - 1.001)
+            v := clamp((f32(i32(y)) + 0.5 - y0) / zoom - 0.5, 0.0, f32(i32(h)) - 1.001)
+            i := i64(i32(u))
+            j := i64(i32(v))
+            de_arriba := mezcla_de(chica[j * w + i], chica[j * w + i + 1], u - f32(i32(i)))
+            de_abajo := mezcla_de(chica[(j + 1) * w + i], chica[(j + 1) * w + i + 1], u - f32(i32(i)))
+            q.* = mezcla(q.*, mezcla_de(de_arriba, de_abajo, v - f32(i32(j))), a)
+    return c
+
+priv func enfoca(p: *Pintor, e: *Escena, t: f64): # la primera figura es la camara
+    s := estado(e, 0, t)
+    p.cx = s[X0]
+    p.cy = s[Y0]
+    p.k = p.base * s[ESCALA] if s[ESCALA] != 1.0 else p.base
+
+func empieza(p: *Pintor, e: *Escena, desde: f64, hasta: f64, base_vacia: bool = false) -> i64: # dibuja en la base lo que no cambia; devuelve la primera que cambia
+    l := p.lienzo
+    primera := 0
+    while primera < e.figuras.len and not cambia(e, primera, desde, hasta):
+        primera += 1
+    # Mientras solo cambie el dibujo, no copies de nuevo toda la base a NV12.
+    if base_vacia and primera == 1:
+        return primera
+    enfoca(p, e, hasta)
+    limpia(l)
+    for fondo in e.fondos:
+        if fondo >= primera and cambia(e,fondo,desde,hasta):
+            primera = 0
+            break
+    if primera > 0:
+        for fondo in e.fondos:
+            _ = pinta_figura(p,e,fondo,hasta)
+    for f in 0..primera:
+        if e.figuras[f].forma is Dibujo and e.dibujos[e.figuras[f].clase].pantalla:
+            continue
+        _ = pinta_figura(p, e, f, hasta)
+    fija(l)
+    return primera
+
+func dibuja_en(p: *Pintor, e: *Escena, primera: i64, t: f64):
+    l := p.lienzo
+    enfoca(p, e, t)
+    vuelve(l)
+    tocado := Caja{}
+    if primera == 0:
+        for fondo in e.fondos:
+            tocado = juntas(tocado,pinta_figura(p,e,fondo,t))
+    for f in primera..e.figuras.len:
+        if e.figuras[f].forma is Dibujo and e.dibujos[e.figuras[f].clase].pantalla:
+            continue
+        with scratch():
+            tocado = juntas(tocado, pinta_figura(p, e, f, t))
+    toca(l, tocado)

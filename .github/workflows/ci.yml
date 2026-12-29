@@ -1,0 +1,121 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FLAG: 0.9.0
+  VIDEO_VOZ: ${{ github.workspace }}/voz
+
+jobs:
+  prueba:
+    name: ${{ matrix.sistema }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sistema: windows-x86_64, os: windows-2025, shell: "msys2 {0}", flag: 13dd82867774b8ef6945d2734991bbad1b52fe5df19988a0399b6b487d74c61a }
+          - { sistema: linux-x86_64, os: ubuntu-22.04, shell: bash, flag: 14b703b33381822d16997f940221c367aaffdb2fcad3e77800fbce6a7c0fd95f }
+          - { sistema: linux-arm64, os: ubuntu-22.04-arm, shell: bash, flag: 5f4b11f4c317fa3818f3e5ee113c70f02e4855d34b1529746bdebaf65a4f8269 }
+          - { sistema: macos-arm64, os: macos-15, shell: bash, flag: e02ad7fb4a7f6b8a27f67b476537b48bd33ef4fbbfa984325db4d43d30f429b9 }
+          - { sistema: macos-x86_64, os: macos-15-intel, shell: bash, flag: 10aa5c72ac995914888fff051e0996b819a44811c9d4c5d0b615d6a11cb6945c }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          path-type: inherit
+          cache: true
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-ffmpeg unzip zip
+      # Vulkan por software para el 3D, y LaTeX solo en uno: los demás usan las fórmulas ya compiladas
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg libvulkan1 mesa-vulkan-drivers unzip ${{ matrix.sistema == 'linux-x86_64' && 'texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-extra-utils dvisvgm cm-super-minimal' || '' }} > /dev/null
+      - if: runner.os == 'macOS'
+        run: brew install --quiet ffmpeg
+
+      - name: El compilador de Flag
+        run: |
+          n=flag-$FLAG-${{ matrix.sistema }}
+          curl -fsSL --retry 3 -o flag.tar.gz https://github.com/FramaLuna/flag-lang/releases/download/v$FLAG/$n.tar.gz
+          echo "${{ matrix.flag }}  flag.tar.gz" | { sha256sum -c 2>/dev/null || shasum -a 256 -c; }
+          mkdir -p salida && tar xzf flag.tar.gz -C salida
+          echo "FLAGC=$PWD/salida/$n/bin/flagc" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            salida/bajado
+            voz
+          key: librerias-${{ matrix.sistema }}-${{ hashFiles('librerias.sh') }}
+      - run: ./librerias.sh ${{ matrix.sistema }}
+      - run: src/compila.sh
+      - if: matrix.sistema == 'linux-x86_64'
+        run: find ejemplos src/prueba -path '*cache/tex*' -type f -delete
+      - run: ./prueba.sh rapida
+      - run: ./prueba.sh video
+      - run: ./prueba.sh voz
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: prueba-${{ matrix.sistema }}
+          path: |
+            salida/prueba/*.png
+            salida/prueba/*.mp4
+          retention-days: 7
+
+      - run: ./paquete.sh ${{ matrix.sistema }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: paquete-${{ matrix.sistema }}
+          path: salida/paquetes/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: prueba
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: La etiqueta es la versión del programa
+        run: grep -qx "VERSION = \"${GITHUB_REF_NAME#v}\"" src/main.flg
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: paquete-*
+          path: paquetes
+          merge-multiple: true
+      - run: |
+          git archive --format=tar.gz --prefix=video-explicativo-${GITHUB_REF_NAME#v}/ -o paquetes/video-explicativo-${GITHUB_REF_NAME#v}-fuente.tar.gz HEAD
+          (cd paquetes && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p = $2 == v; next} p' NOVEDADES.md > notas.md
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: paquetes/*
+      - run: gh release create "$GITHUB_REF_NAME" paquetes/* --title "Video explicativo ${GITHUB_REF_NAME#v}" --notes-file notas.md
+        env:
+          GH_TOKEN: ${{ github.token }}

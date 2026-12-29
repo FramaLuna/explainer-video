@@ -1,0 +1,327 @@
+# Compilar con lienzo.flg letras.flg mundo3.flg wgpu.flg. Desde la raiz, sin argumentos
+# genera las laminas y comprueba concurrencia. Con banco, medir con cpuq bench.
+use math
+use os
+use fs
+use image
+use letras
+
+func guarda(g: *Placa3,m: *Mundo3,nombre: &strview,w: i64 = 960,h: i64 = 540):
+    s := Copia3{}
+    defer libera3(ptr(s))
+    pix: &list[u32] = heap([])
+    defer free(pix)
+    imagen3(g,m,w,h,ptr(s),ptr(pix))
+    if nombre == "mallas":
+        datos := trust read_file("src/letras/SourceSansPro-Regular.ttf")
+        defer free(datos)
+        fuente := trust decode_font(datos)
+        defer free(fuente)
+        for i,t in ["Vértices","Caras","Aristas"]:
+            texto3(m,P3{f32(i-1)*3.15,0,2.75},t,fuente,50,ptr(s),pix[:])
+    salida := lleno(w*h*4,u8(255))
+    defer free(salida)
+    for k,c in pix:
+        a := 255-(c >> 24)
+        salida[4*k] = u8(min(255,((c >> 16) and 255)+a*18/255))
+        salida[4*k+1] = u8(min(255,((c >> 8) and 255)+a*17/255))
+        salida[4*k+2] = u8(min(255,(c and 255)+a*22/255))
+    png := encode_png(Image{i32(w),i32(h),salida})
+    _ = write_file("salida/mundo3/"+nombre+".png",png)
+    free(png)
+
+func main():
+    _ = make_dir("salida/mundo3")
+    if args().len > 1:
+        banco3()
+        return
+    g := abre3()
+    defer cierra3(g)
+    m := mundo3()
+    defer libera3(m)
+    hilos: &list[Thread[null]] = heap([])
+    for i in 0..4:
+        append(hilos,parallel hilo3(g,i))
+    for hilo in hilos:
+        wait(hilo)
+    free(hilos)
+    laminas(g,m)
+    limpia3(m)
+    sala(m)
+    software := abre3(true)
+    defer cierra3(software)
+    guarda(software,m,"sala-warp")
+
+func cubitos(m: *Mundo3,n: i64):
+    v: &list[Cubito3] = heap([])
+    defer free(v)
+    for z in 0..n:
+        for y in 0..n:
+            for x in 0..n:
+                p := P3{f32(x),f32(y),f32(z)}
+                c: u32 = 0xff3b82f6 if z < n/3 else 0xff14b8a6 if z < 2*n/3 else 0xfff88a00
+                append(v,Cubito3{p,0.78,c,0.08+0.02*f32(x%4)})
+    cubos3(m,v)
+
+func mide3(g: *Placa3,m: *Mundo3,n: i64,pasos: i64):
+    copias: array[Copia3,3]
+    pix: &list[u32] = heap([])
+    defer free(pix)
+    for vuelta in 0..2:
+        t := clock()
+        total := n if vuelta == 1 else pasos
+        for i in 0..total+pasos-1:
+            if i < total:
+                m.camara.giro = 25.0+0.1*f32(i%100)
+                envia3(g,m,1920,1080,ptr(copias[i%pasos]))
+            if i >= pasos-1:
+                recibe3(g,ptr(copias[(i+1)%pasos]),ptr(pix))
+        if vuelta == 1:
+            print("software solicitado ",g.warp," en vuelo ",pasos," cuadros ",total," ms ",fixed((clock()-t)*1000.0/f64(total),3))
+    for i in 0..pasos:
+        libera3(ptr(copias[i]))
+
+func banco3():
+    where not @windows():
+        g := abre3()
+        defer cierra3(g)
+        m := mundo3()
+        defer libera3(m)
+        for nombre in ["formas","sala","cubos"]:
+            limpia3(m)
+            if nombre == "formas":
+                formas(m)
+            elif nombre == "sala":
+                sala(m)
+            else:
+                cubitos(m,32)
+            print(nombre," muestras ",g.muestras)
+            mide3(g,m,3,1)
+        return
+    for warp in [false,true]:
+        g := abre3(warp)
+        defer cierra3(g)
+        m := mundo3()
+        defer libera3(m)
+        sala(m)
+        mide3(g,m,2 if warp else 60,1)
+        if not warp:
+            mide3(g,m,180,3)
+            memoria3()
+            mide3(g,m,1000,3)
+            memoria3()
+            mide3(g,m,1000,3)
+            memoria3()
+        limpia3(m)
+        cubitos(m,32)
+        mide3(g,m,2 if warp else 80,1 if warp else 3)
+
+func sala(m: *Mundo3):
+    m.camara = Camara3{giro=27,altura=24,lejos=17,mira=P3{0,0,1.6}}
+    m.aspecto.color = 0xff52627a
+    caja3(m,P3{0,0,-0.1},P3{9,6,0.2})
+    m.aspecto.color = 0xff8495ae
+    caja3(m,P3{-4.5,0,2},P3{0.18,6,4})
+    caja3(m,P3{0,3,0.7},P3{9,0.18,1.4})
+    caja3(m,P3{0,3,3.8},P3{9,0.18,0.4})
+    for lado in [-1.0,1.0]:
+        x := f32(lado)
+        caja3(m,P3{3.15*x,3,2.5},P3{2.7,0.18,2.2})
+    m.aspecto = Aspecto3{color=0xff6db8fb,emite=0.16}
+    caja3(m,P3{0,3.1,2.5},P3{3.6,0.05,2.2})
+    m.aspecto = Aspecto3{color=0xff43516b}
+    for x in [-1.8,0.0,1.8]:
+        caja3(m,P3{f32(x),2.9,2.5},P3{0.09,0.14,2.2})
+    for z in [1.4,2.5,3.6]:
+        caja3(m,P3{0,2.9,f32(z)},P3{3.7,0.14,0.08})
+    caja3(m,P3{0,2.79,1.37},P3{3.95,0.4,0.12})
+    for i in 0..3:
+        for j in 0..2:
+            x := f32(i-1)*2.85
+            y := f32(j)*2.3-1.3
+            m.aspecto.color = 0xff253550
+            for dx in [-0.86,0.86]:
+                for dy in [-0.28,0.28]:
+                    caja3(m,P3{x+f32(dx),y+f32(dy),0.39},P3{0.11,0.11,0.78})
+            m.aspecto.color = 0xffe29a58
+            for k in 0..3:
+                caja3(m,P3{x,y+f32(k-1)*0.31,0.83},P3{2.12,0.29,0.12})
+            m.aspecto.color = 0xff14b8a6 if i != 1 else 0xfff1dfc8
+            caja3(m,P3{x-0.48,y,0.93},P3{0.55,0.67,0.08})
+    m.aspecto.color = 0xff24344b
+    cilindro3(m,P3{-1.55,0,3.5},P3{-1.55,0,4.28},0.027)
+    m.aspecto.color = 0xff14b8a6
+    cono3(m,P3{-1.55,0,3.24},P3{-1.55,0,3.78},0.55)
+    m.aspecto = Aspecto3{color=0xffffd187,emite=2.4}
+    esfera3(m,P3{-1.55,0,3.17},0.22)
+    lampara3(m,P3{-1.55,0,2.91},0xffffcc8c,8)
+    lampara3(m,P3{0,2.2,2.6},0xff76caff,1.35)
+
+func anidadas(m: *Mundo3):
+    for i in 0..3:
+        m.aspecto = Aspecto3{alambre=true,ancho=4,color=0xff3b82f6 if i == 2 else 0xff14b8a6 if i == 1 else 0xfff88a00}
+        t := 3.6+f32(i)*2.25
+        caja3(m,P3{},P3{t,t,t})
+    m.aspecto = Aspecto3{}
+    for i in 0..27:
+        m.aspecto.color = 0xfff88a00 if i%3 == 0 else 0xfff2b455 if i%3 == 1 else 0xffffda91
+        caja3(m,P3{f32(i%3-1),f32((i/3)%3-1),f32(i/9-1)},P3{0.81,0.81,0.81})
+
+func ondas(m: *Mundo3):
+    v: &list[P3] = heap([])
+    defer free(v)
+    for j in 0..101:
+        for i in 0..101:
+            x := f32(i-50)*0.08
+            y := f32(j-50)*0.08
+            r := sqrt(x*x+y*y)
+            append(v,P3{x,y,2.45*cos(r*2.5)/(1.0+0.5*r*r)})
+    superficie3(m,v,101)
+    m.aspecto = Aspecto3{color=0xfff2ece1,alambre=true,ancho=1.3,alfa=0.36}
+    for j in 0..101:
+        for i in 0..101:
+            k := i+j*101
+            if i > 0 and j%5 == 0:
+                linea3(m,v[k-1],v[k],1.3)
+            if j > 0 and i%5 == 0:
+                linea3(m,v[k-101],v[k],1.3)
+    m.camara = Camara3{giro=26,altura=27,lejos=14,mira=P3{0,0,0.28}}
+
+func velero(m: *Mundo3):
+    if not modelo3(m,"src/prueba/velero.obj"):
+        panic("No se pudo leer el velero")
+    m.aspecto.color = 0xffe6ceaf
+    cilindro3(m,P3{0,0,0.7},P3{0,0,4.27},0.044)
+    m.aspecto = Aspecto3{color=0xff14b8a6,alfa=0.62}
+    plano3(m,P3{0,0,0.1},6,3.8)
+    m.camara = Camara3{giro=26,altura=18,lejos=11.5,mira=P3{0,0,1.6}}
+
+func formas(m: *Mundo3):
+    m.camara = Camara3{giro=10,altura=22,lejos=12,mira=P3{0,0,1.35}}
+    m.aspecto.color = 0xff35425a
+    plano3(m,P3{},10.6,5.2)
+    m.aspecto.color = 0xff3b82f6
+    esfera3(m,P3{-3.7,1,1.1},1.1)
+    m.aspecto.color = 0xfff88a00
+    cono3(m,P3{-1.2,1,0},P3{-1.2,1,2.6},1.05)
+    m.aspecto.color = 0xff14b8a6
+    cilindro3(m,P3{1.3,1,0},P3{1.3,1,2},0.91)
+    m.aspecto.color = 0xffed6695
+    m.matriz = gira3(mueve3(Matriz3{},P3{3.7,1,1.15}),65,P3{1,0,0})
+    toro3(m,P3{},0.88,0.29)
+    m.matriz = Matriz3{}
+    camino: array[P3,121]
+    for i in 0..121:
+        t := f32(i)*0.15707963
+        camino[i] = P3{-4.6+f32(i)/40.0,-1.35+0.55*cos(t),0.75+0.55*sin(t)}
+    m.aspecto.color = 0xffa782ff
+    tubo3(m,camino[:],0.115)
+    m.aspecto = Aspecto3{color=0xfff2ece1,emite=0.45}
+    flecha3(m,P3{-0.9,-1.4,0.7},P3{1.1,-1.4,0.7},8)
+    m.aspecto = Aspecto3{color=0xff3b82f6,alfa=0.55}
+    caja3(m,P3{2.45,-1.2,0.84},P3{1.6,1.6,1.6})
+    m.aspecto.color = 0xfff88a00
+    esfera3(m,P3{3.3,-1.25,0.93},0.93)
+
+func laminas(g: *Placa3,m: *Mundo3):
+    alambres(m)
+    guarda(g,m,"aros")
+    limpia3(m)
+    cruces(m)
+    guarda(g,m,"cruces")
+    limpia3(m)
+    mallas(m)
+    guarda(g,m,"mallas")
+    limpia3(m)
+    anidadas(m)
+    guarda(g,m,"alambre")
+    limpia3(m)
+    ondas(m)
+    guarda(g,m,"superficie")
+    limpia3(m)
+    velero(m)
+    guarda(g,m,"modelo")
+    limpia3(m)
+    formas(m)
+    guarda(g,m,"formas")
+    limpia3(m)
+    cubitos(m,32)
+    guarda(g,m,"cubos")
+    limpia3(m)
+    sala(m)
+    guarda(g,m,"sala")
+    for i in 0..8:
+        m.camara.giro = 7.0+f32(i)*5.0
+        guarda(g,m,"camara"+i,640,360)
+
+
+func mallas(m: *Mundo3):
+    puntos := [P3{-1,-1,0},P3{1,-1,0},P3{1,1,0},P3{-1,1,0},P3{0,0,2.35}]
+    caras := [0,1,2,3,-1,0,1,4,-1,1,2,4,-1,2,3,4,-1,3,0,4,-1]
+    colores: array[u32,5] = [0xff3b82f6,0xff14b8a6,0xfff88a00,0xfffc618a,0xffa881f5]
+    m.camara = Camara3{giro=14,altura=18,lejos=10,mira=P3{0,0,1.4}}
+    for i in 0..3:
+        m.matriz = gira3(mueve3(Matriz3{},P3{f32(i-1)*3.15,0,0}),-15,P3{0,0,1})
+        m.aspecto = Aspecto3{color=0xfff2ece1,alambre=i == 2,ancho=5}
+        if not malla3(m,puntos[:],caras[:],colores[:],i == 1):
+            panic("malla invalida")
+    m.matriz = Matriz3{}
+
+func hilo3(g: *Placa3,i: i64):
+    m := mundo3()
+    defer libera3(m)
+    s := Copia3{}
+    defer libera3(ptr(s))
+    pix: &list[u32] = heap([])
+    defer free(pix)
+    m.camara = Camara3{giro=0,altura=0,lejos=6}
+    caja3(m,P3{},P3{1,1,1})
+    x,y,tapa := proyecta3(m,P3{0,1,0},320,180)
+    if not tapa or x != 160.0 or y != 90.0:
+        panic("proyeccion incorrecta")
+    for k in 0..24:
+        limpia3(m)
+        m.aspecto.color = 0xffee3311 if i%2 == 0 else 0xff1133ee
+        caja3(m,P3{},P3{1,1,1})
+        imagen3(g,m,320,180,ptr(s),ptr(pix))
+        c := pix[90*320+160]
+        if pix[0] != 0 or c >> 24 != 255 or (((c >> 16) and 255) > (c and 255)) != (i%2 == 0):
+            panic("se mezclaron cuadros")
+
+where @windows():
+    priv extern "kernel32":
+        func GetCurrentProcess() -> *byte
+        func K32GetProcessMemoryInfo(h: *byte,p: *byte,n: u32) -> i32
+
+    func memoria3():
+        contadores: array[u64,10]
+        if K32GetProcessMemoryInfo(GetCurrentProcess(),ptr(contadores) as *byte,80) != 0:
+            print("memoria privada (KiB) ",contadores[9]/1024)
+
+
+where not @windows():
+    func memoria3():
+        return
+
+func alambres(m: *Mundo3):
+    m.camara = Camara3{giro=8,altura=21,lejos=13,mira=P3{0,0,1.2}}
+    m.aspecto = Aspecto3{color=0xff3b82f6,alambre=true,ancho=2.6}
+    esfera3(m,P3{-4.25,0,1},1.12)
+    m.aspecto.color = 0xff14b8a6
+    cilindro3(m,P3{-1.5,0,0},P3{-1.5,0,2},0.96)
+    m.aspecto.color = 0xfff88a00
+    cono3(m,P3{1.32,0,0},P3{1.32,0,2.5},1.1)
+    m.matriz = gira3(mueve3(Matriz3{},P3{4.2,0,1}),50,P3{1,0,0})
+    m.aspecto.color = 0xffed6695
+    toro3(m,P3{},0.96,0.32)
+
+func cruces(m: *Mundo3):
+    m.camara = Camara3{giro=0,altura=20,lejos=11}
+    for i in 0..3:
+        m.matriz = gira3(Matriz3{},f32(i-1)*52,P3{0,0,1})
+        m.matriz = gira3(m.matriz,90,P3{1,0,0})
+        m.aspecto = Aspecto3{color=0xff3b82f6 if i == 0 else 0xfff88a00 if i == 1 else 0xff14b8a6,alfa=0.57}
+        plano3(m,P3{},7,3.4)
+    m.matriz = Matriz3{}
+    m.aspecto = Aspecto3{color=0xfff2ece1,emite=1.2}
+    flecha3(m,P3{-3,-2,-0.5},P3{3,2,0.5},9)

@@ -1,0 +1,64 @@
+# caja | Una vuelta, ¿y del otro lado?
+
+Imaginate que podés mirar adentro de una caja de cambios. {abre}Le sacamos la tapa y encontramos dos ruedas con dientes. {gira}Si la naranja da una vuelta entera, ¿hasta dónde llega la celeste?
+    @ dibujo motor = taller
+    @abre motor.abre -> 1 durante 2
+    @gira motor.vuelta -> 1 durante 4 lineal
+
+{arriba}Miralas desde arriba. Fijate en los dos puntos blancos. {vuelve}El de la rueda chica vuelve al lugar de partida. El de la grande termina justo enfrente.
+    @arriba motor.alto -> 87 durante 2
+    @vuelve motor.vuelta -> 2 durante 5 lineal
+
+# contacto | Un diente por vez
+
+Vamos a acercarnos {zoom}al lugar donde se tocan. Un diente naranja entra en el hueco que dejan dos dientes celestes. {mueve}Cuando sube, empuja al que tiene arriba.
+    @ dibujo par = tren
+    @zoom par.detalle -> 1 durante 2
+    @mueve par.vuelta -> 0.083333 durante 2
+
+{otro}Llega el siguiente, y después otro más. {sale}Ahora mirá los centros. Lo que sube por la derecha de una rueda, sube por la izquierda de la otra. {giran}Por eso giran en sentidos opuestos.
+    @otro par.vuelta -> 0.25 durante 3 lineal
+    @sale par.detalle -> 0 durante 2
+    @giran par.vuelta -> 1 durante 4 lineal
+
+# cuenta | La cuenta de los dientes
+
+La chica tiene {cuantos}doce dientes y la grande, veinticuatro. {primero}Sigamos el recorrido de las marcas. Cuando la naranja completa media vuelta, ya pasaron seis dientes por el punto de contacto.
+    @ dibujo pasos = tren
+    @cuantos pasos.cuenta -> 1
+    @primero pasos -> vuelta 0.5 rastro 1 durante 6
+
+Seis de veinticuatro. Eso es un cuarto de vuelta en la grande. {resto}Dejá pasar los otros seis. Ahora sí, {mitad}una vuelta de entrada y media de salida. La velocidad de giro se redujo a la mitad.
+    @resto pasos.vuelta -> 1 durante 2
+    @mitad pasos.final -> 1 durante 1
+
+# fuerza | El brazo de la fuerza
+
+¿Y qué ganamos al ir más despacio? {puerta}Pensá en una puerta. {lejos}Cuanto más lejos de la bisagra empujás, más fácil resulta abrirla. {deNuevo}Acá pasa algo parecido.
+    @ dibujo brazo = tren
+    @puerta brazo.puerta -> 1 durante 0.6
+    @lejos brazo.radio -> 1 durante 3
+    @deNuevo brazo -> puerta 0 palanca 1 durante 1
+
+Los dientes se empujan con fuerzas iguales y opuestas. {chica}Si el radio de la chica mide dos centímetros, {grande}el de la grande mide cuatro. Con la misma fuerza tangencial y el doble de brazo, obtenés el doble de torque.
+    @chica señala brazo.entrada
+    @grande señala brazo.salida
+
+Eso vale para engranajes ideales a velocidad constante. {anda}En una máquina real, parte de la energía se transforma en calor por el rozamiento.
+    @anda brazo.palanca -> 0 durante 0.7
+        brazo.vuelta -> 1 durante 5 lineal
+
+# puente | Una rueda en el medio
+
+Te propongo una prueba. {abre}Separemos las ruedas y {mete}metamos otra en el medio. Antes de ponerlas en marcha, pensá qué va a cambiar. ¿El sentido? ¿La velocidad? ¿Las dos cosas?
+    @ dibujo tres = tren cuenta 1
+    @abre tres.separa -> 1 durante 1.5
+    @mete tres.puente -> 1 durante 1.7
+
+{una}La naranja mueve a la violeta al revés. {dos}Y la violeta vuelve a invertir el giro. Ahora las dos de los extremos giran para el mismo lado.
+    @una tres.vuelta -> 0.25 durante 2.6
+    @dos tres.vuelta -> 0.5 durante 3
+
+{fin}Contá los dientes que pasan. Por cada doce que recibe, la violeta entrega doce. {resultado}La celeste sigue dando media vuelta. Cambiamos el sentido de salida y conservamos la reducción.
+    @fin tres -> vuelta 1 rastro 1 durante 5
+    @resultado tres.final -> 1 durante 1

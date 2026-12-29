@@ -1,0 +1,558 @@
+# De un parrafo del guion a un audio: que se dice, como suena, cuando se dice cada palabra y los subtitulos.
+use fs
+use math
+use json
+use utf8
+use ort
+use os
+
+HZ = 44100
+RITMO = 0.9 # mas de 1 es mas rapido
+PASOS = 9
+LOTE = 8 # oraciones que la placa hace a la vez
+ENTRE_ORACIONES = 0.42
+
+type Oracion:
+    escrito: &str # para los subtitulos
+    dicho: &str # para la voz
+    lugares: &list[(i64, i64)] # de cada palabra, en escrito y en dicho
+    marcas: &list[(&strview, i64)] # y su lugar en dicho
+    clave: u64
+
+type Subtitulo:
+    desde: f64
+    hasta: f64
+    texto: &strview
+
+type Voz:
+    muestras: &list[i16]
+    marcas: &map[&strview, f64]
+    subtitulos: &list[Subtitulo]
+    desde: f64
+
+type Lexico = &map[&strview, &strview]
+
+func lee_lexico(l: *Lexico, archivo: &strview): # lo que ya estaba queda: primero va el del video, despues el general
+    datos := read_file(archivo)
+    if datos is FsError:
+        return
+    for linea in split(sin_bom(view(datos)), "\n"):
+        corte := find(linea, "=")
+        if corte is i64 and linea[0] != '#':
+            palabra := heap(trim(linea[:corte]))
+            if l[palabra] is null:
+                l[palabra] = heap(trim(linea[corte + 1:]))
+
+func suena(l: Lexico, palabra: &strview) -> &strview|null: # "Loop" al empezar una oracion es "loop"
+    return l[palabra] ifnull l[lower(palabra)]
+
+func pelada(palabra: &strview) -> (i64, i64): # de donde a donde va, sin los signos
+    a := 0
+    b := palabra.len
+    while a < b and contains(".,;:!?()\"'", palabra[a:a + 1]):
+        a += 1
+    while b > a and contains(".,;:!?()\"'", palabra[b - 1:b]):
+        b -= 1
+    if starts_with(palabra[a:b], "¿") or starts_with(palabra[a:b], "¡"):
+        a += 2
+    return a, b
+
+SIMBOLOS: array[&strview, 30] = ["²", "³", "→", "←", "≤", "≥", "≠", "≈", "×", "√", "π", "∞", "·", "°", "_", "/", "=", "+", "*", "^", "#", "&", "sh", "th", "ph", "ck", "tt", "pp", "ff", "oop"]
+
+priv func parece_rara(palabra: &strview) -> bool: # ingles, siglas y simbolos: la voz los lee como puede
+    mayusculas := 0
+    letras := 0
+    cifras := 0
+    for c in palabra as &bytesview:
+        mayusculas += 1 if c >= 'A' and c <= 'Z' else 0
+        letras += 1 if c >= 'A' and c <= 'Z' or c >= 'a' and c <= 'z' else 0
+        cifras += 1 if c >= '0' and c <= '9' else 0
+    chica := lower(palabra)
+    if mayusculas > 1 or letras > 0 and cifras > 0 or contains(chica, "w") or contains(chica, "k") and not starts_with(chica, "kil"):
+        return true
+    if letras == 1 and palabra.len == 1 and not contains("aeyou", chica):
+        return true
+    for s in SIMBOLOS:
+        if contains(chica, s):
+            return true
+    return letras > 0 and contains("bcfghkmpqtvwx", chica[chica.len - 1:])
+
+func raras(textos: &listview[&strview], l: Lexico) -> &list[&strview]: # las que no estan en el lexico y puede que suenen mal
+    salida: &list[&strview] = heap([])
+    for t in textos:
+        limpio := heap("") # sin marcas, y sin lo que ya dice como suena
+        hasta := byte(0)
+        for c in t as &bytesview:
+            if hasta != 0:
+                hasta = 0 if c == hasta else hasta
+            elif c == '{' or c == '<':
+                hasta = '}' if c == '{' else '>'
+            else:
+                add_byte(limpio, ' ' if c == '\n' else c)
+        for palabra in split(limpio, " "):
+            a, b := pelada(palabra)
+            if b > a and suena(l, palabra[a:b]) is null and parece_rara(palabra[a:b]) and not contains(salida, palabra[a:b]):
+                append(salida, heap(palabra[a:b]))
+    return salida
+
+# --- numeros en letras ---
+
+UNIDADES: array[&strview, 30] = ["cero", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve", "diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve",
+    "veinte", "veintiuno", "veintidós", "veintitrés", "veinticuatro", "veinticinco", "veintiséis", "veintisiete", "veintiocho", "veintinueve"]
+DECENAS: array[&strview, 10] = ["", "", "", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"]
+CENTENAS: array[&strview, 10] = ["", "ciento", "doscientos", "trescientos", "cuatrocientos", "quinientos", "seiscientos", "setecientos", "ochocientos", "novecientos"]
+
+func en_letras(n: i64) -> &strview:
+    if n < 0:
+        return "menos " + en_letras(-n)
+    if n < 30:
+        return UNIDADES[n]
+    if n < 100:
+        return DECENAS[n / 10] + (" y " + UNIDADES[n % 10] if n % 10 != 0 else "")
+    if n == 100:
+        return "cien"
+    if n < 1000:
+        return CENTENAS[n / 100] + (" " + en_letras(n % 100) if n % 100 != 0 else "")
+    grupo := 1_000_000 if n >= 1_000_000 else 1000
+    cuantos := n / grupo
+    cabeza := "mil" if grupo == 1000 else "un millón"
+    if cuantos > 1:
+        antes := en_letras(cuantos)
+        if ends_with(antes, "uno"):
+            antes = antes[:antes.len - 1] if not ends_with(antes, "veintiuno") else replace(antes, "veintiuno", "veintiún")
+        cabeza = antes + (" mil" if grupo == 1000 else " millones")
+    return cabeza + (" " + en_letras(n % grupo) if n % grupo != 0 else "")
+
+priv func cifra(c: byte) -> bool:
+    return c >= '0' and c <= '9'
+
+func hablado(palabra: &strview, lexico: Lexico) -> &strview: # una palabra con su puntuacion
+    a, b := pelada(palabra)
+    como := suena(lexico, palabra[a:b])
+    if como is &strview:
+        return palabra[:a] + como + palabra[b:]
+    salida: &strview = ""
+    k := a
+    while k < b:
+        if not cifra(palabra[k]):
+            salida = salida + palabra[k:k + 1]
+            k += 1
+            continue
+        if k > a and not contains(" ,.-+", palabra[k - 1:k]):
+            salida = salida + " "
+        n := 0
+        while k < b and (cifra(palabra[k]) or palabra[k] == '.' and k + 3 < b and cifra(palabra[k + 1])): # 2.048 es dos mil cuarenta y ocho
+            if palabra[k] != '.':
+                n = n * 10 + i64(palabra[k] - '0')
+            k += 1
+        salida = salida + en_letras(n)
+        if k + 1 < b and palabra[k] == ',' and cifra(palabra[k + 1]):
+            salida = salida + " coma"
+            k += 1
+            while k < b and palabra[k] == '0':
+                salida = salida + " cero"
+                k += 1
+            resto := 0
+            hay := false
+            while k < b and cifra(palabra[k]):
+                resto = resto * 10 + i64(palabra[k] - '0')
+                hay = true
+                k += 1
+            if hay:
+                salida = salida + " " + en_letras(resto)
+        if k < b and palabra[k] == '%':
+            salida = salida + " por ciento"
+            k += 1
+        elif k < b:
+            salida = salida + " "
+    return palabra[:a] + salida + palabra[b:]
+
+# --- partir en oraciones ---
+
+func oraciones(parrafo: &strview, lexico: Lexico) -> &list[Oracion]: # {marca}palabra y <se ve|se dice>
+    salida: &list[Oracion] = heap([])
+    o := Oracion{heap(""), heap(""), heap([]), heap([]), 0}
+    k := 0
+    while k < parrafo.len:
+        c := parrafo[k]
+        if c == ' ' or c == '\n':
+            k += 1
+            continue
+        while k < parrafo.len and parrafo[k] == '{':
+            fin := k + (find(parrafo[k:], "}") ifnull 1)
+            append(o.marcas, {heap(parrafo[k + 1:fin]), o.dicho.len + (1 if o.dicho.len > 0 else 0)})
+            k = fin + 1
+        if o.escrito.len > 0:
+            o.escrito += " "
+            o.dicho += " "
+        append(o.lugares, {o.escrito.len, o.dicho.len})
+        escrito := heap("")
+        dicho := heap("")
+        while k < parrafo.len and parrafo[k] != ' ' and parrafo[k] != '\n':
+            if parrafo[k] == '<':
+                fin := k + (find(parrafo[k:], ">") ifnull parrafo.len - k - 1)
+                medio := k + (find(parrafo[k:fin], "|") ifnull 0)
+                dicho += hablado(escrito[dicho.len:] if dicho.len < escrito.len else "", lexico)
+                escrito += parrafo[k + 1:medio]
+                dicho += parrafo[medio + 1:fin]
+                k = fin + 1
+                desde := k
+                while k < parrafo.len and parrafo[k] != ' ' and parrafo[k] != '\n':
+                    k += 1
+                escrito += parrafo[desde:k]
+                dicho += parrafo[desde:k]
+                break
+            if parrafo[k] == '{': # una marca en el medio de una palabra
+                k += (find(parrafo[k:], "}") ifnull 0) + 1
+                continue
+            add_byte(escrito, parrafo[k])
+            k += 1
+        o.escrito += escrito
+        o.dicho += dicho if dicho.len > 0 else hablado(escrito, lexico)
+        if ends_with(escrito, ".") or ends_with(escrito, "?") or ends_with(escrito, "!") or ends_with(escrito, "…") or k >= parrafo.len:
+            append(salida, cerrada(o))
+            o = Oracion{heap(""), heap(""), heap([]), heap([]), 0}
+    if o.dicho.len > 0:
+        append(salida, cerrada(o))
+    return salida
+
+priv func cerrada(o: Oracion) -> Oracion:
+    h: u64 = 14695981039346656037
+    for b in ("M3 0.9 9 v1|" + o.dicho) as &bytesview:
+        h = (h xor b) * 1099511628211
+    c := o
+    c.clave = h
+    return c
+
+# --- los modelos ---
+
+type Locutor:
+    motor: *Motor
+    duracion: Modelo
+    texto: Modelo
+    dibuja: Modelo
+    suena: Modelo
+    indices: &list[i64]
+    estilo: &list[f32] # 50 x 256
+    ritmo: &list[f32] # 8 x 16
+
+func abre_locutor(dll: &strview, modelos: &strview) -> *Locutor:
+    m := abre_motor(dll)
+    if m is LoadError:
+        panic("" + m)
+    l := heap(Locutor{motor = m, indices = heap([]), estilo = heap([]), ritmo = heap([])})
+    l.duracion = abre_modelo(m, modelos + "/onnx/duration_predictor.onnx")
+    l.texto = abre_modelo(m, modelos + "/onnx/text_encoder.onnx")
+    l.dibuja = abre_modelo(m, modelos + "/onnx/vector_estimator.onnx")
+    l.suena = abre_modelo(m, modelos + "/onnx/vocoder.onnx")
+    d := parse_json(view(trust read_file(modelos + "/onnx/unicode_indexer.json")))
+    if d is Json:
+        for v in d.nodes[1:]:
+            append(l.indices, parse_int(v.text) ifnull -1)
+    e := parse_json(view(trust read_file(modelos + "/voice_styles/M3.json")))
+    if e is Json:
+        for v in Value(e["style_ttl"]["data"]).nodes:
+            if v.kind is Number:
+                append(l.estilo, f32(parse_float(v.text) ifnull 0.0))
+                if l.estilo.len == 50 * 256:
+                    break
+        for v in Value(e["style_dp"]["data"]).nodes:
+            if v.kind is Number:
+                append(l.ritmo, f32(parse_float(v.text) ifnull 0.0))
+                if l.ritmo.len == 8 * 16:
+                    break
+    assert l.estilo.len == 50 * 256 and l.ritmo.len == 8 * 16
+    return l
+
+priv func letras_de(dicho: &strview) -> &list[u32]: # como las espera el modelo: los acentos aparte de su letra
+    s: &list[u32] = heap([])
+    for c in "<es>":
+        append(s, u32(c[0]))
+    for c in dicho:
+        n := first_code(c) ifnull 32
+        letra: u32 = n
+        tilde: u32 = 0
+        switch n:
+        case 0xe1, 0xe9, 0xed, 0xf3, 0xfa:
+            letra = u32("aeiou"[0 if n == 0xe1 else 1 if n == 0xe9 else 2 if n == 0xed else 3 if n == 0xf3 else 4])
+            tilde = 0x301
+        case 0xc1, 0xc9, 0xcd, 0xd3, 0xda:
+            letra = u32("AEIOU"[0 if n == 0xc1 else 1 if n == 0xc9 else 2 if n == 0xcd else 3 if n == 0xd3 else 4])
+            tilde = 0x301
+        case 0xf1:
+            letra = 'n'
+            tilde = 0x303
+        case 0xd1:
+            letra = 'N'
+            tilde = 0x303
+        case 0xfc:
+            letra = 'u'
+            tilde = 0x308
+        case 0x2013, 0x2014, 0x2212:
+            letra = '-'
+        case 0x201c, 0x201d, 0xab, 0xbb:
+            letra = '"'
+        case 0x2018, 0x2019:
+            letra = '\''
+        case '_', '[', ']', '|', '/', '#':
+            letra = ' '
+        case 0x2026:
+            append(s, '.')
+            append(s, '.')
+            letra = '.'
+        case:
+            pass
+        append(s, letra)
+        if tilde != 0:
+            append(s, tilde)
+    for c in "</es>":
+        append(s, u32(c[0]))
+    return s
+
+priv func ceros(n: i64) -> &list[f32]:
+    return lleno(n, f32(0.0))
+
+func graba(l: *Locutor, lote: &listview[Oracion], carpeta: &strview): # todas a la vez, y cada una a su archivo
+    m := l.motor
+    n := lote.len
+    textos: &list[&list[u32]] = heap([])
+    largo := 0
+    for o in lote:
+        append(textos, letras_de(o.dicho))
+        largo = max(largo, textos[textos.len - 1].len)
+    ids := lleno(n * largo, i64(0))
+    mascara := ceros(n * largo)
+    estilo: &list[f32] = heap([])
+    ritmo: &list[f32] = heap([])
+    for k in 0..n:
+        for j, c in textos[k]:
+            ids[k * largo + j] = max(l.indices[c], 0)
+            mascara[k * largo + j] = 1.0
+        append(estilo, l.estilo)
+        append(ritmo, l.ritmo)
+        free(textos[k])
+    t_ids := tensor(m, ids, ptr([n, largo]))
+    t_mascara := tensor(m, mascara, ptr([n, 1, largo]))
+    t_estilo := tensor(m, estilo, ptr([n, 50, 256]))
+    t_ritmo := tensor(m, ritmo, ptr([n, 8, 16]))
+    duran := corre(l.duracion, ptr([cstr("text_ids"), "style_dp", "text_mask"]), ptr([t_ids, t_ritmo, t_mascara]), "duration")
+    hablado_ := corre(l.texto, ptr([cstr("text_ids"), "style_ttl", "text_mask"]), ptr([t_ids, t_estilo, t_mascara]), "text_emb")
+    TROZO := 512 * 6
+    muestras: &list[i64] = heap([])
+    pasos := 0
+    for k in 0..n:
+        s := i64(((duran.datos + 4 * k) as *f32).* / f32(RITMO) * 44100.0)
+        append(muestras, s)
+        pasos = max(pasos, (s + TROZO - 1) / TROZO)
+    ruido := ceros(n * 144 * pasos)
+    vale := ceros(n * pasos)
+    for k, o in lote: # el azar sale del texto, asi una oracion suena igual en cualquier lote
+        azar := o.clave or 1
+        suyos := (muestras[k] + TROZO - 1) / TROZO
+        for p in 0..suyos:
+            vale[k * pasos + p] = 1.0
+            for d in 0..144:
+                u: array[f64, 2]
+                for j in 0..2:
+                    azar = azar xor (azar << 13)
+                    azar = azar xor (azar >> 7)
+                    azar = azar xor (azar << 17)
+                    u[j] = (f64(azar >> 11) + 1.0) / 9007199254740993.0
+                ruido[(k * 144 + d) * pasos + p] = f32(sqrt(-2.0 * log(u[0])) * cos(6.283185307179586 * u[1]))
+    t_vale := tensor(m, vale, ptr([n, 1, pasos]))
+    total := lleno(n, f32(PASOS))
+    paso := ceros(n)
+    t_total := tensor(m, total, ptr([n]))
+    ahora := tensor(m, ruido, ptr([n, 144, pasos]))
+    for p in 0..PASOS:
+        for k in 0..n:
+            paso[k] = f32(p)
+        t_paso := tensor(m, paso, ptr([n]))
+        sigue := corre(l.dibuja, ptr([cstr("noisy_latent"), "text_emb", "style_ttl", "latent_mask", "text_mask", "current_step", "total_step"]), ptr([ahora, hablado_, t_estilo, t_vale, t_mascara, t_paso, t_total]), "denoised_latent")
+        suelta(m, ahora)
+        suelta(m, t_paso)
+        ahora = sigue
+    onda := corre(l.suena, ptr([cstr("latent")]), ptr([ahora]), "wav_tts")
+    cada := onda.total / n
+    for k, o in lote:
+        guarda(onda.datos + 4 * cada * k, min(muestras[k], cada), carpeta + "/" + hex(o.clave, 16) + ".i16")
+    for t in [t_ids, t_mascara, t_estilo, t_ritmo, duran, hablado_, t_vale, t_total, ahora, onda]:
+        suelta(m, t)
+    for x in [mascara, estilo, ritmo, ruido, vale, total, paso]:
+        y := x
+        free(y)
+    free(ids)
+
+priv func guarda(onda: *byte, n: i64, archivo: &strview): # saca el silencio de las puntas y deja todas al mismo volumen
+    a := 0
+    b := n
+    while a < b and abs(((onda + 4 * a) as *f32).*) < 0.002:
+        a += 1
+    while b > a and abs(((onda + 4 * (b - 1)) as *f32).*) < 0.002:
+        b -= 1
+    a = max(0, a - HZ / 25)
+    b = min(n, b + HZ * 7 / 100)
+    suma := 0.0
+    tope := 1e-6
+    for k in a..b:
+        x := f64(((onda + 4 * k) as *f32).*)
+        suma += x * x
+        tope = max(tope, abs(x))
+    fuerza := min(0.102 / sqrt(max(suma / f64(max(b - a, 1)), 1e-12)), 0.94 / tope)
+    borde := min((b - a) / 2, HZ / 200)
+    salida: &list[i16] = heap([])
+    reserve(salida, b - a)
+    for k in a..b:
+        punta := f64(min(min(k - a, b - 1 - k), borde)) / f64(max(borde, 1))
+        append(salida, i16(f64(((onda + 4 * k) as *f32).*) * fuerza * punta * 32767.0))
+    vista: &bytesview
+    vista = ptr(salida[0]) as *byte
+    vista.len = salida.len * 2
+    fallo := write_file(archivo, vista)
+    if fallo is FsError:
+        panic("" + fallo)
+    free(salida)
+
+# --- cuando se dice cada palabra ---
+
+priv func huecos(x: &listview[i16]) -> &list[(f64, f64)]: # los silencios adentro de una oracion
+    s: &list[(f64, f64)] = heap([])
+    paso := HZ / 100
+    n := x.len / paso
+    empezo := -1
+    for k in 0..=n:
+        callado := false
+        if k < n:
+            suma := 0.0
+            for j in k * paso..(k + 1) * paso:
+                v := f64(x[j]) / 32768.0
+                suma += v * v
+            callado = sqrt(suma / f64(paso)) < 0.012
+        if callado and empezo < 0:
+            empezo = k
+        elif not callado and empezo >= 0:
+            if k - empezo >= 7 and empezo > 5 and k < n - 5:
+                append(s, {f64(empezo) / 100.0, f64(k) / 100.0})
+            empezo = -1
+    return s
+
+func momentos(o: Oracion, x: &listview[i16]) -> &list[f64]: # la voz no lo dice: sale del largo de las palabras, y las pausas de las comas lo corrigen
+    pesos: &list[f64] = heap([0.0])
+    corta: &list[bool] = heap([])
+    for k in 0..o.lugares.len:
+        hasta := o.lugares[k + 1].1 - 1 if k + 1 < o.lugares.len else o.dicho.len
+        palabra := o.dicho[o.lugares[k].1:hasta]
+        peso := 0.4
+        for c in palabra:
+            if contains("aeiouAEIOUáéíóúÁÉÍÓÚ", c):
+                peso += 1.15
+            elif c.len > 1 or c[0] >= 'a' and c[0] <= 'z' or c[0] >= 'A' and c[0] <= 'Z':
+                peso += 0.9
+            elif c == " ":
+                peso += 0.4
+        append(pesos, pesos[pesos.len - 1] + peso)
+        append(corta, palabra.len > 0 and contains(",;:?!", palabra[palabra.len - 1:]))
+    dura := f64(x.len) / f64(HZ)
+    libres := huecos(x)
+    defer free(libres)
+    anclas: &list[(f64, f64, f64)] = heap([]) # peso, fin de lo anterior, comienzo de lo que sigue
+    append(anclas, {0.0, 0.04, 0.04})
+    ultimo := pesos[pesos.len - 1]
+    usados := 0
+    for k in 0..o.lugares.len - 1:
+        if not corta[k]:
+            continue
+        p0, _, desde := anclas[anclas.len - 1]
+        falta := (pesos[k + 1] - p0) / (ultimo - p0) * (dura - 0.07 - desde)
+        mejor := -1
+        puntos := -inf
+        for j in usados..libres.len:
+            a, b := libres[j]
+            if a > desde + 0.08 and abs(a - desde - falta) < 1.1 and b - a - 0.35 * abs(a - desde - falta) > puntos:
+                puntos = b - a - 0.35 * abs(a - desde - falta)
+                mejor = j
+        if mejor >= 0:
+            append(anclas, {pesos[k + 1], libres[mejor].0, libres[mejor].1})
+            usados = mejor + 1
+    append(anclas, {ultimo, dura - 0.07, dura})
+    salida: &list[f64] = heap([])
+    i := 0
+    for k in 0..o.lugares.len:
+        while i + 2 < anclas.len and anclas[i + 1].0 <= pesos[k] + 1e-9:
+            i += 1
+        p0, _, t0 := anclas[i]
+        p1, t1, _ := anclas[i + 1]
+        append(salida, t0 + (pesos[k] - p0) / max(p1 - p0, 1e-9) * (t1 - t0))
+    return salida
+
+func habla(texto: &strview, lexico: Lexico, carpeta: &strview) -> Voz: # con los audios ya hechos; sin ellos, silencios de largo parecido
+    v := Voz{heap([]), heap({}), heap([]), 0.0}
+    for k, o in oraciones(texto, lexico):
+        if k > 0:
+            for j in 0..i64(ENTRE_ORACIONES * f64(HZ)):
+                append(v.muestras, 0)
+        t := f64(v.muestras.len) / f64(HZ)
+        datos := read_file(carpeta + "/" + hex(o.clave, 16) + ".i16")
+        antes := v.muestras.len
+        if datos is FsError:
+            for j in 0..o.dicho.len * HZ / 17:
+                append(v.muestras, 0)
+        else:
+            for j in 0..datos.len / 2:
+                append(v.muestras, (ptr(datos[2 * j]) as *i16).*)
+            free(datos)
+        suyas := v.muestras[antes:]
+        cuando := momentos(o, suyas)
+        dura := f64(suyas.len) / f64(HZ)
+        for marca in o.marcas:
+            en := dura
+            for j in reverse 0..o.lugares.len:
+                if o.lugares[j].1 >= marca.1:
+                    en = cuando[j]
+            v.marcas[marca.0] = t + en
+        subtitula(v, o, cuando, t, dura)
+    return v
+
+priv func subtitula(v: *Voz, o: Oracion, cuando: &listview[f64], t: f64, dura: f64): # corta en una coma, o donde ya no entra
+    desde := 0
+    k := 0
+    corte := 0
+    while k < o.lugares.len:
+        hasta := o.lugares[k + 1].0 - 1 if k + 1 < o.lugares.len else o.escrito.len
+        largo := hasta - o.lugares[desde].0
+        if largo > 78 and corte > desde:
+            append(v.subtitulos, Subtitulo{t + cuando[desde], t + cuando[corte], heap(trim(o.escrito[o.lugares[desde].0:o.lugares[corte].0]))})
+            desde = corte
+        if contains(",;:", o.escrito[hasta - 1:hasta]) and largo > 24 or not contains(",;:", o.escrito[max(o.lugares[corte].0 - 2, 0):max(o.lugares[corte].0 - 1, 1)]) or corte <= desde:
+            corte = k + 1
+        k += 1
+        corte = min(corte, o.lugares.len - 1)
+    append(v.subtitulos, Subtitulo{t + cuando[desde], t + dura, heap(trim(o.escrito[o.lugares[desde].0:]))})
+
+func graba_lo_que_falta(textos: &listview[&strview], lexico: Lexico, carpeta: &strview, dll: &strview, modelos: &strview) -> (i64, f64): # cuantas oraciones, y segundos de voz
+    faltan: &list[Oracion] = heap([])
+    for t in textos:
+        for o in oraciones(t, lexico):
+            ya := path_exists(carpeta + "/" + hex(o.clave, 16) + ".i16")
+            for f in faltan:
+                ya = ya or f.clave == o.clave
+            if not ya:
+                append(faltan, o)
+    if faltan.len == 0:
+        return 0, 0.0
+    _ = make_dir(carpeta)
+    sort(faltan, mas_corta) # las de largo parecido van juntas
+    l := abre_locutor(dll, modelos)
+    k := 0
+    while k < faltan.len:
+        hasta := min(k + LOTE, faltan.len)
+        with scratch():
+            graba(l, faltan[k:hasta], carpeta)
+        k = hasta
+    segundos := 0.0
+    for o in faltan:
+        segundos += f64(file_size(carpeta + "/" + hex(o.clave, 16) + ".i16") iferror 0) / 88200.0
+    return faltan.len, segundos
+
+priv func mas_corta(a: Oracion, b: Oracion) -> bool:
+    return a.dicho.len < b.dicho.len

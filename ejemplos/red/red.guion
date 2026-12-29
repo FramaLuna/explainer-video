@@ -1,0 +1,151 @@
+# portada
+
+Una red neuronal no sabe nada cuando nace. {titulo}Y sin embargo aprende. En este video vamos a ver {como}cómo, con una sola idea que ya conocés: bajar una montaña.
+    @ red r = 4 6 6 3 enorme abajo
+    @titulo texto t = "Cómo aprende una *red neuronal*" enorme arriba
+        pulso r
+    @como pulso r
+
+# perillas | Una red es una función con perillas
+
+Entra un dato, y sale una {salida}respuesta. En el medio hay {perillas}números que se pueden ajustar. Pensalos como perillas.
+    @ diagrama d = a "Dato" -> b "Red" -> c "Respuesta" grande arriba de-a-uno
+        sigue d
+    @salida sigue d, pulso d a b c
+    @perillas pinta d.b dato, texto t = "sus *perillas* son números" debajo arriba
+
+¿Cuántas perillas? Una red de {uno}mil novecientos noventa y ocho para leer cheques tenía sesenta mil. {dos}GPT-2, mil quinientos millones. Y {tres}GPT-3, ciento setenta y cinco mil millones.
+    @uno barras b = "LeNet, 1998" 0.06 "GPT-2, 2019" 1500 "GPT-3, 2020" 175000 unidad "millones" abajo de-a-uno
+    @dos sigue b
+    @tres sigue b
+
+Nadie las mueve a mano. {pregunta}La pregunta es cómo encontrar el valor de cada una.
+    @pregunta señala b.GPT-3
+
+# error | Primero hay que medir cuánto se equivoca
+
+Tomemos el caso más chico posible. Estos {puntos}puntos son datos, y nuestra red es apenas {recta}una recta, con una perilla: cuánto se inclina.
+    @ grafico g = x 0..6 y 0..7 izquierda
+    @puntos puntos d = g 1 1.2 / 2 1.8 / 3 3.3 / 4 3.9 / 5 5.2
+    @recta curva f = g "0.3x"
+
+Con la perilla en cero coma tres {mal}se equivoca bastante. Si la {sube}subimos, la recta se acerca. Y si nos {pasamos}pasamos, se vuelve a alejar.
+    @mal texto t = "perilla = 0,3" derecha
+        texto e = "error: *grande*" debajo derecha
+    @sube f -> "1.02x" durante 1.5, t -> "perilla = 1,02", e -> "error: *mínimo*"
+    @pasamos f -> "1.8x", t -> "perilla = 1,8", e -> "error: *grande* otra vez"
+
+Entonces cada valor de la perilla {tiene}tiene su error. Y si los dibujamos todos, {aparece}aparece un valle. Aprender es {llegar}llegar al fondo.
+    @tiene limpia
+        grafico v = x -3..3 y 0..9
+    @aparece curva c = v "x^2" azul "error"
+    @llegar punto p = c 2.6 rosa
+        p -> 0 durante 1.6
+
+# pendiente | Cómo saber para qué lado es abajo
+
+Hay un problema: la red no ve el valle entero. {parada}Está parada en un punto, con los ojos cerrados. Lo único que puede sentir es {inclinacion}la inclinación del piso.
+    @ grafico g = x -3..3 y -1..9 izquierda
+        curva c = g "x^2" azul
+    @parada punto p = c 2
+    @inclinacion tangente t = p, valor v = "pendiente: " pendiente p grande derecha
+
+Esa inclinación es {derivada}la derivada. Si es {positiva}positiva, el valle está a la izquierda. Si es {negativa}negativa, está a la derecha. Y en {fondo}el fondo, vale cero.
+    @derivada formula d = "\frac{d}{dx}\,x^2 = \dato{2x}" debajo derecha
+    @positiva p -> 1.4
+    @negativa p -> -1.7
+    @fondo p -> 0
+
+# regla | La regla
+
+Así que la receta es corta. {mirar}Mirá la pendiente, y {paso}da un pasito para el otro lado. El tamaño del paso se llama {ritmo}ritmo de aprendizaje.
+    @ formula r = "x_{\text{nuevo}} = \ ?" grande arriba
+    @mirar r -> "x_{\text{nuevo}} = x - \text{pendiente}"
+    @paso señala r
+    @ritmo r -> "x_{\text{nuevo}} = x - \dato{\text{ritmo}}\cdot\text{pendiente}"
+
+Hagamos la cuenta con ritmo cero coma uno. {arranca}Arrancamos en tres: la pendiente es seis, {baja}así que bajamos a dos coma cuatro. {otra}Otra vez, y {otramas}otra vez. En tres pasos, el error {cae}cae de nueve a dos coma cuatro.
+    @arranca tabla t = paso x pendiente error / 0 3 6 9 / 1 2,4 4,8 5,76 / 2 1,92 3,84 3,69 / 3 1,54 3,07 2,36 grande de-a-uno
+        sigue t
+    @baja sigue t
+    @otra sigue t
+    @otramas sigue t
+    @cae pinta t.error dato
+
+# ritmo | Ni muy chico ni muy grande
+
+¿Y si el paso es enorme? {salta}Se pasa de largo, y cae del otro lado, {alto}más arriba que antes. {explota}Cada paso empeora. Por eso el ritmo es el número que más se ajusta a mano.
+    @ grafico g = x -3..3 y -0.5..9
+        curva c = g "x^2" azul, texto t = "ritmo = 1,1" abajo
+        punto p = c 1 rosa
+    @salta p -> -1.2 durante 0.6
+    @alto p -> 1.44 durante 0.6
+    @explota p -> -1.73 durante 0.5
+        p -> 2.07 durante 0.5
+        p -> -2.49 durante 0.5
+        p -> 2.98 durante 0.5
+
+# montana | Con dos perillas, es una montaña
+
+Con dos perillas, el error ya no es una curva: {paisaje}es un paisaje. Cada punto del piso {combinacion}es una combinación de las dos, y la altura es cuánto se equivoca.
+    @ espacio e = x -3..3 y -3..3 z 0..5
+    @paisaje superficie s = e "0.28*(x^2+y^2)+0.9*sin(1.6x)*cos(1.3y)+1.2"
+    @combinacion gira e 40 durante 3
+
+Ponemos la red en {lugar}un lugar cualquiera, y repetimos la regla. {mira}Siente la inclinación, da un paso, y otro, {rueda}y va rodando hasta el fondo de un valle.
+    @lugar bola b = s -1 2.9, mira e -75 40 durante 1.5
+    @rueda camino c = s -1 2.9 pasos 40 ritmo 0.1 rosa durante 3
+
+Fijate que hay {otros}otros valles. {segunda}Si arranca en otro lado, termina en otro lugar. {gira}Las redes de verdad tienen el mismo problema, con miles de millones de dimensiones, y sin embargo casi cualquier valle les sirve.
+    @segunda bola b2 = s 2.6 1.9 tinta
+        camino c2 = s 2.6 1.9 pasos 40 ritmo 0.1 tinta durante 2
+    @gira gira e 60 durante 7
+
+# gradiente | El gradiente
+
+¿Para qué lado es abajo, si hay muchas direcciones? {cada}Se mira cada perilla por separado: si muevo solo esta, ¿cuánto cambia el error? {junta}Y se juntan todas las respuestas en una flecha.
+    @ texto q = "¿para qué lado es *abajo*?" grande
+    @cada formula g = "\frac{\partial E}{\partial p_1}" grande
+    @junta g -> "\nabla E = \left(\frac{\partial E}{\partial p_1},\ \frac{\partial E}{\partial p_2},\ \dots,\ \frac{\partial E}{\partial p_n}\right)" durante 1.6
+
+Esa flecha es {nombre}el gradiente, y apunta hacia donde más sube. {menos}Nosotros vamos justo al revés.
+    @nombre texto t = "el *gradiente* apunta cuesta arriba" abajo
+    @menos g -> "p_{\text{nuevo}} = p - \text{ritmo}\cdot\nabla E", t -> "nosotros vamos *al revés*"
+
+# atras | De atrás para adelante
+
+Falta un detalle: calcular miles de millones de pendientes. {ida}Primero el dato va para adelante, capa por capa, y al final {compara}aparece el error.
+    @ diagrama d = a "Dato" -> b "Capa 1" -> c "Capa 2" -> f "Error" grande
+    @ida pulso d a b c f
+    @compara pinta d.f mal
+
+Después se hace el camino {vuelta}al revés. Cada capa pregunta: ¿cuánta culpa tengo yo? {cadena}Y la respuesta se arma multiplicando la culpa de la capa que sigue. Es la regla de la cadena.
+    @vuelta pinta d.c dato
+        espera 0.6
+        pinta d.b dato
+    @cadena formula k = "\frac{\partial E}{\partial c_1} = \dato{\frac{\partial E}{\partial c_2}}\cdot\frac{\partial c_2}{\partial c_1}" abajo
+
+# codigo | Todo junto, en Python
+
+Y esto es {todo}entrenar una red. {ida}La red responde, y se mide el error. {atras}Una línea calcula todas las pendientes, de atrás para adelante. {paso}Y cada perilla da su pasito. Eso, {mil}mil veces.
+    @todo codigo c = entrena.py#bucle
+    @ida foco c 2..3
+    @atras foco c 5
+    @paso foco c 7..8
+    @mil foco c 1
+
+# cierre | Para llevarse
+
+Entonces: {uno}una red es una función con perillas. {dos}El error dice cuánto se equivoca. {tres}El gradiente dice para qué lado es peor. {cuatro}Y aprender es dar muchos pasitos hacia el otro lado.
+    @uno lista l = "Red: una función con muchas perillas" "Error: cuánto se equivoca" "Gradiente: hacia dónde empeora" "Aprender: muchos pasitos para el otro lado" grande
+    @dos sigue l
+    @tres sigue l
+    @cuatro sigue l
+
+No hay magia, ni nada que se le parezca. {fin}Hay una pelota, bajando una montaña.
+    @ limpia
+        espacio e = x -3..3 y -3..3 z 0..5 sin-ejes durante 0.3
+        mira e -80 40 durante 0.2
+        mientras gira e 45 durante 7
+        superficie s = e "0.28*(x^2+y^2)+0.9*sin(1.6x)*cos(1.3y)+1.2" durante 0.8, bola b = s -1 2.9
+    @fin camino c = s -1 2.9 pasos 40 ritmo 0.1 rosa durante 2.5

@@ -1,0 +1,46 @@
+# particulas
+Así cambia la figura.
+    @ dibujo d = particulas
+
+# orden
+Así cambia la figura.
+    @ dibujo d = orden
+        d.avance -> 1 durante 2 lineal
+
+# automata
+Así cambia la figura.
+    @ dibujo d = automata pasos 4
+        d.pasos -> 21 durante 2 lineal
+
+# montecarlo
+Así cambia la figura.
+    @ dibujo d = montecarlo n 20
+        d.n -> 350 durante 2 lineal
+
+# arbol
+Así cambia la figura.
+    @ dibujo d = arbol angulo 18
+        d.angulo -> 40 durante 2 lineal
+
+# engranajes
+Así cambia la figura.
+    @ dibujo d = engranajes
+        d.giro -> 100 durante 2 lineal
+
+# tabla_animada
+Así cambia la figura.
+    @ dibujo d = tabla_animada
+        d.valores -> 15 22 29 35 durante 2 lineal
+
+# pendulo
+Así cambia la figura.
+    @ dibujo d = pendulo
+
+# orbita
+Así cambia la figura.
+    @ dibujo d = orbita
+        d.avance -> 180 durante 2 lineal
+
+# histograma
+Así cambia la figura.
+    @ dibujo d = histograma

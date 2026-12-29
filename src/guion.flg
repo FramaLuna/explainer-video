@@ -1,0 +1,1501 @@
+# Lee un guion y arma cada escena: que hay, donde va y cuando se mueve. El que escribe no da ni coordenadas ni tiempos.
+use fs
+use os
+use utf8
+use letras
+use math
+use image
+
+type error ErrorDeGuion:
+    renglon: i64
+    que: &strview
+
+FONDO: u32 = 0xff121116
+PANEL: u32 = 0xff1d1b22
+BORDE: u32 = 0xff45414c
+TINTA: u32 = 0xfff2ece1
+TENUE: u32 = 0xffa39c94
+NOMBRE: u32 = 0xffcfc7bc
+DATO: u32 = 0xfff88a00
+CACHE: u32 = 0xff14b8a6
+MAL: u32 = 0xffe8336a
+MAL_CLARO: u32 = 0xffff7b9f
+MEMORIA: u32 = 0xff3b82f6
+HILO: u32 = 0xffd0b3ff
+
+SANS = 0
+MONO = 1
+NEGRITA = 2
+
+ANTES = 0.1 # segundos que una accion se adelanta a su palabra
+ENTRE_PARRAFOS = 0.9
+AIRE: f32 = 40.0 # entre dos cosas
+CUERPO: f32 = 7.0 # pixeles por punto de LaTeX en una formula
+
+ARRIBA = 0
+IZQUIERDA = 1
+CENTRO = 2
+DERECHA = 3
+ABAJO = 4
+ZONAS: array[&strview, 5] = ["arriba", "izquierda", "centro", "derecha", "abajo"]
+
+type Trozo: # una palabra de una accion, o un texto entre comillas
+    texto: &strview
+    citado: bool
+
+type Accion:
+    marca: &strview
+    texto: &strview
+    renglon: i64
+    sigue: bool # va despues de la anterior, con la misma marca
+
+type Parrafo:
+    texto: &str
+    acciones: &list[Accion] = heap([])
+
+type Parte: # un pedazo con nombre: una celda, un nodo, un renglon
+    nombre: &strview
+    figuras: &list[i64]
+
+type Pieza:
+    nombre: &strview
+    clase: &strview
+    datos: &list[Trozo] # lo que se escribio, sin el lugar, el color ni el tamaño
+    renglon: i64
+    zona: i64 = -1 # -1: vive adentro de otra
+    apilada: bool
+    vez: i64 # en cada zona, las cosas se van reemplazando
+    adentro: i64 = -1
+    color: u32
+    tam: f32 = 1.0
+    alterna: bool # vertical, sin ejes: depende de la pieza
+    de_a_uno: bool
+    carrera: bool # barras que crecen juntas, cada una segun lo que vale
+    w: f32
+    h: f32
+    ancha: bool # usa todo lo que haya
+    alta: bool
+    x: f32
+    y: f32
+    k: f32 = 1.0
+    figuras: &list[i64] = heap([])
+    partes: &list[Parte] = heap([])
+    pasos: &list[&list[i64]] = heap([])
+    mostrados: i64
+    renglones: &list[&strview] = heap([])
+    simbolos: &list[(i64, i64)] = heap([]) # figura y trazado, en una formula
+    en_pantalla: bool
+    base: i64 = -1 # la figura principal
+    plano: i64 = -1
+    a: f64
+    b: f64
+    punta_a: i64 = -1
+    punta_b: i64 = -1
+
+type Cuadro: # una escena del guion
+    carpeta: &strview
+    nombre: &strview = ""
+    titulo: &strview = ""
+    renglon_inicial: i64
+    parrafos: &list[Parrafo] = heap([])
+    voces: &list[Voz] = heap([])
+    piezas: &list[Pieza] = heap([])
+    proxima: i64 # la que crea la proxima accion que crea
+    escena: Escena
+    limpias: &list[f64] = heap([])
+    avisos: &list[&strview] = heap([])
+    laminas: &list[(f64, i64, i64)] = heap([]) # segundo, zona y renglon
+    solo_medidas: bool
+    letra_chica: bool
+    rotulos_py: &list[(Caja,i64,&strview,i64)] = heap([])
+    movimiento: f64
+    ocupacion: f64
+    t: f64
+    lineal: bool
+    durante: f64 # lo que pidio la accion, o 0
+    renglon: i64
+    actual: i64 = -1 # la pieza que se esta armando
+
+type Libro:
+    carpeta: &strview
+    cuadros: &list[Cuadro] = heap([])
+    lexico: Lexico
+
+# --- leer ---
+
+func abre_libro(archivo: &strview) -> Libro|ErrorDeGuion|FsError:
+    texto := sin_bom(view(try read_file(archivo)))
+    libro := Libro{carpeta = heap(file_dir(archivo)), lexico = heap({})}
+    lee_lexico(libro.lexico, file_dir(archivo) + "lexico.txt")
+    hablando := false
+    marca := ""
+    for k, cruda in split(texto, "\n"):
+        linea := trim_end(cruda)
+        renglon := k + 1
+        if linea.len == 0 or starts_with(linea, "//"):
+            hablando = hablando and linea.len > 0
+            continue
+        if starts_with(linea, "# "):
+            partes := split(linea[2:], "|")
+            c := Cuadro{carpeta = libro.carpeta, renglon_inicial = renglon}
+            c.nombre = heap(trim(partes[0]))
+            if partes.len > 1:
+                c.titulo = heap(trim(partes[1]))
+            append(libro.cuadros, c)
+            hablando = false
+            continue
+        if libro.cuadros.len == 0:
+            return ErrorDeGuion{renglon, "un guion empieza con una escena: # nombre | Titulo"}
+        c := ptr(libro.cuadros[libro.cuadros.len - 1])
+        if linea[0] != ' ':
+            if not hablando:
+                append(c.parrafos, Parrafo{texto = heap(linea)})
+                hablando = true
+            else:
+                c.parrafos[c.parrafos.len - 1].texto += " " + linea
+            continue
+        if c.parrafos.len == 0:
+            return ErrorDeGuion{renglon, "una accion tiene que ir debajo de un parrafo"}
+        hablando = false
+        accion := trim(linea)
+        sigue := accion[0] != '@'
+        if not sigue:
+            corte := find(accion, " ") ifnull return ErrorDeGuion{renglon, "falta que hacer despues de la marca"}
+            marca = heap(accion[1:corte])
+            accion = trim(accion[corte:])
+        if split(accion, "\"").len % 2 == 0:
+            return ErrorDeGuion{renglon, "falta cerrar las comillas de la accion"}
+        juntas := juntas_de(accion)
+        if juntas.len > 1 and contains(juntas, "limpia"): # lo que viene con el entra a una pagina nueva
+            if juntas[0] != "limpia":
+                return ErrorDeGuion{renglon, "`limpia` va primero: limpia, y despues lo nuevo"}
+            append(c.parrafos[c.parrafos.len - 1].acciones, Accion{marca, "limpia", renglon, sigue})
+            sigue = true
+            accion = trim(accion[(find(accion, ",") ifnull 0) + 1:])
+        append(c.parrafos[c.parrafos.len - 1].acciones, Accion{marca, heap(accion), renglon, sigue})
+    if libro.cuadros.len == 0:
+        return ErrorDeGuion{1, "el guion esta vacio"}
+    return libro
+
+func juntas_de(texto: &strview) -> &list[&strview]: # las acciones que van a la vez, separadas por comas que no esten entre comillas
+    salida: &list[&strview] = heap([])
+    desde := 0
+    citado := false
+    for k in 0..texto.len:
+        if texto[k] == '"':
+            citado = not citado
+        elif texto[k] == ',' and not citado and k + 1 < texto.len and texto[k + 1] == ' ': # 2,4 es un numero
+            append(salida, trim(texto[desde:k]))
+            desde = k + 1
+    append(salida, trim(texto[desde:]))
+    return salida
+
+func trozos(texto: &strview) -> &list[Trozo]:
+    salida: &list[Trozo] = heap([])
+    k := 0
+    while k < texto.len:
+        if texto[k] == ' ':
+            k += 1
+            continue
+        desde := k
+        if texto[k] == '"':
+            k += 1
+            while k < texto.len and texto[k] != '"':
+                k += 1
+            append(salida, Trozo{texto[desde + 1:k], true})
+            k += 1
+            continue
+        while k < texto.len and texto[k] != ' ':
+            k += 1
+        append(salida, Trozo{texto[desde:k], false})
+    return salida
+
+func rango_de(texto: &strview, a: *f64, b: *f64) -> bool: # "-5..95"
+    corte := find(texto, "..") ifnull return false
+    a.* = parse_float(texto[:corte]) ifnull return false
+    b.* = parse_float(texto[corte + 2:]) ifnull return false
+    return true
+
+func color_llamado(nombre: &strview) -> u32?:
+    if nombre.len == 7 and nombre[0] == '#':
+        color: u32 = 0xff
+        for c in lower(nombre[1:]):
+            d := find("0123456789abcdef", c) ifnull return null
+            color = (color << 4) or u32(d)
+        return color
+    switch nombre:
+    case "dato", "naranja":
+        return DATO
+    case "cache", "verde":
+        return CACHE
+    case "mal", "rosa":
+        return MAL
+    case "memoria", "azul":
+        return MEMORIA
+    case "hilo", "violeta":
+        return HILO
+    case "tinta", "blanco":
+        return TINTA
+    case "tenue", "gris":
+        return TENUE
+    case:
+        return null
+
+func numero_en_texto(v: f32) -> &strview:
+    return heap(numero_temporal(v))
+
+func numero_temporal(v: f32) -> &strview:
+    entero := f32(i64(v))
+    if abs(entero - v) < 1e-5:
+        return "" + i64(v)
+    s := "" + fixed(v, 3)
+    while ends_with(s, "0"):
+        s = s[:s.len - 1]
+    return s
+
+# --- figuras ---
+
+inline func segun(c: bool, a: f32, b: f32) -> f32:
+    return a if c else b
+
+func pone(g: *Cuadro, forma: Forma, x0: f32, y0: f32, x1: f32, y1: f32, color: u32, ancho: f32 = 0.0, borde: u32 = 0, radio: f32 = 0.0, raya: f32 = 0.0) -> i64: # nace invisible
+    s: Estado = [0.0, x0, y0, x1, y1, 1.0, ancho, 1.0, 0.0, -1.0]
+    append(g.escena.figuras, Figura{forma = forma, inicio = s, fin = s, color = color, borde = borde, radio = radio, raya = raya, renglon = g.renglon, pieza = g.actual})
+    f := g.escena.figuras.len - 1
+    if g.actual >= 0:
+        append(g.piezas[g.actual].figuras, f)
+    return f
+
+func clona(g: *Cuadro, f: i64) -> i64: # otra igual, donde esta ahora, que todavia no se ve
+    q := g.escena.figuras[f]
+    q.inicio = q.fin
+    q.inicio[ALFA] = 0.0
+    q.fin[ALFA] = 0.0
+    q.pieza = g.actual
+    q.renglon = g.renglon
+    append(g.escena.figuras, q)
+    nueva := g.escena.figuras.len - 1
+    if g.actual >= 0:
+        append(g.piezas[g.actual].figuras, nueva)
+    return nueva
+
+func empieza_en(g: *Cuadro, f: i64, propiedad: i64, v: f32): # su valor antes de cualquier animacion
+    g.escena.figuras[f].inicio[propiedad] = v
+    g.escena.figuras[f].fin[propiedad] = v
+
+func anima(g: *Cuadro, f: i64, propiedad: i64, hasta: f32, dura: f64, espera: f64 = 0.0, pareja: bool = false):
+    s := ptr(g.escena.figuras[f].fin[propiedad])
+    append(g.escena.animaciones, Animacion{f, propiedad, s.*, hasta, g.t + espera, g.t + espera + dura, pareja})
+    s.* = hasta
+
+func escala_de(fuente: i64, tam: f32) -> f32: # el cuerpo, en pixeles de 1080p, como en solvid/estilo.py
+    mayuscula: f32 = 1420.0 if fuente == MONO else 660.0
+    return 0.7 * tam / mayuscula
+
+func escribe(g: *Cuadro, texto: &strview, x: f32, y: f32, tam: f32, color: u32, fuente: i64, alinea: f32 = 0.0) -> i64: # alinea: 0 izquierda, 0.5 centro, 1 derecha; y es la linea de base
+    f := pone(g, Texto, x, y, 0.0, 0.0, color)
+    e := ptr(g.escena)
+    escala := escala_de(fuente, tam)
+    desde := e.letras.len
+    pluma: f32 = 0.0
+    anterior: i32 = -1
+    for c in texto:
+        glifo := glyph_of(e.fuentes[fuente], first_code(c) ifnull 32)
+        if anterior >= 0:
+            pluma += espacio(e.fuentes[fuente], anterior, glifo) * escala
+        if c != " ":
+            append(e.letras, Letra{fuente, glifo, pluma, 0.0, escala, color})
+        pluma += avance(e.fuentes[fuente], glifo) * escala
+        anterior = glifo
+    for k in desde..e.letras.len:
+        e.letras[k].x -= pluma * alinea
+    q := ptr(e.figuras[f])
+    q.desde = desde
+    q.hasta = e.letras.len
+    q.caja = Medida{-pluma * alinea, -0.7 * tam, pluma * (1.0 - alinea), 0.06 * tam}
+    return f
+
+func ancho_de(g: *Cuadro, texto: &strview, tam: f32, fuente: i64) -> f32:
+    total: f32 = 0.0
+    for c in texto:
+        total += avance(g.escena.fuentes[fuente], glyph_of(g.escena.fuentes[fuente], first_code(c) ifnull 32))
+    return total * escala_de(fuente, tam)
+
+func renglones_de(g: *Cuadro, texto: &strview, tam: f32, fuente: i64, ancho: f32) -> &list[&strview]: # cortado donde ya no entra
+    salida: &list[&strview] = heap([])
+    actual: &str = heap("")
+    for palabra in words(texto):
+        if actual.len > 0 and ancho_de(g, actual + " " + palabra, tam, fuente) > ancho:
+            append(salida, heap(actual))
+            actual = ""
+        actual += (" " if actual.len > 0 else "") + palabra
+    append(salida, heap(actual))
+    return salida
+
+func pinta_de(g: *Cuadro, f: i64, color: u32, dura: f64, espera: f64 = 0.0): # cambia de color de a poco
+    e := ptr(g.escena)
+    q := ptr(e.figuras[f])
+    antes := q.color if q.color != 0 else q.borde
+    if q.forma is Texto and q.hasta > q.desde:
+        antes = e.letras[q.desde].color
+    if q.fin[TINTE] >= 0.0:
+        antes = e.paleta[i64(q.fin[TINTE] + 0.5)]
+    k := e.paleta.len
+    append(e.paleta, antes)
+    append(e.paleta, color)
+    anima(g, f, TINTE, f32(i32(k)), 0.0, espera)
+    anima(g, f, TINTE, f32(i32(k + 1)), dura, espera)
+
+func caja_de_figuras(g: *Cuadro, figuras: &listview[i64]) -> Medida:
+    m := Medida{1e9, 1e9, -1e9, -1e9}
+    for f in figuras:
+        s := g.escena.figuras[f].fin
+        if s[ALFA] <= 0.01 or g.escena.figuras[f].forma is Cuerpo|Camara|Pulso:
+            continue
+        n := medida(g.escena, f, s)
+        m = Medida{min(m.x0, n.x0), min(m.y0, n.y0), max(m.x1, n.x1), max(m.y1, n.y1)}
+    return m
+
+func tiempo(g: *Cuadro, normal: f64) -> f64:
+    return g.durante if g.durante > 0.0 else normal
+
+# --- codigo en la pantalla ---
+
+PALABRAS = " swap view break continue last ref and as elif else expect false for forall if in join let not null or print row true where table fn law check scratch per insert into repeat while use enum test save move remove sort clear from to read write append take return by over desc def func type class import lambda const int float double void struct static inline "
+
+priv func es_letra(c: byte) -> bool:
+    return c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c == '_' or c >= '0' and c <= '9'
+
+func columnas_de(texto: &strview) -> &list[&strview]: # las que declara cada tabla del programa
+    salida: &list[&strview] = heap([])
+    adentro := false
+    for linea in split(texto, "\n"):
+        if starts_with(linea, "table "):
+            adentro = true
+        elif adentro and starts_with(linea, " "):
+            corte := find(linea, ":")
+            if corte is i64 and not starts_with(trim(linea), "law "):
+                for nombre in split(linea[:corte], ","):
+                    append(salida, heap(trim(nombre)))
+        else:
+            adentro = false
+    return salida
+
+func pinta_codigo(g: *Cuadro, f: i64, linea: &strview, columnas: &listview[&strview]): # cada letra visible es una letra de la figura
+    e := ptr(g.escena)
+    k := 0
+    n := e.figuras[f].desde
+    while k < linea.len:
+        desde := k
+        color := NOMBRE
+        if linea[k] == '#' or linea[k] == '/' and k + 1 < linea.len and linea[k + 1] == '/':
+            k = linea.len
+            color = TENUE
+        elif linea[k] == '"' or linea[k] == '\'':
+            c := linea[k]
+            k += 1
+            while k < linea.len and linea[k] != c:
+                k += 1
+            k = min(k + 1, linea.len)
+            color = CACHE
+        elif es_letra(linea[k]):
+            while k < linea.len and es_letra(linea[k]):
+                k += 1
+            palabra := linea[desde:k]
+            if contains(PALABRAS, " " + palabra + " "):
+                color = TINTA
+            elif contains(columnas, palabra):
+                color = DATO
+        else:
+            k += 1
+        for j in desde..k:
+            if linea[j] != ' ' and (linea[j] and 0xc0) != 0x80: # un caracter de varios bytes es una sola letra
+                e.letras[n].color = color
+                n += 1
+
+func lee_parte(texto: &strview, parte: &strview) -> &list[&strview]: # entre '#@ parte' y '#@ fin', sin el margen
+    salida: &list[&strview] = heap([])
+    adentro := parte.len == 0
+    margen := 1000
+    for cruda in split(texto, "\n"):
+        linea := trim_end(cruda)
+        limpia := trim(linea)
+        if starts_with(limpia, "#@") or starts_with(limpia, "#:"):
+            adentro = trim(limpia[2:]) == parte or parte.len == 0
+            continue
+        if adentro and (linea.len > 0 or salida.len > 0):
+            append(salida, heap(linea))
+            if linea.len > 0:
+                margen = min(margen, linea.len - trim_start(linea).len)
+    while salida.len > 0 and salida[salida.len - 1].len == 0:
+        _ = pop(salida)
+    for l in salida:
+        l = l[min(margen, l.len):]
+    return salida
+
+# --- mirar la pagina entera y dar a cada cosa su lugar ---
+
+func crea_algo(clase: &strview) -> bool:
+    return contains(" dibujo texto lista formula codigo error tabla barras diagrama red grafico eje espacio imagen valor tira cadena grilla franja rango curva punto puntos tangente secante area superficie curva3 bola vector cubo esfera toro cono camino ", " " + clase + " ")
+
+priv func va_suelta(clase: &strview) -> bool:
+    return contains(" dibujo texto lista formula codigo error tabla barras diagrama red grafico eje espacio imagen valor tira cadena grilla ", " " + clase + " ")
+
+func lee_pieza(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> Pieza|ErrorDeGuion: # clase nombre = datos [lugar] [color] [tamaño]
+    p := Pieza{nombre = t[0].texto, clase = t[0].texto, datos = heap([]), renglon = renglon}
+    k := 1
+    if t.len > 2 and t[2].texto == "=" and not t[2].citado:
+        p.nombre = t[1].texto
+        k = 3
+    elif t.len > 1 and t[1].texto == "=" and not t[1].citado:
+        k = 2
+    if va_suelta(p.clase):
+        p.zona = ABAJO if p.clase == "error" else CENTRO
+    debajo := false
+    tamanos := "chico chica grande enorme"
+    lugar: &strview = ""
+    for x in t[k:]:
+        if p.clase == "dibujo":
+            if p.datos.len == 0 or x.citado or color_llamado(x.texto) is u32:
+                append(p.datos,x)
+                continue
+            if x.texto == "pantalla":
+                if lugar.len > 0:
+                    return ErrorDeGuion{renglon,"elegí un solo lugar para el dibujo"}
+                p.zona = 5
+                lugar = x.texto
+                continue
+        if not x.citado or starts_with(x.texto, "#") and color_llamado(x.texto) is u32:
+            z := find(ptr(ZONAS), x.texto)
+            if z is i64 and p.zona >= 0:
+                if lugar.len > 0:
+                    return ErrorDeGuion{renglon, "va un solo lugar, y dice '" + lugar + " " + x.texto + "'; para ponerlo abajo de lo que ya hay en " + lugar + ": " + lugar + " debajo"}
+                lugar = x.texto
+                p.zona = z
+                continue
+            color := color_llamado(x.texto)
+            if color is u32:
+                if contains(words("imagen espacio grafico eje codigo error"), p.clase):
+                    return sobra(renglon, x.texto, "arriba izquierda centro derecha abajo debajo; usa pinta para destacar una parte")
+                if p.color != 0:
+                    return ErrorDeGuion{renglon, "sobra el color '" + x.texto + "'; elegi uno solo"}
+                p.color = color
+                continue
+            if contains(words(tamanos), x.texto):
+                if p.tam != 1.0 or p.zona < 0 or contains(words("imagen espacio grafico eje"), p.clase):
+                    return sobra(renglon, x.texto, "tam para solidos; un solo tamaño para piezas de texto")
+            switch x.texto:
+            case "grande":
+                p.tam = 1.5
+                continue
+            case "enorme":
+                p.tam = 2.2
+                continue
+            case "chico", "chica":
+                p.tam = 0.75
+                continue
+            case "vertical", "sin-ejes":
+                if p.alterna or (p.clase != "diagrama" if x.texto == "vertical" else p.clase != "espacio"):
+                    return sobra(renglon, x.texto, "vertical en diagrama o sin-ejes en espacio")
+                p.alterna = true
+                continue
+            case "de-a-uno":
+                if p.de_a_uno or p.carrera or not contains(words("tabla barras diagrama"), p.clase):
+                    return sobra(renglon, x.texto, "de-a-uno en tabla barras diagrama")
+                p.de_a_uno = true
+                continue
+            case "carrera":
+                if p.carrera or p.de_a_uno or p.clase != "barras":
+                    return sobra(renglon, x.texto, "carrera en barras sin de-a-uno")
+                p.carrera = true
+                continue
+            case "debajo":
+                if debajo or p.zona < 0:
+                    return sobra(renglon, x.texto, "debajo una vez en piezas con lugar")
+                debajo = true
+                continue
+            case:
+                pass
+        append(p.datos, x)
+    if p.zona >= 0:
+        for q in g.piezas:
+            if q.zona == p.zona:
+                p.apilada = debajo
+                p.vez = q.vez if debajo else q.vez + 1
+    return p
+
+type Hueco: # un lugar de la pantalla
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+
+priv func hay_codigo(g: *Cuadro, desde: i64, nombre: &strview) -> i64: # el ultimo codigo con ese nombre, o -1
+    for k in reverse desde..g.piezas.len:
+        if g.piezas[k].nombre == nombre:
+            return k if g.piezas[k].clase == "codigo" else -1
+    return -1
+
+func ubica(g: *Cuadro, parrafo: i64, accion: i64) -> ErrorDeGuion?: # desde esta accion hasta el proximo `limpia`
+    primera := g.piezas.len
+    fin := false
+    for pk in parrafo..g.parrafos.len:
+        for ak, a in g.parrafos[pk].acciones:
+            if pk == parrafo and ak < accion:
+                continue
+            for una in juntas_de(a.texto):
+                t := trozos(una)
+                if t.len == 0:
+                    return ErrorDeGuion{a.renglon, "falta la accion"}
+                if t[0].texto == "mientras":
+                    t = t[1:]
+                if t.len == 0:
+                    return ErrorDeGuion{a.renglon, "despues de mientras va una accion"}
+                if t.len > 2 and t[t.len - 2].texto == "durante" and not t[t.len - 2].citado:
+                    t = t[:t.len - 2]
+                if t[0].texto == "limpia":
+                    fin = true
+                    break
+                if crea_algo(t[0].texto) and not (t.len > 1 and t[1].texto == "->"):
+                    p := try lee_pieza(g, t, a.renglon)
+                    append(g.piezas, p)
+                    g.renglon = a.renglon
+                    try mide(g, g.piezas.len - 1)
+                elif t.len > 2 and t[1].texto == "->" and find(t[0].texto, ".") is null and hay_codigo(g, primera, t[0].texto) >= 0: # un codigo que cambia necesita lugar para los dos
+                    k := hay_codigo(g, primera, t[0].texto)
+                    otro := g.piezas[k]
+                    otro.renglon = a.renglon
+                    otro.datos = heap([])
+                    for d in t[2:]:
+                        append(otro.datos, d)
+                    lineas, _ := try contenido(g, ptr(otro))
+                    q := ptr(g.piezas[k])
+                    for l in lineas:
+                        q.w = max(q.w, ancho_de(g, l, 34.0 * q.tam, MONO) + 76.0)
+                    q.h = max(q.h, f32(i32(lineas.len)) * 1.5 * 34.0 * q.tam + 76.0 - 0.6 * 34.0 * q.tam)
+                elif t.len > 2 and t[1].texto == "->" and t[2].citado: # una formula o un texto que cambia necesita lugar para los dos
+                    hasta_aca := g.piezas[primera:]
+                    for q in reverse hasta_aca:
+                        if q.nombre == t[0].texto:
+                            if q.clase == "formula":
+                                f := formula_de(t[2].texto, g.carpeta + "cache/tex")
+                                q.w = max(q.w, (f.caja.x1 - f.caja.x0) * CUERPO * q.tam)
+                                q.h = max(q.h, (f.caja.y1 - f.caja.y0) * CUERPO * q.tam)
+                            elif q.clase == "texto":
+                                q.w = max(q.w, min(ancho_de(g, t[2].texto, 40.0 * q.tam, SANS), 1600.0))
+                            break
+            if fin:
+                break
+        if fin:
+            break
+    suyas := g.piezas[primera:]
+    # cuanto necesita cada zona: lo que mas ocupe de todo lo que va a pasar por ahi
+    alto: array[f32, 5]
+    ancho: array[f32, 5]
+    estira: array[bool, 5]
+    ancha: array[bool, 5]
+    usada: array[bool, 5]
+    veces := 1
+    for q in suyas:
+        veces = max(veces, q.vez + 1)
+    for z in 0..5:
+        for vez in 0..veces:
+            suma: f32 = 0.0
+            hay := false
+            for q in suyas:
+                if q.zona == z and q.vez == vez:
+                    suma += q.h + (AIRE if hay else 0.0)
+                    ancho[z] = max(ancho[z], q.w)
+                    estira[z] = estira[z] or q.alta
+                    ancha[z] = ancha[z] or q.ancha
+                    hay = true
+            usada[z] = usada[z] or hay
+            alto[z] = max(alto[z], suma)
+    x0: f32 = 90.0
+    todo: f32 = 1740.0
+    arriba: f32 = 120.0 if g.titulo.len > 0 else 60.0
+    libre := 1030.0 - arriba
+    medio := usada[IZQUIERDA] or usada[CENTRO] or usada[DERECHA]
+    alto_medio := max(max(alto[IZQUIERDA], alto[CENTRO]), alto[DERECHA])
+    se_estira := estira[IZQUIERDA] or estira[CENTRO] or estira[DERECHA]
+    # Un aumento comun para la pagina, tambien para las piezas que se reemplazan.
+    # Las elasticas ya reciben todo el espacio libre.
+    franjas := segun(usada[ARRIBA], 1.0, 0.0) + segun(medio, 1.0, 0.0) + segun(usada[ABAJO], 1.0, 0.0)
+    aumento := clamp((libre - AIRE * franjas) / max(1.0, alto[ARRIBA] + alto_medio + alto[ABAJO]), 1.0, 1.8)
+    for q in suyas:
+        if q.zona < 0 or q.alta:
+            continue
+        ancho_max: f32 = 830.0 if q.zona == IZQUIERDA or q.zona == DERECHA else 1650.0
+        if not q.ancha:
+            aumento = min(aumento, max(1.0, ancho_max / max(1.0, q.w)))
+        elif q.clase == "barras":
+            aumento = min(aumento, 1.35)
+    for q in suyas:
+        if q.zona >= 0 and not q.alta:
+            q.k = aumento
+            q.w *= aumento
+            q.h *= aumento
+    for z in 0..5:
+        if not estira[z]:
+            alto[z] *= aumento
+            ancho[z] *= aumento
+    alto_medio = max(max(alto[IZQUIERDA], alto[CENTRO]), alto[DERECHA])
+    if medio: # lo de arriba y lo de abajo no le sacan mas de la mitad
+        tope := libre * segun(se_estira, 0.55, 0.7)
+        if alto[ARRIBA] + alto[ABAJO] > tope:
+            baja := tope / (alto[ARRIBA] + alto[ABAJO])
+            alto[ARRIBA] *= baja
+            alto[ABAJO] *= baja
+    huecos: array[Hueco, 5]
+    resto := libre - alto[ARRIBA] - alto[ABAJO]
+    aire := AIRE
+    if medio and not se_estira:
+        alto_medio = min(alto_medio, resto - AIRE * (franjas - 1.0))
+        aire = (resto - alto_medio) / (franjas + 1.0)
+    elif medio:
+        alto_medio = resto - AIRE * (franjas - 1.0)
+    else:
+        aire = resto / (franjas + 1.0)
+    y := arriba + (0.0 if se_estira else aire)
+    if usada[ARRIBA]:
+        huecos[ARRIBA] = Hueco{x0, y, todo, alto[ARRIBA]}
+        y += alto[ARRIBA] + aire
+    if medio:
+        huecos[CENTRO] = Hueco{x0, y, todo, alto_medio}
+        util := todo - 80.0
+        wi := util / 2.0
+        if usada[IZQUIERDA] and usada[DERECHA]:
+            if ancha[IZQUIERDA] and not ancha[DERECHA]:
+                wi = util - min(ancho[DERECHA], util * 0.5)
+            elif ancha[DERECHA] and not ancha[IZQUIERDA]:
+                wi = min(ancho[IZQUIERDA], util * 0.5)
+            elif not ancha[IZQUIERDA]:
+                suma := ancho[IZQUIERDA] + ancho[DERECHA]
+                wi = ancho[IZQUIERDA] + (util - suma) / 2.0 if suma < util else util * ancho[IZQUIERDA] / suma
+        huecos[IZQUIERDA] = Hueco{x0, y, wi, alto_medio}
+        huecos[DERECHA] = Hueco{x0 + wi + 80.0, y, util - wi, alto_medio}
+        y += alto_medio + aire
+    if usada[ABAJO]:
+        huecos[ABAJO] = Hueco{x0, y, todo, alto[ABAJO]}
+    for z in 0..5:
+        for vez in 0..veces:
+            fijo: f32 = 0.0
+            elasticas: f32 = 0.0
+            cuantas: f32 = 0.0
+            for q in suyas:
+                if q.zona == z and q.vez == vez:
+                    cuantas += 1.0
+                    if q.alta:
+                        elasticas += 1.0
+                    else:
+                        fijo += q.h
+            if cuantas == 0.0:
+                continue
+            lugar := huecos[z].h - AIRE * (cuantas - 1.0)
+            k: f32 = min(1.0, lugar / max(fijo + elasticas * 200.0, 1.0))
+            cada := (lugar - fijo * k) / max(elasticas, 1.0)
+            en := huecos[z].y if elasticas > 0.0 else huecos[z].y + (lugar - fijo * k) / 2.0
+            for q in suyas:
+                if q.zona != z or q.vez != vez:
+                    continue
+                ajuste := min(k, huecos[z].w / max(q.w, 1.0)) if not q.ancha else k
+                q.k *= ajuste
+                if q.k < 0.5:
+                    return ErrorDeGuion{q.renglon, "'" + q.nombre + "' no entra " + ZONAS[z] + ": habria que achicarlo a un " + fixed(q.k * 100.0, 0) + "%; ponelo en otro lugar, usa `limpia` antes, o partilo"}
+                if q.alta:
+                    q.h = cada
+                else:
+                    q.h *= ajuste
+                q.w = huecos[z].w if q.ancha else q.w * ajuste
+                q.x = huecos[z].x + (huecos[z].w - q.w) / 2.0
+                q.y = en
+                en += q.h + AIRE
+    return null
+
+# --- mostrar, sacar y revisar ---
+
+func busca(g: *Cuadro, nombre: &strview, renglon: i64) -> i64|ErrorDeGuion: # la ultima con ese nombre que esta en la pantalla
+    corte := find(nombre, ".") ifnull nombre.len
+    for k in reverse 0..g.piezas.len:
+        if g.piezas[k].nombre == nombre[:corte] and g.piezas[k].en_pantalla:
+            return k
+    hay: &str = heap("")
+    for p in g.piezas:
+        if p.en_pantalla and p.renglon != renglon:
+            hay += (", " if hay.len > 0 else "") + p.nombre
+    return ErrorDeGuion{renglon, "no hay nada en la pantalla que se llame '" + nombre[:corte] + "'; hay: " + hay}
+
+func figuras_de(g: *Cuadro, nombre: &strview, renglon: i64) -> &list[i64]|ErrorDeGuion: # de una pieza, o de una parte: tabla.2.hp
+    k := try busca(g, nombre, renglon)
+    corte := find(nombre, ".") ifnull return g.piezas[k].figuras
+    parte := nombre[corte + 1:]
+    for q in g.piezas[k].partes:
+        if q.nombre == parte:
+            return q.figuras
+    empieza_asi := -1
+    cuantas := 0
+    for j, q in g.piezas[k].partes: # alcanza con el comienzo, si es de una sola
+        if parte.len > 0 and starts_with(q.nombre, parte):
+            empieza_asi = j
+            cuantas += 1
+    if cuantas == 1:
+        return g.piezas[k].partes[empieza_asi].figuras
+    a: f64
+    b: f64
+    if rango_de(parte, ptr(a), ptr(b)) and a <= b: # tira.1..7
+        juntas: &list[i64] = heap([])
+        for j in i64(a)..=i64(b):
+            for f in try figuras_de(g, nombre[:corte + 1] + j, renglon):
+                append(juntas, f)
+        return juntas
+    hay: &str = heap("")
+    for q in g.piezas[k].partes:
+        if hay.len < 120:
+            hay += (", " if hay.len > 0 else "") + q.nombre
+    return ErrorDeGuion{renglon, "'" + nombre[:corte] + "' no tiene la parte '" + parte + "'; tiene: " + hay}
+
+func muestra(g: *Cuadro, figuras: &listview[i64], dura: f64, espera: f64 = 0.0):
+    for f in figuras:
+        q := g.escena.figuras[f]
+        if q.forma is Linea|Flecha|Funcion|Tangente|Secante|Arco:
+            empieza_en(g, f, PARTE, 0.0)
+            anima(g, f, ALFA, 1.0, 0.0, espera)
+            anima(g, f, PARTE, 1.0, dura, espera)
+        else:
+            anima(g, f, ALFA, 1.0, dura, espera)
+
+func quita(g: *Cuadro, k: i64, dura: f64): # con todo lo que vive adentro
+    if not g.piezas[k].en_pantalla:
+        return
+    g.piezas[k].en_pantalla = false
+    if g.escena.focos.len > 0 and g.escena.focos[g.escena.focos.len-1].figura == g.piezas[k].base:
+        suelta_grupo(g,dura)
+    for f in g.piezas[k].figuras:
+        if g.escena.figuras[f].fin[ALFA] > 0.0:
+            oculta_figura(g,f,dura)
+    for j in 0..g.piezas.len:
+        if g.piezas[j].adentro == k:
+            quita(g, j, dura)
+
+func arma(g: *Cuadro) -> ErrorDeGuion?:
+    e := ptr(g.escena)
+    g.renglon = g.renglon_inicial
+    g.actual = -1
+    camara := pone(g, Camara, 960.0, 540.0, 0.0, 0.0, 0)
+    empieza_en(g, camara, ALFA, 1.0)
+    if g.titulo.len > 0:
+        titulo := escribe(g, g.titulo, 57.0, 78.0, 29.0, TENUE, SANS)
+        anima(g, titulo, ALFA, 1.0, 0.4)
+    g.renglon = g.renglon_inicial
+    try ubica(g, 0, 0)
+    for k, p in g.parrafos:
+        v := ptr(g.voces[k])
+        v.desde = g.t
+        for j, a in p.acciones:
+            if not a.sigue and a.marca.len > 0:
+                dicha := v.marcas[a.marca] ifnull return ErrorDeGuion{a.renglon, "el parrafo no tiene la marca {" + a.marca + "}"}
+                cuando := v.desde + dicha - ANTES
+                if g.t - cuando > 0.45:
+                    append(g.avisos, heap("renglon " + a.renglon + ": '" + a.texto + "' llega " + fixed(g.t - cuando, 1) + " s tarde a {" + a.marca + "}; move la marca al segundo " + fixed(g.t-v.desde+ANTES,2) + " del parrafo o acorta lo anterior en " + fixed(g.t-cuando,2) + " s con durante"))
+                g.t = max(g.t, cuando)
+            dura := 0.0
+            for una in juntas_de(a.texto):
+                t := trozos(una)
+                g.renglon = a.renglon
+                if t.len == 0:
+                    return ErrorDeGuion{a.renglon, "falta una accion despues de la coma"}
+                espera := true
+                if t[0].texto == "mientras": # sigue de fondo, sin frenar lo que viene
+                    t = t[1:]
+                    espera = false
+                if t.len == 0:
+                    return ErrorDeGuion{a.renglon, "despues de mientras va una accion"}
+                g.lineal = t.len > 2 and t[1].texto == "->" and t[t.len-1].texto == "lineal" and not t[t.len-1].citado
+                if g.lineal:
+                    t = t[:t.len-1]
+                g.durante = 0.0
+                if t.len > 2 and t[t.len - 2].texto == "durante" and not t[t.len - 2].citado:
+                    g.durante = parse_float(t[t.len - 1].texto) ifnull return ErrorDeGuion{a.renglon, "despues de `durante` van los segundos"}
+                    if g.durante <= 0.0:
+                        return ErrorDeGuion{a.renglon, "durante necesita segundos positivos"}
+                    t = t[:t.len - 2]
+                if t[0].texto == "limpia":
+                    if t.len > 1:
+                        return ErrorDeGuion{a.renglon, "sobra '" + t[1].texto + "'; usa limpia, y despues lo nuevo"}
+                    limpieza := tiempo(g, 0.4)
+                    append(g.limpias, g.t)
+                    for q in 0..g.piezas.len:
+                        quita(g, q, limpieza)
+                    suelta_grupo(g,limpieza)
+                    anima(g, camara, X0, 960.0, limpieza)
+                    anima(g, camara, Y0, 540.0, limpieza)
+                    anima(g, camara, ESCALA, 1.0, limpieza)
+                    g.proxima = g.piezas.len
+                    if j + 1 < p.acciones.len or k + 1 < g.parrafos.len:
+                        try ubica(g, k if j + 1 < p.acciones.len else k + 1, j + 1 if j + 1 < p.acciones.len else 0)
+                    dura = max(dura, limpieza)
+                    continue
+                tarda := try hace(g, t, a.renglon)
+                if espera:
+                    dura = max(dura, tarda)
+            g.actual = -1
+            g.t += dura
+            append(e.momentos, g.t)
+        g.t = max(g.t, v.desde + f64(v.muestras.len) / f64(HZ)) + ENTRE_PARRAFOS
+    for f in 1..e.figuras.len:
+        if e.figuras[f].fin[ALFA] > 0.0:
+            oculta_figura(g,f,0.5)
+    g.t += 0.5
+    e.dura = g.t
+    for d in e.dibujos:
+        d.fin = min(d.fin,e.dura)
+        if d.programa.usa_tiempo:
+            append(e.animaciones,Animacion{d.figura,MEZCLA,0,1,d.inicio,d.fin,true})
+    ordena(e)
+    for d in e.dibujos:
+        try comprueba_grupos(e,d)
+    revisa(g)
+    for d in e.dibujos:
+        if d.error != "":
+            return ErrorDeGuion{e.figuras[d.figura].renglon,d.error}
+    return null
+
+priv func cruza(m: Medida, x0: f32, y0: f32, x1: f32, y1: f32) -> bool: # si un segmento pasa por adentro de una caja, sin contar el borde
+    a: f32 = 0.0
+    b: f32 = 1.0
+    aire := (m.y1 - m.y0) * 0.15
+    for lado in [{y1 - y0, m.y0 + aire - y0, m.y1 - aire - y0}, {x1 - x0, m.x0 + aire - x0, m.x1 - aire - x0}]:
+        d, desde, hasta := lado
+        if abs(d) < 1e-6:
+            if desde > 0.0 or hasta < 0.0:
+                return false
+            continue
+        a = max(a, min(desde / d, hasta / d))
+        b = min(b, max(desde / d, hasta / d))
+    return a < b
+
+func revisa(g: *Cuadro): # lo que antes habia que mirar en imagenes
+    e := ptr(g.escena)
+    vistos: &map[(i64, i64), bool] = heap({})
+    defer free(vistos)
+    estados: &list[Estado] = heap([])
+    defer free(estados)
+    lineas: &map[(i64, i64), bool] = heap({})
+    defer free(lineas)
+    for t in e.momentos:
+        clear(estados)
+        for f in 0..e.figuras.len:
+            append(estados, estado(e, f, t))
+        for a in 1..e.figuras.len:
+            if not e.figuras[a].forma is Texto or estados[a][ALFA] < 0.35:
+                continue
+            m := medida(e, a, estados[a])
+            donde := "renglon " + e.figuras[a].renglon + ": "
+            if (m.x0 < 0.0 or m.y0 < 0.0 or m.x1 > 1920.0 or m.y1 > 1080.0) and not contains(vistos, {a, -1}):
+                vistos[{a, -1}] = true
+                append(g.avisos, heap(donde + "un texto sale de la pantalla en el segundo " + fixed(t, 1) + "; separa las piezas o usa chico"))
+            for b in 1..e.figuras.len:
+                if b == a or estados[b][ALFA] < 0.35:
+                    continue
+                q := ptr(e.figuras[b])
+                s := estados[b]
+                par := {e.figuras[a].renglon, q.renglon}
+                if contains(lineas, par):
+                    continue
+                if q.forma is Texto and b > a:
+                    n := medida(e, b, s)
+                    ancho := min(m.x1, n.x1) - max(m.x0, n.x0)
+                    alto := min(m.y1, n.y1) - max(m.y0, n.y0)
+                    if ancho > 2.0 and alto > 2.0 and ancho * alto > 0.1 * min((m.x1 - m.x0) * (m.y1 - m.y0), (n.x1 - n.x0) * (n.y1 - n.y0)):
+                        if e.figuras[a].hasta > e.figuras[a].desde and e.letras[e.figuras[a].desde].fuente >= 0 or q.pieza != e.figuras[a].pieza: # los simbolos de una formula se tocan a proposito
+                            lineas[par] = true
+                            append(g.avisos, heap(donde + "un texto se pisa con otro del renglon " + q.renglon + " en el segundo " + fixed(t, 1) + "; separa las piezas o usa chico"))
+                elif (q.forma is Linea or q.forma is Flecha) and q.pieza != e.figuras[a].pieza:
+                    if cruza(m, s[X0], s[Y0], s[X0] + (s[X1] - s[X0]) * s[PARTE], s[Y0] + (s[Y1] - s[Y0]) * s[PARTE]):
+                        lineas[par] = true
+                        append(g.avisos, heap(donde + "una linea del renglon " + q.renglon + " tapa un texto en el segundo " + fixed(t, 1) + "; separa las piezas o usa chico"))
+    revisa_ritmo(g)
+    for d in e.dibujos:
+        instantes: &list[f64] = heap([])
+        defer free(instantes)
+        for c in d.cambios:
+            for u in [0.0,0.5,1.0]:
+                t := c.desde+(c.hasta-c.desde)*u
+                if t < d.fin and not contains(instantes,t):
+                    append(instantes,t)
+        sort(instantes)
+        for t in instantes:
+            _ = revisa_instante(g,d,t)
+        d.rotulos = []
+        d.partes = []
+        free(d.memoria_revision)
+        if d.mayor < 0.03 and d.avisados.len == 0:
+            aviso_dibujo(g,d,"lugar","el dibujo usa menos del 3% de su lugar; ajustá vista o repartí el espacio",d.inicio)
+
+# El trazo progresivo de las letras, los fundidos y el color no desplazan nada.
+func movimiento_real(e: *Escena, a: Animacion) -> bool:
+    if a.desde == a.hasta or a.t1 <= a.t0 or a.propiedad == ALFA or a.propiedad == TINTE:
+        return false
+    forma := e.figuras[a.figura].forma
+    return not (forma is Texto and a.propiedad == PARTE or forma is Rectangulo and a.propiedad == MEZCLA)
+
+# Tambien para piezas que dibujan sus propios rotulos. Cuerpo en px de 1080p.
+func revisa_letra(g: *Cuadro, tam: f32, renglon: i64, origen: &strview = ""):
+    if tam < 19.95 and not g.letra_chica:
+        g.letra_chica = true
+        append(g.avisos, heap("renglon " + renglon + ": " + origen + "letra chica (" + fixed(tam, 1) + " px a 1080p); agranda la letra o usa menos columnas"))
+
+priv func revisa_ritmo(g: *Cuadro):
+    e := ptr(g.escena)
+    fin := max(0.01, e.dura - 0.5)
+    muestras := i64(ceil(fin * 4.0))
+    ultima: array[i64, 5]
+    serie: array[i64, 5]
+    primera: array[i64, 5]
+    lamina := 0
+    mas := 0
+    inicio := 0
+    escasa := 0
+    pobre := 0
+    estrecha := false
+    peor := 0
+    anterior := 0
+    donde := g.renglon_inicial
+    renglon := donde
+    cuando := 0.0
+    sin_piezas := 0
+    quieta := 0
+    sin_nada := false
+    sin_cambio := false
+    for j in 0..muestras:
+        t := (f64(j) + 0.5) * fin / f64(muestras)
+        cam := estado(e, 0, t)
+        clear(g.rotulos_py)
+        hay := false
+        cambia_algo := false
+        mueve := false
+        # Union de cajas visibles sobre una cuadricula de 30 px. No cuenta dos veces las superpuestas.
+        usada: array[bool, 2304]
+        total := 0
+        for f, q in e.figuras:
+            if f == 1 and g.titulo.len > 0:
+                continue
+            s := estado(e, f, t)
+            for k in e.primera[f]..e.primera[f + 1]:
+                a := e.animaciones[k]
+                if a.t0 > t or a.t1 < t - 0.25 or a.desde == a.hasta:
+                    continue
+                cambia_algo = true
+                if a.t1 > t and s[ALFA] > 0.01 and movimiento_real(e, a):
+                    mueve = true
+            if s[ALFA] <= 0.15 or q.forma is Camara|Cuerpo|Pulso:
+                continue
+            m := medida(e, f, s)
+            if q.forma is Dibujo:
+                d := e.dibujos[q.clase]
+                c := revisa_instante(g,d,t,true)
+                if vacia(c):
+                    continue
+                m = Medida{f32(c.x0),f32(c.y0),f32(c.x1),f32(c.y1)}
+            z := cam[ESCALA]
+            if m.x1 < cam[X0] - 960.0 / z or m.x0 > cam[X0] + 960.0 / z or m.y1 < cam[Y0] - 540.0 / z or m.y0 > cam[Y0] + 540.0 / z:
+                continue
+            if not hay:
+                renglon = q.renglon
+            hay = true
+            partes := e.dibujos[q.clase].partes.len if q.forma is Dibujo else 1
+            for i in 0..partes:
+                if q.forma is Dibujo:
+                    b := e.dibujos[q.clase].partes[i]
+                    m = Medida{f32(b.x0),f32(b.y0),f32(b.x1),f32(b.y1)}
+                x0 := clamp(i64((m.x0 - cam[X0]) * z / 30.0 + 32.5), 0, 64)
+                x1 := clamp(i64((m.x1 - cam[X0]) * z / 30.0 + 32.5), 0, 64)
+                y0 := clamp(i64((m.y0 - cam[Y0]) * z / 30.0 + 18.5), 0, 36)
+                y1 := clamp(i64((m.y1 - cam[Y0]) * z / 30.0 + 18.5), 0, 36)
+                for y in y0..y1:
+                    for x in x0..x1:
+                        if not usada[y * 64 + x]:
+                            usada[y * 64 + x] = true
+                            total += 1
+            if not g.letra_chica and (q.forma is Valor or q.forma is Texto and q.hasta > q.desde and e.letras[q.desde].fuente >= 0):
+                tam := q.radio if q.forma is Valor else -q.caja.y0 / 0.7
+                if q.forma is Valor and q.raya < 0.0:
+                    tam = min(tam, q.caja.x1 * 3.0 / f32(i32(max(numero_temporal(s[X1]).len, 1))))
+                revisa_letra(g, tam * z, q.renglon)
+        if mueve:
+            g.movimiento += 1.0
+            for z in 0..5:
+                serie[z] = 0
+        while lamina < g.laminas.len and g.laminas[lamina].0 <= t:
+            segundo, z, linea := g.laminas[lamina]
+            lamina += 1
+            if serie[z] == 0:
+                primera[z] = linea
+            if serie[z] == 0 or ultima[z] != linea:
+                serie[z] += 1
+            ultima[z] = linea
+            if serie[z] > mas:
+                mas = serie[z]
+                inicio = primera[z]
+        uso := f64(total) / 2304.0
+        g.ocupacion += uso
+        sin_piezas = 0 if hay else sin_piezas + 1
+        quieta = 0 if cambia_algo else quieta + 1
+        if renglon != anterior:
+            pobre = 0
+            escasa = 0
+        anterior = renglon
+        pobre = pobre + 1 if hay and not mueve and uso < 0.025 else 0
+        escasa = escasa + 1 if hay and not mueve and uso < 0.07 else 0
+        if pobre > peor or escasa >= 52 and escasa > peor:
+            estrecha = pobre >= escasa or escasa < 52
+            peor = pobre if estrecha else escasa
+            donde = renglon
+            cuando = max(0.0, t - f64(peor - 1) / 4.0)
+        if sin_piezas >= 7 and not sin_nada:
+            append(g.avisos, heap("renglon " + renglon + ": pantalla vacia cerca de " + fixed(t, 1) + " s; mostra algo con @ o junta limpia con lo nuevo"))
+            sin_nada = true
+        if quieta > 40 and t < fin - ENTRE_PARRAFOS and not sin_cambio and pobre < 20 and hay:
+            append(g.avisos, heap("renglon " + renglon + ": mas de 10 s sin cambios desde " + fixed(t - 10.0, 1) + " s; agrega una marca con recorre o acerca"))
+            sin_cambio = true
+    g.movimiento /= f64(muestras)
+    g.ocupacion /= f64(muestras)
+    if mas >= 4:
+        append(g.avisos, heap("renglon " + inicio + ": diapositivas (" + mas + " imagenes o textos seguidos sin movimiento); anima la misma pieza o acerca un detalle durante la explicacion"))
+    if peor >= 28 and (mas < 4 or donde != inicio) and (not sin_cambio or estrecha):
+        append(g.avisos, heap("renglon " + donde + ": pantalla pobre desde " + fixed(cuando, 1) + " s (menos del " + ("2,5%" if estrecha else "7%") + " sin movimiento durante " + fixed(f64(peor) / 4.0, 1) + " s); usa acerca o anima el mecanismo"))
+
+func sobra(renglon: i64, palabra: &strview, opciones: &strview) -> ErrorDeGuion:
+    sugerencia: &strview = ""
+    mejor := 3
+    if palabra.len >= 2 and palabra.len <= 64:
+        for candidata in words(opciones):
+            if candidata.len > 64 or candidata.len < 2:
+                continue
+            fila: array[i64, 65]
+            for j in 0..=candidata.len:
+                fila[j] = j
+            for i in 1..=palabra.len:
+                anterior := fila[0]
+                fila[0] = i
+                for j in 1..=candidata.len:
+                    copia := fila[j]
+                    fila[j] = min(min(fila[j], fila[j - 1]) + 1, anterior + (0 if palabra[i - 1] == candidata[j - 1] else 1))
+                    anterior = copia
+            d := fila[candidata.len]
+            if d < mejor and d > 0 and (d == 1 or palabra.len > 4):
+                mejor = d
+                sugerencia = "; quisiste decir " + candidata + "?"
+    return ErrorDeGuion{renglon, "no se usa '" + palabra + "'; aca vale: " + opciones + sugerencia}
+
+# Los cambios de un dibujo comparten el reloj y el índice de animaciones
+# de la escena. Cada parámetro tiene su propia pista de valores tipados.
+type CambioDibujo:
+    indice: i64
+    antes: ValorPy
+    despues: ValorPy
+    desde: f64
+    hasta: f64
+    lineal: bool
+    grupo: &strview = ""
+
+type DibujoGuion:
+    programa: *ProgramaPy
+    figura: i64
+    inicio: f64
+    fin: f64 = inf
+    hueco: Caja
+    pantalla: bool
+    nombres: &listview[&strview]
+    iniciales: &list[ValorPy]
+    cambios: &list[CambioDibujo]
+    memoria_revision: Arena
+    rotulos: &listview[TextoPy] = []
+    error: &strview = ""
+    consultas: &list[(&strview,&strview,f64,f64,i64)] = heap([])
+    partes: &listview[Caja] = []
+    mayor: f64
+    avisados: &map[&str,bool] = heap({})
+    ultima: Caja
+    visto: f64 = -1
+
+type FocoDibujo:
+    figura: i64
+    grupo: &strview
+    desde: f64
+    entrada: f64
+    hasta: f64 = inf
+    fin: f64 = inf
+    zoom: bool
+
+priv func mezcla_parametro(a: *Arena, x: ValorPy, y: ValorPy, u: f64) -> ValorPy:
+    if u >= 1:
+        return y
+    if u <= 0:
+        return x
+    if x.tipo == NumPy and y.tipo == NumPy:
+        return numero_py(x.n+(y.n-x.n)*u)
+    if x.tipo == ColorPy and y.tipo == ColorPy:
+        return ValorPy{ColorPy,f64(mezcla_de(u32(x.n),u32(y.n),f32(u)))}
+    if es_lista_py(x) and es_lista_py(y):
+        v := lista_py(a)
+        for i,z in x.obj.v:
+            append(v.obj.v,numero_py(z.n+(y.obj.v[i].n-z.n)*u))
+        return v
+    return x if u < 0.5 else y
+
+priv func parametro_en(a: *Arena, d: *DibujoGuion, k: i64, t: f64, grupo: &strview = "") -> ValorPy:
+    for c in reverse d.cambios:
+        if c.indice == k and c.grupo == grupo and t >= c.desde:
+            if t >= c.hasta:
+                return c.despues
+            u := (t-c.desde)/(c.hasta-c.desde)
+            return mezcla_parametro(a,c.antes,c.despues,u if c.lineal else suave(u))
+    return d.iniciales[k] if k >= 0 else numero_py(1.0)
+
+priv func como_color(v: ValorPy) -> ValorPy:
+    if v.tipo == CadPy:
+        color := color_llamado(v.obj.s)
+        if color is u32:
+            return ValorPy{ColorPy,f64(color)}
+    return v
+
+priv func cambia_parametro(g: *Cuadro,d: *DibujoGuion,k: i64,v: ValorPy,dura: f64,grupo: &strview = ""):
+    antes := parametro_en(d.programa.mem,d,k,g.t,grupo)
+    x := como_color(antes) if v.tipo == ColorPy else antes
+    append(d.cambios,CambioDibujo{k,x,v,g.t,g.t+dura,g.lineal,grupo})
+    anima(g,d.figura,MEZCLA,f32(d.cambios.len),dura,0.0,g.lineal)
+
+func asigna_dibujo(g: *Cuadro,d: *DibujoGuion,t: &listview[Trozo],solo: &strview,dura: f64) -> ErrorDeGuion?:
+    a := d.programa.mem
+    i := 0
+    vistos: &list[i64] = arena(a,[])
+    while i < t.len:
+        nombre := solo
+        if nombre == "":
+            nombre = t[i].texto
+            i += 1
+        k := find(d.nombres,nombre) ifnull return sobra(g.renglon,nombre,join(d.nombres," "))
+        if contains(vistos,k) or i >= t.len:
+            return ErrorDeGuion{g.renglon,"usá un valor por parámetro, por ejemplo " + nombre + " 2"}
+        append(vistos,k)
+        x := t[i]
+        i += 1
+        v := nada_py()
+        if x.citado:
+            v = texto_py(a,x.texto)
+        elif parse_float(x.texto) is f64:
+            inicio := i-1
+            while i < t.len and not t[i].citado and parse_float(t[i].texto) is f64:
+                i += 1
+            if i-inicio > 1 or es_lista_py(d.iniciales[k]):
+                v = lista_py(a)
+                for valor in t[inicio:i]:
+                    append(v.obj.v,numero_py(parse_float(valor.texto) ifnull 0.0))
+            else:
+                v = numero_py(parse_float(x.texto) ifnull 0.0)
+        else:
+            c := color_llamado(x.texto) ifnull return sobra(g.renglon,x.texto,"número, texto entre comillas, naranja verde rosa azul violeta tinta tenue o #rrggbb")
+            v = ValorPy{ColorPy,f64(c)}
+        if dura == 0:
+            d.iniciales[k] = v
+        else:
+            previo := parametro_en(a,d,k,g.t)
+            if es_lista_py(previo) and es_lista_py(v):
+                if previo.obj.v.len != v.obj.v.len:
+                    return ErrorDeGuion{g.renglon,nombre + " necesita " + previo.obj.v.len + " números para interpolar"}
+                for item in previo.obj.v:
+                    if item.tipo != NumPy:
+                        return ErrorDeGuion{g.renglon,"solo se interpolan listas de números"}
+            cambia_parametro(g,d,k,v,dura)
+    return null
+
+func crea_dibujo(g: *Cuadro,p: *Pieza,directo: &strview = "") -> f64|ErrorDeGuion:
+    nombre := p.datos[0].texto
+    biblioteca := file_dir(program_path())+"biblioteca/"
+    ruta := directo if directo != "" else g.carpeta+"codigo/"+nombre+".py"
+    if directo == "" and not path_exists(ruta):
+        ruta = biblioteca+nombre+".py"
+        if not path_exists(ruta):
+            return ErrorDeGuion{g.renglon,"no encontré "+nombre+".py en codigo/ ni en biblioteca/"}
+    a := heap(Arena{})
+    programa,error := carga_dibujo(a,ruta,biblioteca)
+    if error != "":
+        return ErrorDeGuion{g.renglon,error}
+    e := ptr(g.escena)
+    fondo := p.zona == 5
+    if fondo:
+        p.x = 0
+        p.y = 0
+        p.w = 1920
+        p.h = 1080
+    elif p.tam != 1:
+        p.x += p.w*(1-p.tam)*0.5
+        p.y += p.h*(1-p.tam)*0.5
+        p.w *= p.tam
+        p.h *= p.tam
+    f := pone(g,Dibujo,p.x,p.y,p.x+p.w,p.y+p.h,0)
+    p.base = f
+    e.figuras[f].clase = e.dibujos.len
+    if fondo:
+        append(e.fondos,f)
+    elif not p.apilada:
+        append(g.laminas,{g.t,p.zona,g.renglon})
+    h := Caja{i64(p.x),i64(p.y),i64(p.x+p.w),i64(p.y+p.h)}
+    d := arena(a,DibujoGuion{programa=programa,figura=f,inicio=g.t,hueco=h,pantalla=fondo,nombres=parametros_py(programa),iniciales=arena(a,[]),cambios=arena(a,[])})
+    append(e.dibujos,d)
+    valores := programa.entrada.obj.v
+    n := d.nombres.len-valores.len
+    for i in 0..d.nombres.len:
+        append(d.iniciales,ValorPy{} if i < n else valores[i-n])
+    if directo != "":
+        for i,s in d.nombres:
+            if s == "entra" or s == "sale":
+                d.iniciales[i] = numero_py(1.0 if s == "entra" else 0.0)
+    try asigna_dibujo(g,d,p.datos[1:],"",0.0)
+    dura := tiempo(g,0.5)
+    for i,s in d.nombres:
+        if directo == "" and (s == "entra" or s == "sale"):
+            d.iniciales[i] = numero_py(0.0)
+        if d.iniciales[i].tipo == SinPy:
+            return ErrorDeGuion{g.renglon,"falta el parámetro "+s+" de "+nombre}
+    if directo != "":
+        empieza_en(g,f,ALFA,1)
+        return 0.0
+    entrada := find(d.nombres,"entra")
+    if entrada is i64:
+        cambia_parametro(g,d,entrada,numero_py(1.0),dura)
+    anima(g,f,ALFA,1.0,0.0 if entrada is i64 else dura)
+    return dura
+
+priv func oculta_figura(g: *Cuadro,f: i64,dura: f64):
+    q := g.escena.figuras[f]
+    if q.forma is Dibujo:
+        d := g.escena.dibujos[q.clase]
+        d.fin = g.t+dura
+        salida := find(d.nombres,"sale")
+        if salida is i64:
+            cambia_parametro(g,d,salida,numero_py(1.0),dura)
+            anima(g,f,ALFA,0.0,0.0,dura)
+            return
+    anima(g,f,ALFA,0.0,dura)
+
+priv func ejecuta_dibujo(e: *Escena,d: *DibujoGuion,t: f64,a: *Arena,pluma: *Pluma? = null,alfa: f32 = 1) -> ResultadoPy:
+    valores: &list[ValorPy] = arena(a,[])
+    for k in 0..d.nombres.len:
+        append(valores,parametro_en(a,d,k,t))
+    u := max(t-d.inicio,0.0)
+    pl := pluma
+    if pl is *Pluma:
+        atenuados: &list[(&strview,f32)] = arena(a,[])
+        for c in d.cambios:
+            if c.indice < 0:
+                existe := false
+                for par in atenuados:
+                    if par.0 == c.grupo:
+                        existe = true
+                if not existe:
+                    append(atenuados,{c.grupo,f32(parametro_en(a,d,-1,t,c.grupo).n)})
+        return cuadro_dibujo(d.programa,a,pl,e,u,[],valores,d.hueco,false,alfa,atenuados)
+    return revisa_dibujo(d.programa,a,e,u,[],valores,d.hueco)
+
+func pinta_dibujo(p: *Pintor,e: *Escena,d: *DibujoGuion,t: f64,alfa: f32) -> Caja:
+    clear(p.memoria_py)
+    if p.pluma_py is null:
+        p.pluma_py = pluma2(p)
+    r := ejecuta_dibujo(e,d,t,p.memoria_py,p.pluma_py,alfa)
+    if r.error != "":
+        termina_mal(r.error)
+    return r.caja
+
+
+func caja_grupo(e: *Escena,f: i64,grupo: &strview,t: f64) -> Caja:
+    a: Arena
+    defer free(a)
+    d := e.dibujos[e.figuras[f].clase]
+    r := ejecuta_dibujo(e,d,t,a)
+    return r.grupos[grupo] ifnull Caja{}
+
+func suelta_grupo(g: *Cuadro,dura: f64):
+    focos := g.escena.focos
+    if focos.len > 0:
+        ultimo := ptr(focos[focos.len-1])
+        if ultimo.hasta > g.t:
+            ultimo.hasta = g.t
+            ultimo.fin = g.t+dura
+            anima(g,0,MEZCLA,0,dura)
+
+func sigue_grupo(e: *Escena,t: f64,s: *Estado):
+    for foco in e.focos:
+        if t < foco.desde or t >= foco.fin or t >= e.dibujos[e.figuras[foco.figura].clase].fin:
+            continue
+        c := caja_grupo(e,foco.figura,foco.grupo,t)
+        if vacia(c):
+            continue
+        u := suave(clamp((t-foco.desde)/max(0.001,foco.entrada),0.0,1.0))
+        if t > foco.hasta:
+            u *= 1.0-suave((t-foco.hasta)/(foco.fin-foco.hasta))
+        s[X0] += (f32(c.x0+c.x1)*0.5-s[X0])*f32(u)
+        s[Y0] += (f32(c.y0+c.y1)*0.5-s[Y0])*f32(u)
+        if foco.zoom:
+            escala := clamp(min(1500.0/f32(max(1,c.x1-c.x0)),800.0/f32(max(1,c.y1-c.y0))),1.0,3.0)
+            s[ESCALA] += (escala-s[ESCALA])*f32(u)
+
+func accion_grupo(g: *Cuadro,k: i64,t: &listview[Trozo]) -> f64|ErrorDeGuion:
+    e := ptr(g.escena)
+    p := ptr(g.piezas[k])
+    d := e.dibujos[e.figuras[p.base].clase]
+    nombre := t[1].texto[p.nombre.len+1:]
+    v := t[0].texto
+    dura := tiempo(g,1.0 if v == "señala" or v == "acerca" else 0.4)
+    append(d.consultas,{p.nombre,nombre,g.t,dura,g.renglon})
+    if v == "atenua" or v == "aviva":
+        cambia_parametro(g,d,-1,numero_py(0.25 if v == "atenua" else 1.0),dura,nombre)
+    elif v == "acerca" or v == "sigue":
+        zoom := v == "acerca" or e.focos.len > 0 and e.focos[e.focos.len-1].hasta > g.t and e.focos[e.focos.len-1].zoom
+        if e.focos.len > 0:
+            anterior := e.focos[e.focos.len-1]
+            if anterior.hasta > g.t and anterior.figura == p.base and anterior.grupo == nombre and anterior.zoom == zoom:
+                return dura
+        suelta_grupo(g,dura)
+        append(e.focos,FocoDibujo{figura=p.base,grupo=nombre,desde=g.t,entrada=dura,zoom=zoom})
+        anima(g,0,MEZCLA,f32(e.focos.len),dura)
+    else:
+        g.actual = k
+        color := color_llamado(t[2].texto if t.len > 2 else "dato") ifnull DATO
+        marco := pone(g,Rectangulo,0,0,0,0,0,4,color,8)
+        e.figuras[marco].ref[0] = p.base
+        e.figuras[marco].nota = nombre
+        if v == "señala":
+            anima(g,marco,ALFA,1,dura*0.25)
+            anima(g,marco,ALFA,0,dura*0.35,dura*0.65)
+        else:
+            if p.punta_a >= 0:
+                anima(g,p.punta_a,ALFA,0,dura)
+            p.punta_a = marco
+            anima(g,marco,ALFA,1,dura)
+    return dura
+
+
+# Esperar hasta conocer todas las pistas de la acción, también las que
+# aparecen después de la coma. Probar extremos y cuadros intermedios.
+priv func comprueba_grupos(e: *Escena,d: *DibujoGuion) -> ErrorDeGuion?:
+    a: Arena
+    defer free(a)
+    for q in d.consultas:
+        fin := q.2+q.3
+        for c in d.cambios:
+            if c.desde == q.2:
+                fin = max(fin,c.hasta)
+        n := max(1,i64(ceil((min(fin,d.fin)-q.2)*60.0)))
+        for i in 0..n+1:
+            clear(a)
+            paso := 0 if i == 0 else n if i == 1 else i-1
+            r := ejecuta_dibujo(e,d,q.2+(min(fin,d.fin)-q.2)*f64(paso)/f64(n),a)
+            if r.error != "":
+                return ErrorDeGuion{q.4,heap(r.error)}
+            if contains(r.grupos,q.1):
+                break
+            if i == n or d.cambios.len == 0 and not d.programa.usa_tiempo:
+                hay := heap("")
+                for grupo in r.grupos:
+                    hay += (" " if hay.len > 0 else "")+grupo.key
+                return ErrorDeGuion{q.4,q.0+" no tiene el grupo '"+q.1+"'; hay: "+hay}
+    return null
+
+priv func aviso_dibujo(g: *Cuadro,d: *DibujoGuion,clave: &strview,msg: &strview,t: f64):
+    if not contains(d.avisados,clave):
+        d.avisados[clave] = true
+        append(g.avisos,heap("renglon "+g.escena.figuras[d.figura].renglon+", "+fixed(t,2)+" s: "+msg))
+
+priv func pisan_py(a: Caja,b: Caja) -> bool:
+    w := min(a.x1,b.x1)-max(a.x0,b.x0)
+    h := min(a.y1,b.y1)-max(a.y0,b.y0)
+    return w > 2 and h > 2 and w*h*10 > min((a.x1-a.x0)*(a.y1-a.y0),(b.x1-b.x0)*(b.y1-b.y0))
+
+priv func revisa_instante(g: *Cuadro,d: *DibujoGuion,t: f64,compara: bool = false) -> Caja:
+    e := ptr(g.escena)
+    # Conservar las medidas entre muestras de una misma postura. El texto
+    # también se compara con las otras piezas cuando solo se mueven ellas.
+    h := d.hueco
+    if d.visto < 0 or t < d.visto or cambia(e,d.figura,d.visto,t):
+        clear(d.memoria_revision)
+        r := ejecuta_dibujo(e,d,t,d.memoria_revision)
+        d.visto = t
+        d.ultima = r.caja
+        d.partes = r.partes
+        d.rotulos = r.textos
+        if r.error != "":
+            if d.error == "":
+                d.error = heap(""+fixed(t,2)+" s: "+r.error)
+            return r.caja
+        if d.mayor < 0.03:
+            ocupada: array[bool,2304]
+            total := 0
+            w := max(1,h.x1-h.x0)
+            alto := max(1,h.y1-h.y0)
+            for b in d.partes:
+                # Contar las celdas tocadas incluso por puntos chicos.
+                for y in clamp((b.y0-h.y0)*36/alto,0,36)..clamp(((b.y1-h.y0)*36+alto-1)/alto,0,36):
+                    for x in clamp((b.x0-h.x0)*64/w,0,64)..clamp(((b.x1-h.x0)*64+w-1)/w,0,64):
+                        if not ocupada[y*64+x]:
+                            ocupada[y*64+x] = true
+                            total += 1
+                if total >= 70:
+                    break
+            d.mayor = max(d.mayor,f64(total)/2304.0)
+    c := d.ultima
+    # Las formas pueden desbordar la vista. Avisar solo si invaden una
+    # pieza visible, para permitir márgenes, resplandores y rótulos.
+    if not d.pantalla and (c.x0 < h.x0-12 or c.y0 < h.y0-12 or c.x1 > h.x1+12 or c.y1 > h.y1+12):
+        for f,q in e.figuras:
+            if f == d.figura or q.forma is Camara|Cuerpo|Pulso or q.pieza == e.figuras[d.figura].pieza:
+                continue
+            s := estado(e,f,t)
+            if s[ALFA] < 0.35 or estado(e,d.figura,t)[ALFA] < 0.35:
+                continue
+            otra := medida(e,f,s)
+            destino := Caja{i64(otra.x0),i64(otra.y0),i64(otra.x1),i64(otra.y1)}
+            if pisan_py(h,destino):
+                continue
+            for parte in d.partes:
+                if (parte.x1-parte.x0)*(parte.y1-parte.y0) > 150 and pisan_py(parte,destino): # un punto de una trama de fondo no tapa nada
+                    que := "el título" if f == 1 and g.titulo.len > 0 else "la pieza del renglón "+q.renglon
+                    aviso_dibujo(g,d,"invade"+f,"el dibujo sale de su lugar y tapa "+que+"; ampliá vista o usá recorta",t)
+                    break
+    cam := estado(e,0,t)
+    for i,x in d.rotulos:
+        if vacia(x.caja):
+            continue
+        lugar := x.archivo+":"+x.linea
+        donde := lugar+" '"+x.texto+"' "
+        b := x.caja
+        if x.tam*cam[ESCALA] < 19.95:
+            aviso_dibujo(g,d,lugar+"chica",donde+"letra chica; aumentá tam a 20 px o más",t)
+        z := cam[ESCALA]
+        iz := (f32(b.x0)-cam[X0])*z+960
+        de := (f32(b.x1)-cam[X0])*z+960
+        ar := (f32(b.y0)-cam[Y0])*z+540
+        ab := (f32(b.y1)-cam[Y0])*z+540
+        cortado := iz < -1 or de > 1921 or ar < -1 or ab > 1081
+        visible := iz < 1920 and de > 0 and ar < 1080 and ab > 0
+        if cortado and (visible or z == 1):
+            aviso_dibujo(g,d,lugar+"afuera",donde+"sale de la pantalla; ajustá vista o alinea",t)
+        elif not d.pantalla and (b.x0 < h.x0-2 or b.x1 > h.x1+2 or b.y0 < h.y0-2 or b.y1 > h.y1+2):
+            aviso_dibujo(g,d,lugar+"hueco",donde+"sale del lugar del dibujo; dejá margen en vista",t)
+        if compara and e.dibujos.len > 1 and estado(e,d.figura,t)[ALFA] > 0.6:
+            for otro in g.rotulos_py:
+                if otro.1 != d.figura and pisan_py(b,otro.0):
+                    aviso_dibujo(g,d,lugar+"cruce"+otro.1,donde+"se pisa con otro dibujo en "+otro.2+":"+otro.3,t)
+            append(g.rotulos_py,{b,d.figura,x.archivo,x.linea})
+        for y in d.rotulos[:i]:
+            if pisan_py(b,y.caja):
+                aviso_dibujo(g,d,lugar+"pisa"+y.linea,donde+"se pisa con '"+y.texto+"' de "+y.archivo+":"+y.linea+"; separá los textos",t)
+        for f,q in e.figuras:
+            if q.forma is Texto:
+                s := estado(e,f,t)
+                if s[ALFA] > 0.35 and estado(e,d.figura,t)[ALFA] > 0.35:
+                    otra := medida(e,f,s)
+                    if pisan_py(b,Caja{i64(otra.x0),i64(otra.y0),i64(otra.x1),i64(otra.y1)}):
+                        aviso_dibujo(g,d,lugar+"otra"+q.renglon,donde+"se pisa con el texto del renglón "+q.renglon,t)
+    return c

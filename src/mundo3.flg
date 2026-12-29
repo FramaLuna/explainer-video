@@ -1,0 +1,1330 @@
+# Uso: una Placa3 compartida (abre3/cierra3), un Mundo3 y una Copia3 por hilo.
+# Antes de cada cuadro, limpia3(m) y asigna m.camara, m.matriz y m.aspecto.
+# imagen3(g,m,w,h,ptr(copia),ptr(pix)) escribe en una &list[u32] de heap.
+# Para solapar cuadros, usa envia3 y recibe3 con copias distintas. No reutilices
+# una copia ni cierres la placa hasta recibir. Al terminar libera3(m), libera3(ptr(copia)).
+# Una lista por cuadro. Las coordenadas y las normales se transforman al agregar la pieza.
+use math
+use fs
+use letras
+use utf8
+use os
+
+type P3:
+    x: f32
+    y: f32
+    z: f32
+
+type Matriz3:
+    x: P3 = P3{1,0,0}
+    y: P3 = P3{0,1,0}
+    z: P3 = P3{0,0,1}
+    origen: P3
+
+type Aspecto3:
+    color: u32 = 0xff3b82f6
+    alfa: f32 = 1
+    emite: f32
+    pulido: f32 = 0.22
+    alambre: bool
+    ancho: f32 = 3
+    material: f32
+
+type Camara3:
+    giro: f32 = 30
+    altura: f32 = 25
+    lejos: f32 # cero: encuadre automatico
+    mira: P3
+    abertura: f32 = 35
+
+type Cubito3:
+    centro: P3
+    lado: f32
+    color: u32
+    alfa: f32 = 1
+
+priv type Dato3: # igual que Dato en mundo3.hlsl
+    p: P3
+    color: u32
+    n: P3
+    alfa: f32
+    emite: f32
+    pulido: f32
+    ancho: f32
+    punta: f32
+
+priv type Luz3:
+    p: P3
+    potencia: f32
+    color: P3
+    relleno: f32
+
+# En revision se conservan las muestras originales para comprobar si
+# ocultan un rotulo, sin fabricar normales, colores ni triangulos.
+priv type Muestras3:
+    puntos: &listview[P3]
+    nx: i64
+    indices: &listview[i64]
+
+type Mundo3:
+    muestras: &list[Muestras3]
+    camara: Camara3
+    estable: bool
+    revisa: bool
+    plantilla: i64
+    repetidas: bool
+    series: array[&list[Dato3],9]
+    fondo: u32
+    niebla: f32
+    corte: Corte3
+    matriz: Matriz3
+    aspecto: Aspecto3
+    menor: P3 = P3{1e30,1e30,1e30}
+    mayor: P3 = P3{-1e30,-1e30,-1e30}
+    luces: array[Luz3,8]
+    cuantas: i64
+    opacos: &list[Dato3]
+    vidrios: &list[Dato3]
+    cubos: &list[Dato3]
+    cristal: &list[Dato3]
+    rayas: &list[Dato3]
+    finas: &list[Dato3]
+
+func mundo3() -> *Mundo3:
+    m := heap(Mundo3{muestras=heap([]),opacos=heap([]), vidrios=heap([]), cubos=heap([]), cristal=heap([]), rayas=heap([]), finas=heap([]),
+        series=[heap([]), heap([]), heap([]), heap([]), heap([]), heap([]), heap([]), heap([]), heap([])]})
+    return m
+
+func limpia3(m: *Mundo3):
+    m.repetidas = false
+    for i in 0..9:
+        clear(m.series[i])
+    clear(m.muestras)
+    clear(m.opacos)
+    clear(m.vidrios)
+    clear(m.cubos)
+    clear(m.cristal)
+    clear(m.rayas)
+    clear(m.finas)
+    m.fondo = 0
+    m.niebla = 0
+    m.camara = Camara3{}
+    m.matriz = Matriz3{}
+    m.aspecto = Aspecto3{}
+    m.menor = P3{1e30,1e30,1e30}
+    m.mayor = P3{-1e30,-1e30,-1e30}
+    m.cuantas = 0
+
+func libera3(m: *Mundo3):
+    for i in 0..9:
+        free(m.series[i])
+    free(m.muestras)
+    free(m.opacos)
+    free(m.vidrios)
+    free(m.cubos)
+    free(m.cristal)
+    free(m.rayas)
+    free(m.finas)
+    free(m)
+
+priv inline func mas3(a: P3,b: P3) -> P3:
+    return P3{a.x+b.x,a.y+b.y,a.z+b.z}
+
+priv inline func menos3(a: P3,b: P3) -> P3:
+    return P3{a.x-b.x,a.y-b.y,a.z-b.z}
+
+priv inline func por3(a: P3,k: f32) -> P3:
+    return P3{a.x*k,a.y*k,a.z*k}
+
+priv inline func dot3(a: P3,b: P3) -> f32:
+    return a.x*b.x+a.y*b.y+a.z*b.z
+
+priv inline func cruz3(a: P3,b: P3) -> P3:
+    return P3{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x}
+
+priv inline func normal3(a: P3) -> P3:
+    return por3(a,1.0/sqrt(max(1e-24,dot3(a,a))))
+
+priv inline func direccion3(t: Matriz3,p: P3) -> P3:
+    return mas3(mas3(por3(t.x,p.x),por3(t.y,p.y)),por3(t.z,p.z))
+
+func transforma3(t: Matriz3,p: P3) -> P3:
+    return mas3(t.origen,direccion3(t,p))
+
+func mueve3(t: Matriz3,p: P3) -> Matriz3:
+    return Matriz3{t.x,t.y,t.z,transforma3(t,p)}
+
+func escala3(t: Matriz3,p: P3) -> Matriz3:
+    return Matriz3{por3(t.x,p.x),por3(t.y,p.y),por3(t.z,p.z),t.origen}
+
+priv func rota3(p: P3,n: P3,c: f32,s: f32) -> P3:
+    return mas3(mas3(por3(p,c),por3(cruz3(n,p),s)),por3(n,dot3(n,p)*(1.0-c)))
+
+func gira3(t: Matriz3,grados: f32,eje: P3) -> Matriz3:
+    n := normal3(eje)
+    c := cos(grados*0.01745329252)
+    s := sin(grados*0.01745329252)
+    return Matriz3{direccion3(t,rota3(P3{1,0,0},n,c,s)),direccion3(t,rota3(P3{0,1,0},n,c,s)),direccion3(t,rota3(P3{0,0,1},n,c,s)),t.origen}
+
+priv inline func incluye3(m: *Mundo3,p: P3):
+    m.menor = P3{min(m.menor.x,p.x),min(m.menor.y,p.y),min(m.menor.z,p.z)}
+    m.mayor = P3{max(m.mayor.x,p.x),max(m.mayor.y,p.y),max(m.mayor.z,p.z)}
+
+priv func dato3(m: *Mundo3,p: P3,n: P3,color: u32) -> Dato3:
+    t := m.matriz
+    q := transforma3(t,p)
+    incluye3(m,q)
+    # cofactores: tambien sirve si la escala no es uniforme
+    v := direccion3(Matriz3{x=cruz3(t.y,t.z),y=cruz3(t.z,t.x),z=cruz3(t.x,t.y)},n)
+    a := m.aspecto
+    return Dato3{p=q,color=color,n=normal3(v),alfa=a.alfa,emite=a.emite,pulido=a.pulido,ancho=a.material}
+
+priv func cara3(m: *Mundo3,a: Dato3,b: Dato3,c: Dato3):
+    if a.alfa >= 1.0:
+        append(m.opacos,a)
+        append(m.opacos,b)
+        append(m.opacos,c)
+    elif a.alfa > 0.0:
+        append(m.vidrios,a)
+        append(m.vidrios,b)
+        append(m.vidrios,c)
+
+priv func raya3(m: *Mundo3,p: P3,q: P3,ancho: f32,punta: f32):
+    incluye3(m,p)
+    incluye3(m,q)
+    if m.revisa:
+        return
+    a := m.aspecto
+    d := Dato3{p,a.color,q,a.alfa,a.emite,0,ancho,punta}
+    if a.alfa >= 1.0:
+        append(m.rayas,d)
+    elif a.alfa > 0.0:
+        append(m.finas,d)
+
+func linea3(m: *Mundo3,p: P3,q: P3,ancho: f32 = 3):
+    raya3(m,transforma3(m.matriz,p),transforma3(m.matriz,q),ancho,0)
+
+func flecha3(m: *Mundo3,p: P3,q: P3,ancho: f32 = 6):
+    a := transforma3(m.matriz,p)
+    b := transforma3(m.matriz,q)
+    raya3(m,a,b,ancho,1)
+    raya3(m,a,b,ancho,2)
+
+func lampara3(m: *Mundo3,p: P3,color: u32,potencia: f32 = 4):
+    if m.cuantas < 8:
+        rgb := P3{f32((color >> 16) and 255),f32((color >> 8) and 255),f32(color and 255)}
+        m.luces[m.cuantas] = Luz3{p=transforma3(m.matriz,p),potencia=potencia,color=por3(rgb,1.0/255.0)}
+        m.cuantas += 1
+
+func caja3(m: *Mundo3,p: P3,tam: P3):
+    r := por3(tam,0.5)
+    t := m.matriz
+    if m.revisa and (m.aspecto.alambre or m.corte.eje != 0 or r.z == 0 or t.x.y != 0 or t.x.z != 0 or t.y.x != 0 or t.y.z != 0 or t.z.x != 0 or t.z.y != 0):
+        for i in 0..8:
+            incluye3(m,transforma3(t,mas3(p,P3{r.x if (i and 1)==0 else -r.x,r.y if (i and 2)==0 else -r.y,r.z if (i and 4)==0 else -r.z})))
+        return
+    if m.aspecto.alambre:
+        for i in 0..8:
+            a := P3{r.x if (i and 1) == 0 else -r.x,r.y if (i and 2) == 0 else -r.y,r.z if (i and 4) == 0 else -r.z}
+            for j in 0..3:
+                if (i and (1 << j)) == 0 and (j < 2 or r.z != 0.0) and (r.z != 0.0 or i < 4):
+                    b := P3{-a.x if j == 0 else a.x,-a.y if j == 1 else a.y,-a.z if j == 2 else a.z}
+                    linea3(m,mas3(p,a),mas3(p,b),m.aspecto.ancho)
+        return
+    # Las cajas sin giro ocupan un registro cada una. Las caras se generan en la placa.
+    if m.corte.eje == 0 and t.x.y == 0.0 and t.x.z == 0.0 and t.y.x == 0.0 and t.y.z == 0.0 and t.z.x == 0.0 and t.z.y == 0.0 and r.z != 0.0:
+        q := transforma3(t,p)
+        h := direccion3(t,r)
+        incluye3(m,menos3(q,h))
+        incluye3(m,mas3(q,h))
+        a := m.aspecto
+        d := Dato3{p=q,color=a.color,n=h,alfa=a.alfa,emite=a.emite,pulido=a.pulido,ancho=a.material}
+        if a.alfa >= 1.0:
+            append(m.cubos,d)
+        elif a.alfa > 0.0:
+            append(m.cristal,d)
+        return
+    for j in 0..6:
+        if r.z == 0.0 and j != 4:
+            continue
+        s: f32 = 1.0 if j%2 == 0 else -1.0
+        v: array[Dato3,4]
+        for i in 0..4:
+            x: f32 = -1.0 if i == 0 or i == 3 else 1.0
+            y: f32 = -1.0 if i < 2 else 1.0
+            b := P3{s,x,y} if j < 2 else P3{x,s,y} if j < 4 else P3{x,y,s}
+            n := P3{s,0,0} if j < 2 else P3{0,s,0} if j < 4 else P3{0,0,s}
+            v[i] = dato3(m,mas3(p,P3{b.x*r.x,b.y*r.y,b.z*r.z}),n,m.aspecto.color)
+        cara3(m,v[0],v[1],v[2])
+        cara3(m,v[0],v[2],v[3])
+
+func plano3(m: *Mundo3,p: P3,w: f32,h: f32):
+    caja3(m,p,P3{w,h,0})
+
+func cubos3(m: *Mundo3,lista: &listview[Cubito3]):
+    a := m.aspecto
+    for c in lista:
+        m.aspecto.color = c.color
+        m.aspecto.alfa = a.alfa*c.alfa
+        if m.aspecto.alfa > 0:
+            desde := m.opacos.len if m.aspecto.alfa >= 1 else m.vidrios.len
+            caja3(m,c.centro,P3{c.lado,c.lado,c.lado})
+            if m.corte.eje != 0:
+                seccion3(m,desde,m.aspecto.alfa < 1)
+    m.aspecto = a
+
+
+# Dos anillos vecinos. En alambre se eligen meridianos y paralelos, nunca diagonales.
+priv func une3(m: *Mundo3,a: &listview[Dato3],b: &listview[Dato3],paso: i64,aro: bool,ultimo: bool):
+    for i in 0..a.len-1:
+        if m.aspecto.alambre:
+            w := m.aspecto.ancho
+            if aro:
+                raya3(m,a[i].p,a[i+1].p,w,0)
+            if ultimo:
+                raya3(m,b[i].p,b[i+1].p,w,0)
+            if i%paso == 0:
+                raya3(m,a[i].p,b[i].p,w,0)
+        else:
+            cara3(m,a[i],a[i+1],b[i+1])
+            cara3(m,a[i],b[i+1],b[i])
+
+# Menos anillos cuando el radio ocupa pocas decenas de pixeles.
+priv func chico3(m: *Mundo3,r: f32) -> bool:
+    t := m.matriz
+    grande := max(dot3(t.x,t.x),max(dot3(t.y,t.y),dot3(t.z,t.z)))
+    return not m.aspecto.alambre and m.camara.lejos > 0 and abs(r)*sqrt(grande) < m.camara.lejos*0.021
+
+# Soporte del poligono regular en la direccion (x,y). Usar el mismo
+# numero de lados que al pintar evita inflar la caja de una pieza girada.
+priv func apoyo3(x: f32,y: f32,paso: f32) -> f32:
+    if x == 0 or y == 0:
+        return abs(x)+abs(y)
+    a := round(atan2(y,x)/paso)*paso
+    return x*cos(a)+y*sin(a)
+
+priv func alcance3(t: Matriz3,r: f32,radio: f32,n: i64) -> P3:
+    paso := PI/f32(n)
+    v: array[f32,3]
+    for i,e in [P3{t.x.x,t.y.x,t.z.x},P3{t.x.y,t.y.y,t.z.y},P3{t.x.z,t.y.z,t.z.z}]:
+        d := apoyo3(e.x,e.y,paso)
+        v[i] = abs(radio)*d+abs(r)*apoyo3(d,e.z,paso if radio == 0 else 2*paso)
+    return P3{v[0],v[1],v[2]}
+
+# Dos registros por copia: origen, tres columnas, aspecto y radio mayor.
+priv func instancia3(m: *Mundo3,i: i64,t: Matriz3,radio: f32):
+    a := m.aspecto
+    if a.alfa < 1 or a.alambre or m.corte.eje != 0:
+        return
+    append(m.series[i],Dato3{t.origen,a.color,t.x,a.alfa,a.emite,a.pulido,a.material,radio})
+    append(m.series[i],Dato3{p=t.y,n=t.z})
+    m.repetidas = true
+
+priv func redondo3(m: *Mundo3,p: P3,r: f32,radio: f32):
+    a: array[Dato3,65]
+    b: array[Dato3,65]
+    n := 8 if chico3(m,radio+r) and abs(r+radio) <= m.camara.lejos*0.011 else 12 if chico3(m,radio+r) else 32
+    if m.plantilla > 0:
+        n = m.plantilla
+    elif m.revisa or (not m.aspecto.alambre and m.corte.eje == 0 and m.aspecto.alfa >= 1 and r > 0):
+        t := mueve3(m.matriz,p)
+        h := alcance3(t,r,radio,n)
+        incluye3(m,menos3(t.origen,h))
+        incluye3(m,mas3(t.origen,h))
+        i := 0 if n == 8 else 1 if n == 12 else 2
+        if r > 0:
+            instancia3(m,i if radio == 0 else i+3,escala3(t,P3{r,r,r}),radio/r)
+        return
+    for j in 0..=n:
+        v := f32(j)*3.14159265/f32(n)
+        v = v-1.570796327 if radio == 0.0 else v*2.0
+        for i in 0..=2*n:
+            u := f32(i)*3.14159265/f32(n)
+            normal := P3{cos(u)*cos(v),sin(u)*cos(v),sin(v)}
+            q := mas3(p,mas3(por3(normal,r),P3{radio*cos(u),radio*sin(u),0}))
+            b[i] = dato3(m,q,normal,m.aspecto.color)
+        if j > 0:
+            une3(m,a[:2*n+1],b[:2*n+1],4,j%4 == 1,false)
+        a = b
+
+func esfera3(m: *Mundo3,p: P3,r: f32):
+    redondo3(m,p,r,0)
+
+func toro3(m: *Mundo3,p: P3,radio: f32,r: f32):
+    redondo3(m,p,r,radio)
+
+priv func conducto3(m: *Mundo3,pts: &listview[P3],r: f32,fin: f32):
+    if pts.len < 2:
+        return
+    a: array[Dato3,49]
+    b: array[Dato3,49]
+    u := P3{}
+    lados := 12 if chico3(m,r) and r <= m.camara.lejos*0.01 else 20 if chico3(m,r) else 48
+    if m.plantilla > 0:
+        lados = m.plantilla
+    for j in 0..pts.len:
+        d := menos3(pts[min(j+1,pts.len-1)],pts[max(j-1,0)])
+        eje := normal3(d)
+        # Transportar la seccion, sin saltar de eje en medio de una curva.
+        u = menos3(u,por3(eje,dot3(u,eje)))
+        if dot3(u,u) < 1e-8:
+            u = cruz3(eje,P3{0,0,1} if abs(eje.z) < 0.9 else P3{1,0,0})
+        u = normal3(u)
+        v := cruz3(eje,u)
+        radio := r if j == 0 else fin
+        if m.plantilla == 0 and (m.revisa or (pts.len == 2 and fin == r and r > 0 and not m.aspecto.alambre and m.aspecto.alfa >= 1 and m.corte.eje == 0)):
+            x := direccion3(m.matriz,por3(u,radio))
+            y := direccion3(m.matriz,por3(v,radio))
+            p := transforma3(m.matriz,pts[j])
+            paso := 2*PI/f32(lados)
+            h := P3{apoyo3(x.x,y.x,paso),apoyo3(x.y,y.y,paso),apoyo3(x.z,y.z,paso)}
+            incluye3(m,menos3(p,h))
+            incluye3(m,mas3(p,h))
+            if j == 0 and pts.len == 2 and fin == r and r > 0:
+                instancia3(m,6 if lados == 12 else 7 if lados == 20 else 8,Matriz3{x,y,direccion3(m.matriz,d),p},0)
+            continue
+        tapa := por3(eje,-1.0 if j == 0 else 1.0)
+        centro := dato3(m,pts[j],tapa,m.aspecto.color)
+        for i in 0..=lados:
+            k := f32(i)*6.2831853/f32(lados)
+            n := mas3(por3(u,cos(k)),por3(v,sin(k)))
+            q := mas3(pts[j],por3(n,radio))
+            b[i] = dato3(m,q,mas3(n,por3(eje,(r-fin)/sqrt(max(1e-12,dot3(d,d))))),m.aspecto.color)
+            if i > 0 and radio > 0.0 and (j == 0 or j == pts.len-1) and not m.aspecto.alambre:
+                x := b[i-1]
+                y := b[i]
+                x.n = centro.n
+                y.n = centro.n
+                cara3(m,centro,x,y)
+        if j > 0:
+            une3(m,a[:lados+1],b[:lados+1],6,j == 1 or j%6 == 1,j == pts.len-1)
+        a = b
+
+func tubo3(m: *Mundo3,pts: &listview[P3],r: f32):
+    conducto3(m,pts,r,r)
+
+func cilindro3(m: *Mundo3,a: P3,b: P3,r: f32):
+    pts := [a,b]
+    conducto3(m,pts[:],r,r)
+
+func cono3(m: *Mundo3,a: P3,b: P3,r: f32):
+    pts := [a,b]
+    conducto3(m,pts[:],r,0)
+
+priv func mezcla3(a: u32,b: u32,t: f32) -> u32:
+    k := u32(clamp(t,0.0,1.0)*256.0)
+    return mezcla(a,b,k)
+
+# Filas de nx puntos. Si no se pasa una rampa, azul, verde y naranja del motor.
+func superficie3(m: *Mundo3,pts: &listview[P3],nx: i64):
+    c: array[u32,3] = [0xff3b82f6,0xff14b8a6,0xfff88a00]
+    superficie3(m,pts,nx,c[:])
+
+func superficie3(m: *Mundo3,pts: &listview[P3],nx: i64,colores: &listview[u32],por_punto: bool = false):
+    if nx < 2 or pts.len < 2*nx or pts.len%nx != 0 or colores.len == 0:
+        return
+    if m.revisa:
+        for p in pts:
+            incluye3(m,transforma3(m.matriz,p))
+        return
+    z0 := pts[0].z
+    z1 := z0
+    for p in pts:
+        z0 = min(z0,p.z)
+        z1 = max(z1,p.z)
+    v: &list[Dato3] = heap([])
+    defer free(v)
+    reserve(v,pts.len)
+    for k,p in pts:
+        dx := menos3(pts[k+1 if k%nx < nx-1 else k],pts[k-1 if k%nx > 0 else k])
+        dy := menos3(pts[k+nx if k+nx < pts.len else k],pts[k-nx if k >= nx else k])
+        t := (p.z-z0)/max(z1-z0,1e-12)*f32(colores.len-1)
+        i := clamp(i64(t),0,colores.len-1)
+        append(v,dato3(m,p,cruz3(dx,dy),colores[k] if por_punto and k < colores.len else mezcla3(colores[i],colores[min(i+1,colores.len-1)],t-f32(i))))
+        if m.aspecto.alambre:
+            if k%nx > 0:
+                raya3(m,v[k-1].p,v[k].p,m.aspecto.ancho,0)
+            if k >= nx:
+                raya3(m,v[k-nx].p,v[k].p,m.aspecto.ancho,0)
+        elif k >= nx and k%nx > 0:
+            cara3(m,v[k-nx-1],v[k-nx],v[k])
+            cara3(m,v[k-nx-1],v[k],v[k-1])
+
+# Caras convexas de cualquier largo, separadas por -1. Sin separadores: triangulos.
+func malla3(m: *Mundo3,pts: &listview[P3],indices: &listview[i64],colores: &listview[u32],por_cara: bool = false) -> bool:
+    largas := false
+    for i in indices:
+        if i < -1 or i >= pts.len:
+            return false
+        largas = largas or i == -1
+    if not largas and indices.len%3 != 0:
+        return false
+    if m.revisa:
+        for i in indices:
+            if i >= 0:
+                incluye3(m,transforma3(m.matriz,pts[i]))
+        return true
+    inicio := 0
+    cara := 0
+    for k in 0..=indices.len:
+        if k < indices.len and indices[k] != -1 and (largas or k-inicio < 3):
+            continue
+        if k-inicio >= 3:
+            a := pts[indices[inicio]]
+            n := cruz3(menos3(pts[indices[inicio+1]],a),menos3(pts[indices[inicio+2]],a))
+            primero := Dato3{}
+            previo := Dato3{}
+            for j in inicio..k:
+                i := indices[j]
+                u := cara if por_cara else i
+                c := colores[u] if u < colores.len else m.aspecto.color
+                d := dato3(m,pts[i],n,c)
+                if m.aspecto.alambre:
+                    linea3(m,pts[i],pts[indices[j+1 if j+1 < k else inicio]],m.aspecto.ancho)
+                elif j == inicio:
+                    primero = d
+                elif j > inicio+1:
+                    cara3(m,primero,previo,d)
+                previo = d
+            cara += 1
+        inicio = k+1 if largas else k
+    return cara > 0
+
+
+priv type Uniformes3:
+    ojo: P3
+    cerca: f32
+    derecha: P3
+    fx: f32
+    arriba: P3
+    fy: f32
+    frente: P3
+    lejos: f32
+    centro: P3
+    radio: f32
+    w: f32
+    h: f32
+    cantidad: u32
+    vidrio: u32
+    sombras: u32
+    foco: u32
+    perspectiva: f32
+    niebla: f32
+    fondo: u32
+    reserva: array[u32,3]
+    luces: array[Luz3,8]
+
+priv func encuadre3(m: *Mundo3,w: i64,h: i64) -> Uniformes3:
+    c := m.camara
+    a := c.giro*0.01745329252
+    b := c.altura*0.01745329252
+    f := P3{-sin(a)*cos(b),cos(a)*cos(b),-sin(b)}
+    d := P3{cos(a),sin(a),0}
+    u := cruz3(d,f)
+    fy: f32 = 1.0/tan(clamp(c.abertura,35.0,170.0)*0.00872664626)
+    fx := fy*f32(h)/f32(w)
+    centro := mas3(por3(m.menor,0.5),por3(m.mayor,0.5))
+    r := menos3(m.mayor,centro)
+    radio: f32 = max(0.001,sqrt(dot3(r,r))) if m.menor.x <= m.mayor.x else 1.0
+    if c.lejos <= 0.0:
+        c.mira = centro
+        c.lejos = 0.01
+        if m.estable:
+            # Margen fijo alrededor del origen. No seguir cada oscilacion
+            # del objeto si ya cabe en el campo de la camara predeterminada.
+            c.lejos = 10.0
+            c.mira = P3{centro.x-clamp(centro.x,-2.0,2.0),centro.y-clamp(centro.y,-2.0,2.0),centro.z-clamp(centro.z,-1.0,1.0)}
+        if m.menor.x <= m.mayor.x:
+            for i in 0..8:
+                p := P3{r.x if (i and 1)==0 else -r.x,r.y if (i and 2)==0 else -r.y,r.z if (i and 4)==0 else -r.z}
+                p = mas3(p,menos3(centro,c.mira))
+                c.lejos = max(c.lejos,1.13*max(abs(dot3(p,d))*fx,abs(dot3(p,u))*fy)-dot3(p,f))
+    return Uniformes3{menos3(c.mira,por3(f,c.lejos)),c.lejos*0.001,d,fx,u,fy,f,c.lejos,centro,radio,f32(w),f32(h),u32(m.cuantas),u32(m.vidrios.len+m.cristal.len+m.finas.len > 0),u32(m.repetidas or m.opacos.len+m.cubos.len > 0),0,clamp(c.abertura/35.0,0.0,1.0),m.niebla,m.fondo,[0,0,0],m.luces}
+
+# Rayo hasta el rotulo, sin leer toda la profundidad de la placa.
+# Inmutables una vez construidas. La prueba de visibilidad de texto
+# consulta los mismos triangulos que se suben a la placa.
+shared context formas3:
+    bases: Lock[array[*Mundo3,9]]
+
+priv func plantilla3(i: i64) -> *Mundo3:
+    with lock(formas3.bases):
+        b := formas3.bases.value[i]
+        if b as u64 == 0:
+            b = mundo3()
+            divisiones := [8,12,32,8,12,32,12,20,48]
+            b.plantilla = divisiones[i]
+            if i < 6:
+                redondo3(b,P3{},1,1 if i >= 3 else 0)
+            else:
+                cilindro3(b,P3{},P3{0,0,1},1)
+            formas3.bases.value[i] = b
+        return b
+
+func proyecta3(m: *Mundo3,p: P3,w: i64,h: i64) -> (f32,f32,bool):
+    v := encuadre3(m,w,h)
+    d := menos3(transforma3(m.matriz,p),v.ojo)
+    z := dot3(d,v.frente)
+    divisor := max(v.cerca,v.lejos+(z-v.lejos)*v.perspectiva)
+    x := (1.0+dot3(d,v.derecha)*v.fx/divisor)*0.5*v.w
+    y := (1.0-dot3(d,v.arriba)*v.fy/divisor)*0.5*v.h
+    origen := mas3(v.ojo,por3(menos3(d,por3(v.frente,z)),(1.0-v.perspectiva)*v.lejos/divisor))
+    d = menos3(transforma3(m.matriz,p),origen)
+    if z <= v.cerca:
+        return x,y,true
+    for c in m.cubos:
+        a := menos3(c.p,origen)
+        b := [a.x,a.y,a.z]
+        e := [d.x,d.y,d.z]
+        r := [abs(c.n.x),abs(c.n.y),abs(c.n.z)]
+        ini := v.cerca/z
+        fin: f32 = 0.9999
+        for j in 0..3:
+            if abs(e[j]) < 1e-12:
+                if abs(b[j]) > r[j]:
+                    fin = -1.0
+            else:
+                t := b[j]/e[j]
+                l := abs(r[j]/e[j])
+                ini = max(ini,t-l)
+                fin = min(fin,t+l)
+        if ini < fin:
+            return x,y,true
+    for muestra in m.muestras:
+        pts := muestra.puntos
+        nx := muestra.nx
+        if nx > 0:
+            for i in nx+1..pts.len:
+                if i%nx != 0 and (cruza3(pts[i-nx-1],pts[i-nx],pts[i],origen,d,v.cerca/z) or cruza3(pts[i-nx-1],pts[i],pts[i-1],origen,d,v.cerca/z)):
+                    return x,y,true
+        else:
+            inicio := 0
+            for k,i in muestra.indices:
+                if i < 0:
+                    inicio = k+1
+                elif k >= inicio+2 and cruza3(pts[muestra.indices[inicio]],pts[muestra.indices[k-1]],pts[i],origen,d,v.cerca/z):
+                    return x,y,true
+    if tapa3(m.opacos,origen,d,v.cerca/z,0):
+        return x,y,true
+    for i,lote in m.series:
+        if lote.len == 0:
+            continue
+        base := plantilla3(i)
+        for j in 0..lote.len/2:
+            a := lote[j*2]
+            b := lote[j*2+1]
+            u := cruz3(b.p,b.n)
+            det := dot3(a.n,u)
+            if abs(det) < 1e-20:
+                continue
+            k := cruz3(b.n,a.n)
+            l := cruz3(a.n,b.p)
+            q := menos3(origen,a.p)
+            o := por3(P3{dot3(q,u),dot3(q,k),dot3(q,l)},1/det)
+            r := por3(P3{dot3(d,u),dot3(d,k),dot3(d,l)},1/det)
+            # Descartar si la recta pasa fuera de la esfera envolvente.
+            cerca := mas3(o,por3(r,-dot3(o,r)/max(1e-24,dot3(r,r))))
+            radio := 1.42+abs(a.punta)
+            if dot3(cerca,cerca) <= radio*radio and tapa3(base.opacos,o,r,v.cerca/z,a.punta):
+                return x,y,true
+    return x,y,false
+
+priv func posicion3(a: Dato3,radio: f32) -> P3:
+    return a.p if radio == 0 else mas3(a.n,por3(menos3(a.p,a.n),radio))
+
+priv func tapa3(tris: &listview[Dato3],origen: P3,d: P3,minimo: f32,radio: f32) -> bool:
+    for j in 0..tris.len/3:
+        a := posicion3(tris[j*3],radio)
+        if cruza3(a,posicion3(tris[j*3+1],radio),posicion3(tris[j*3+2],radio),origen,d,minimo):
+            return true
+    return false
+
+priv func cruza3(a: P3,b_: P3,c_: P3,origen: P3,d: P3,minimo: f32) -> bool:
+    b := menos3(b_,a)
+    c := menos3(c_,a)
+    q := cruz3(d,c)
+    det := dot3(b,q)
+    if abs(det) < 1e-12:
+        return false
+    s := menos3(origen,a)
+    r := cruz3(s,b)
+    u := dot3(s,q)/det
+    t := dot3(c,r)/det
+    l := dot3(d,r)/det
+    return u >= 0 and t > minimo and t < 0.9999 and l >= 0 and u+l <= 1
+
+func muestras3(m: *Mundo3,pts: &list[P3],nx: i64,indices: &listview[i64]):
+    if m.revisa and not m.aspecto.alambre and m.aspecto.alfa >= 1 and m.corte.eje == 0:
+        for i in 0..pts.len:
+            pts[i] = transforma3(m.matriz,pts[i])
+        append(m.muestras,Muestras3{pts,nx,indices})
+
+
+where @windows():
+    # Direct3D 11. Cada Placa3 tiene un contexto inmediato protegido por un SRWLOCK.
+    # Los buffers de lectura son del solicitante y sobreviven al cambio de resolucion.
+    priv extern "d3d11":
+        func D3D11CreateDevice(adaptador: *byte,tipo: u32,dll: *byte,flags: u32,niveles: *u32,n: u32,sdk: u32,placa: **byte,nivel: *u32,ctx: **byte) -> i32
+
+    priv extern "d3dcompiler_47":
+        func D3DCompile(datos: *byte,n: i64,nombre: cstr,defines: *byte,incluye: *byte,entrada: cstr,perfil: cstr,flags: u32,flags2: u32,codigo: **byte,error_: **byte) -> i32
+
+    priv extern "kernel32":
+        func AcquireSRWLockExclusive(cerrojo: *u64)
+        func ReleaseSRWLockExclusive(cerrojo: *u64)
+
+    priv type Textura3:
+        recurso: *byte
+        destino: *byte
+        vista: *byte
+
+    priv type Lote3:
+        recurso: *byte
+        vista: *byte
+        capacidad: i64
+
+    type Placa3:
+        cerrojo: u64
+        dev: *byte
+        ctx: *byte
+        warp: bool
+        vs: array[*byte,8]
+        ps: array[*byte,5]
+        estados: array[*byte,5]
+        constantes: *byte
+        lotes: array[Lote3,24]
+        vertices: array[i64,9]
+        sombra: Textura3
+        base: Textura3
+        fondo: Textura3
+        suma: Textura3
+        densidad: Textura3
+        proximo: Textura3
+        capa: Textura3
+        aura: Textura3
+        final_: Textura3
+        w: i64
+        h: i64
+
+    type Copia3:
+        recurso: *byte
+        w: i64
+        h: i64
+
+    priv func com3(o: *byte,k: i64) -> *byte:
+        return (((o as **byte).* + k*8) as **byte).*
+
+    priv func suelta3(o: *byte):
+        if o as u64 != 0:
+            _ = (com3(o,2) as extern func(*byte) -> u32)(o)
+
+    priv func bien3(hr: i32,paso: &strview):
+        if hr < 0:
+            panic("Direct3D 11: " + paso + " (" + hr + ")")
+
+    priv func shader3(d: *byte,nombre: cstr,vertice: bool) -> *byte:
+        fuente := @embed("mundo3.hlsl")
+        carpeta := (env("LOCALAPPDATA") ifnull ".")+"/video-explicativo/shaders"
+        archivo := carpeta+"/"+hex(hash(view(fuente)),16)+"-"+nombre+".cso"
+        crea := com3(d,12 if vertice else 15) as extern func(*byte,*byte,i64,*byte,**byte) -> i32
+        s := 0 as *byte
+        cache := read_file(archivo)
+        if cache is &bytes:
+            defer free(cache)
+            if cache.len > 32 and crea(d,ptr(cache[0]) as *byte,cache.len,0 as *byte,ptr(s)) >= 0:
+                return s
+        bytes_ := 0 as *byte
+        fallo := 0 as *byte
+        nulo := 0 as *byte
+        perfil: cstr = "vs_5_0" if vertice else "ps_5_0"
+        hr := D3DCompile(ptr(fuente.*) as *byte,fuente.len,"mundo3.hlsl",nulo,nulo,nombre,perfil,0,0,ptr(bytes_),ptr(fallo))
+        if hr < 0 and fallo as u64 != 0:
+            panic("" + (com3(fallo,3) as extern func(*byte) -> cstr)(fallo))
+        suelta3(fallo)
+        bien3(hr,"compilar "+nombre)
+        p := (com3(bytes_,3) as extern func(*byte) -> *byte)(bytes_)
+        n := (com3(bytes_,4) as extern func(*byte) -> i64)(bytes_)
+        bien3(crea(d,p,n,nulo,ptr(s)),"crear "+nombre)
+        codigo: &bytesview
+        codigo = p
+        codigo.len = n
+        _ = make_dir(carpeta)
+        _ = write_file(archivo,codigo)
+        suelta3(bytes_)
+        return s
+
+    priv func estado3(d: *byte,i: i64,desc: *byte) -> *byte:
+        r := 0 as *byte
+        bien3((com3(d,i) as extern func(*byte,*byte,**byte) -> i32)(d,desc,ptr(r)),"estado "+i)
+        return r
+
+    priv func recurso3(d: *byte,i: i64,desc: *byte) -> *byte:
+        r := 0 as *byte
+        bien3((com3(d,i) as extern func(*byte,*byte,*byte,**byte) -> i32)(d,desc,0 as *byte,ptr(r)),"recurso "+i)
+        return r
+
+    priv func vista3(d: *byte,i: i64,r: *byte,desc: *byte) -> *byte:
+        v := 0 as *byte
+        bien3((com3(d,i) as extern func(*byte,*byte,*byte,**byte) -> i32)(d,r,desc,ptr(v)),"vista "+i)
+        return v
+
+    priv func textura3(d: *byte,w: i64,h: i64,formato: u32,muestras: u32,mips: bool = false) -> Textura3:
+        z := formato == 39 # R32_TYPELESS
+        lectura := formato == 87 and muestras == 0
+        desc: array[u32,11] = [u32(w),u32(h),0 if mips else 1,1,formato,max(muestras,1),0,3 if lectura else 0,0 if lectura else 72 if z else 40,131072 if lectura else 0,1 if mips else 0]
+        t := Textura3{recurso=recurso3(d,5,ptr(desc) as *byte)}
+        if lectura:
+            return t
+        if z:
+            ds: array[u32,6] = [40,5 if muestras > 1 else 3,0,0,0,0]
+            sr: array[u32,6] = [41,6 if muestras > 1 else 4,0,1,0,0]
+            t.destino = vista3(d,10,t.recurso,ptr(ds) as *byte)
+            t.vista = vista3(d,7,t.recurso,ptr(sr) as *byte)
+        else:
+            t.destino = vista3(d,9,t.recurso,0 as *byte)
+            t.vista = vista3(d,7,t.recurso,0 as *byte)
+        return t
+
+    priv func borra3(t: Textura3):
+        suelta3(t.vista)
+        suelta3(t.destino)
+        suelta3(t.recurso)
+
+    priv func borra_tamano3(g: *Placa3):
+        borra3(g.base)
+        borra3(g.fondo)
+        borra3(g.suma)
+        borra3(g.densidad)
+        borra3(g.proximo)
+        borra3(g.capa)
+        g.proximo = Textura3{}
+        g.capa = Textura3{}
+        borra3(g.aura)
+        borra3(g.final_)
+
+    func abre3(warp: bool = false) -> *Placa3:
+        g := heap(Placa3{})
+        nivel: u32 = 0xb000
+        for tipo in 0..2:
+            if warp and tipo == 0:
+                continue
+            hr := D3D11CreateDevice(0 as *byte,1 if tipo == 0 else 5,0 as *byte,0,ptr(nivel),1,7,ptr(g.dev),0 as *u32,ptr(g.ctx))
+            if hr >= 0:
+                g.warp = tipo == 1
+                break
+            if tipo == 1:
+                bien3(hr,"abrir WARP")
+        d := g.dev
+        vs: array[cstr,8] = ["malla","cubos","linea","sombraMalla","sombraCaja","pantalla","copia","sombraCopia"]
+        ps: array[cstr,5] = ["opaco","transparente","resplandor","termina","primero"]
+        for i,n in vs:
+            g.vs[i] = shader3(d,n,true)
+        for i,n in ps:
+            g.ps[i] = shader3(d,n,false)
+        # Sin descarte de caras. Profundidad de solo lectura para los translucidos.
+        raster: array[u32,10] = [3,1,0,0,0,0,1,0,1,0]
+        prof: array[u32,13] = [1,0,2,0,0,1,1,1,8,1,1,1,8]
+        blend: array[u32,66]
+        for i in 0..8:
+            for j,v in [1,2,2,1,2,2,1,15]:
+                blend[2+i*8+j] = u32(v)
+        filtro: array[u32,13] = [21,3,3,3,0,1,1,0,0,0,0,0,0x7f7fffff]
+        g.estados[0] = estado3(d,22,ptr(raster) as *byte)
+        g.estados[1] = estado3(d,21,ptr(prof) as *byte)
+        g.estados[2] = estado3(d,20,ptr(blend) as *byte)
+        g.estados[3] = estado3(d,23,ptr(filtro) as *byte)
+        filtro[0] = 149
+        filtro[6] = 4
+        g.estados[4] = estado3(d,23,ptr(filtro) as *byte)
+        desc: array[u32,6] = [u32(@sizeof(Uniformes3)),0,4,0,0,0]
+        g.constantes = recurso3(d,3,ptr(desc) as *byte)
+        g.sombra = textura3(d,3072,3072,39,1)
+        return g
+
+    func cierra3(g: *Placa3):
+        (com3(g.ctx,110) as extern func(*byte))(g.ctx)
+        borra_tamano3(g)
+        borra3(g.sombra)
+        for l in g.lotes:
+            suelta3(l.recurso)
+            suelta3(l.vista)
+        for s in g.vs:
+            suelta3(s)
+        for s in g.ps:
+            suelta3(s)
+        for s in g.estados:
+            suelta3(s)
+        suelta3(g.constantes)
+        suelta3(g.ctx)
+        suelta3(g.dev)
+        free(g)
+
+
+    priv func actualiza3(c: *byte,r: *byte,caja: *byte,datos: *byte):
+        (com3(c,48) as extern func(*byte,*byte,u32,*byte,*byte,u32,u32))(c,r,0,caja,datos,0,0)
+
+    priv func sube3(g: *Placa3,i: i64,v: &listview[Dato3]):
+        if v.len == 0:
+            return
+        l := ptr(g.lotes[i])
+        paso := @sizeof(Dato3)
+        if l.capacidad < v.len:
+            suelta3(l.recurso)
+            suelta3(l.vista)
+            l.capacidad = max(v.len+v.len/4,256)
+            desc: array[u32,6] = [u32(paso*l.capacidad),0,8,0,64,u32(paso)]
+            l.recurso = recurso3(g.dev,3,ptr(desc) as *byte)
+            sr: array[u32,6] = [0,1,0,u32(l.capacidad),0,0]
+            l.vista = vista3(g.dev,7,l.recurso,ptr(sr) as *byte)
+        caja: array[u32,6] = [0,0,0,u32(paso*v.len),1,1]
+        actualiza3(g.ctx,l.recurso,ptr(caja) as *byte,ptr(v.*) as *byte)
+
+    priv func pon3(c: *byte,met: i64,slot: u32,r: *byte):
+        (com3(c,met) as extern func(*byte,u32,u32,**byte))(c,slot,1,ptr(r))
+
+    priv func programa3(c: *byte,met: i64,s: *byte):
+        (com3(c,met) as extern func(*byte,*byte,*byte,u32))(c,s,0 as *byte,0)
+
+    priv func destino3(c: *byte,w: i64,h: i64,z: *byte,a: *byte,b: *byte):
+        v: array[f32,6] = [0,0,f32(w),f32(h),0,1]
+        (com3(c,44) as extern func(*byte,u32,*f32))(c,1,ptr(v[0]))
+        t := [a,b]
+        (com3(c,33) as extern func(*byte,u32,**byte,*byte))(c,2 if b as u64 != 0 else 1 if a as u64 != 0 else 0,ptr(t[0]),z)
+
+    priv func vacia3(c: *byte,t: Textura3):
+        cero: array[f32,4]
+        (com3(c,50) as extern func(*byte,*byte,*f32))(c,t.destino,ptr(cero[0]))
+
+    priv func profundidad3(c: *byte,t: Textura3):
+        (com3(c,53) as extern func(*byte,*byte,u32,f32,u8))(c,t.destino,1,1.0,0)
+
+    priv func mezcla_gpu3(g: *Placa3,vidrio: bool):
+        c := g.ctx
+        n := 0 as *byte
+        (com3(c,35) as extern func(*byte,*byte,*byte,u32))(c,g.estados[2] if vidrio else n,n,0xffffffff)
+        (com3(c,36) as extern func(*byte,*byte,u32))(c,g.estados[1] if vidrio else n,0)
+
+    priv func dibuja3(g: *Placa3,vs: i64,lote: i64,n: i64):
+        if n > 0:
+            c := g.ctx
+            if vs != 5:
+                pon3(c,25,0,g.lotes[lote].vista)
+            programa3(c,11,g.vs[vs])
+            (com3(c,13) as extern func(*byte,u32,u32))(c,u32(n),0)
+
+    # La misma plantilla sirve para la sombra y para todas las copias del lote.
+    priv func prepara_series3(g: *Placa3,m: *Mundo3):
+        for i,v in m.series:
+            if v.len == 0:
+                continue
+            sube3(g,6+i,v)
+            if g.vertices[i] == 0:
+                base := plantilla3(i)
+                sube3(g,15+i,base.opacos)
+                g.vertices[i] = base.opacos.len
+
+    priv func pinta_series3(g: *Placa3,m: *Mundo3,sombra: bool):
+        for i,v in m.series:
+            if v.len == 0:
+                continue
+            c := g.ctx
+            pon3(c,25,0,g.lotes[6+i].vista)
+            pon3(c,25,8,g.lotes[15+i].vista)
+            programa3(c,11,g.vs[7 if sombra else 6])
+            (com3(c,21) as extern func(*byte,u32,u32,u32,u32))(c,u32(g.vertices[i]),u32(v.len/2),0,0)
+
+    func envia3(g: *Placa3,m: *Mundo3,w: i64,h: i64,s: *Copia3):
+        AcquireSRWLockExclusive(ptr(g.cerrojo))
+        defer ReleaseSRWLockExclusive(ptr(g.cerrojo))
+        c := g.ctx
+        d := g.dev
+        n := 0 as *byte
+        if w != g.w or h != g.h:
+            borra_tamano3(g)
+            g.base = textura3(d,w,h,10,4)
+            g.fondo = textura3(d,w,h,39,4)
+            g.suma = textura3(d,w,h,10,4)
+            g.densidad = textura3(d,w,h,34,4)
+            g.aura = textura3(d,(w+3)/4,(h+3)/4,10,1,true)
+            g.final_ = textura3(d,w,h,87,1)
+            g.w = w
+            g.h = h
+        if s.w != w or s.h != h:
+            suelta3(s.recurso)
+            s.* = Copia3{textura3(d,w,h,87,0).recurso,w,h}
+        v := encuadre3(m,w,h)
+        # Una capa exacta delante de la acumulacion ponderada en escenas poco densas.
+        if v.vidrio != 0 and m.cristal.len < 1024:
+            v.vidrio = 2
+            if g.capa.recurso as u64 == 0:
+                g.proximo = textura3(d,w,h,39,4)
+                g.capa = textura3(d,w,h,10,4)
+        actualiza3(c,g.constantes,n,ptr(v) as *byte)
+        prepara_series3(g,m)
+        sube3(g,0,m.opacos)
+        sube3(g,1,m.cubos)
+        sube3(g,2,m.rayas)
+        sube3(g,3,m.vidrios)
+        sube3(g,4,m.cristal)
+        sube3(g,5,m.finas)
+        (com3(c,24) as extern func(*byte,u32))(c,4)
+        (com3(c,43) as extern func(*byte,*byte))(c,g.estados[0])
+        pon3(c,7,0,g.constantes)
+        pon3(c,16,0,g.constantes)
+        pon3(c,10,0,g.estados[3])
+        pon3(c,10,1,g.estados[4])
+        if v.sombras != 0:
+            destino3(c,1536,1536,g.sombra.destino,n,n)
+            profundidad3(c,g.sombra)
+            programa3(c,9,n)
+            # Un cuadrante del atlas por lampara.
+            for j in 0..clamp(m.cuantas,1,4):
+                if j != 0:
+                    v.foco = u32(j)
+                    actualiza3(c,g.constantes,n,ptr(v) as *byte)
+                    vp: array[f32,6] = [f32(j%2)*1536,f32(j/2)*1536,1536,1536,0,1]
+                    (com3(c,44) as extern func(*byte,u32,*f32))(c,1,ptr(vp[0]))
+                dibuja3(g,3,0,m.opacos.len)
+                pinta_series3(g,m,true)
+                dibuja3(g,4,1,m.cubos.len*18)
+        destino3(c,w,h,g.fondo.destino,g.base.destino,n)
+        profundidad3(c,g.fondo)
+        vacia3(c,g.base)
+        pon3(c,8,1,g.sombra.vista)
+        programa3(c,9,g.ps[0])
+        dibuja3(g,0,0,m.opacos.len)
+        pinta_series3(g,m,false)
+        dibuja3(g,1,1,m.cubos.len*18)
+        dibuja3(g,2,2,m.rayas.len*6)
+        if v.vidrio != 0:
+            destino3(c,w,h,g.fondo.destino,g.suma.destino,g.densidad.destino)
+            vacia3(c,g.suma)
+            vacia3(c,g.densidad)
+            mezcla_gpu3(g,true)
+            programa3(c,9,g.ps[1])
+            dibuja3(g,0,3,m.vidrios.len)
+            dibuja3(g,1,4,m.cristal.len*18)
+            dibuja3(g,2,5,m.finas.len*6)
+            mezcla_gpu3(g,false)
+            if v.vidrio == 2:
+                destino3(c,w,h,n,n,n)
+                (com3(c,47) as extern func(*byte,*byte,*byte))(c,g.proximo.recurso,g.fondo.recurso)
+                destino3(c,w,h,g.proximo.destino,g.capa.destino,n)
+                vacia3(c,g.capa)
+                programa3(c,9,g.ps[4])
+                dibuja3(g,0,3,m.vidrios.len)
+                dibuja3(g,1,4,m.cristal.len*18)
+                dibuja3(g,2,5,m.finas.len*6)
+        destino3(c,(w+3)/4,(h+3)/4,n,g.aura.destino,n)
+        pon3(c,8,2,g.base.vista)
+        pon3(c,8,4,g.suma.vista)
+        pon3(c,8,5,g.densidad.vista)
+        programa3(c,9,g.ps[2])
+        dibuja3(g,5,0,3)
+        destino3(c,w,h,n,g.final_.destino,n)
+        (com3(c,54) as extern func(*byte,*byte))(c,g.aura.vista)
+        pon3(c,8,3,g.fondo.vista)
+        pon3(c,8,6,g.aura.vista)
+        pon3(c,8,7,g.capa.vista)
+        programa3(c,9,g.ps[3])
+        dibuja3(g,5,0,3)
+        (com3(c,47) as extern func(*byte,*byte,*byte))(c,s.recurso,g.final_.recurso)
+        (com3(c,110) as extern func(*byte))(c)
+
+    priv type Lectura3:
+        datos: *byte
+        paso: u32
+        total: u32
+
+    # Devuelve BGRA premultiplicado (u32 AARRGGBB). La copia puede reutilizarse despues.
+    func recibe3(g: *Placa3,s: *Copia3,destino: *&list[u32]):
+        c := g.ctx
+        l := Lectura3{}
+        if destino.len > s.w*s.h:
+            clear(destino.*)
+        reserve(destino.*,s.w*s.h)
+        while destino.len < s.w*s.h:
+            append(destino.*,0)
+        AcquireSRWLockExclusive(ptr(g.cerrojo))
+        hr := (com3(c,14) as extern func(*byte,*byte,u32,u32,u32,*Lectura3) -> i32)(c,s.recurso,0,1,0,ptr(l))
+        ReleaseSRWLockExclusive(ptr(g.cerrojo))
+        bien3(hr,"leer imagen")
+        for j in 0..s.h:
+            _ = memcpy(ptr(destino[j*s.w]) as *byte,l.datos+j*i64(l.paso),s.w*4)
+        AcquireSRWLockExclusive(ptr(g.cerrojo))
+        (com3(c,15) as extern func(*byte,*byte,u32))(c,s.recurso,0)
+        ReleaseSRWLockExclusive(ptr(g.cerrojo))
+
+    func libera3(s: *Copia3):
+        suelta3(s.recurso)
+        s.* = Copia3{}
+
+
+where not @windows():
+    priv func lote_w3(v: &listview[Dato3]) -> Envio3:
+        if v.len == 0:
+            return Envio3{}
+        return Envio3{ptr(v.*) as *byte,v.len}
+
+    func envia3(g: *Placa3,m: *Mundo3,w: i64,h: i64,s: *Copia3):
+        v := encuadre3(m,w,h)
+        if v.vidrio != 0 and m.cristal.len < 1024:
+            v.vidrio = 2
+        lotes: array[Envio3,24]
+        lotes[0] = lote_w3(m.opacos)
+        lotes[1] = lote_w3(m.cubos)
+        lotes[2] = lote_w3(m.rayas)
+        lotes[3] = lote_w3(m.vidrios)
+        lotes[4] = lote_w3(m.cristal)
+        lotes[5] = lote_w3(m.finas)
+        for i,l in m.series:
+            if l.len > 0:
+                lotes[6+i] = lote_w3(l)
+                lotes[15+i] = lote_w3(plantilla3(i).opacos)
+        with lock(g.cerrojo):
+            for i in 0..clamp(m.cuantas,1,4):
+                v.foco = u32(i)
+                camara_w3(g,i,ptr(v) as *byte,@sizeof(Uniformes3))
+            envia_w3(g,lotes[:],w,h,s,clamp(m.cuantas,1,4),v.vidrio,v.sombras)
+
+func imagen3(g: *Placa3,m: *Mundo3,w: i64,h: i64,s: *Copia3,destino: *&list[u32]):
+    envia3(g,m,w,h,s)
+    recibe3(g,s,destino)
+
+
+# Los rotulos se agregan a la imagen ya recibida: tam en pixeles de 1080p.
+func texto3(m: *Mundo3,p: P3,texto: &strview,fuente: Font,tam: f32,s: *Copia3,pix: &listslice[u32]):
+    x,y,tapado := proyecta3(m,p,s.w,s.h)
+    if tapado:
+        return
+    escala := scale_for(fuente,tam*f32(s.h)/1080.0)
+    for c in texto:
+        x -= avance(fuente,glyph_of(fuente,first_code(c) ifnull 32))*escala*0.5
+    mascara: &list[u8] = heap([])
+    defer free(mascara)
+    for c in texto:
+        clear(mascara)
+        g := render_glyph(fuente,glyph_of(fuente,first_code(c) ifnull 32),escala,ptr(mascara))
+        for j in 0..i64(g.height):
+            for i in 0..i64(g.width):
+                u := i64(round(x))+i64(g.left)+i
+                v := i64(round(y))-i64(g.top)+j
+                if u >= 0 and v >= 0 and u < s.w and v < s.h:
+                    k := v*s.w+u
+                    a := u32(f32(mascara[j*i64(g.width)+i])*clamp(m.aspecto.alfa,0.0,1.0)+0.5)
+                    b := pix[k]
+                    rgb := mezcla(b,m.aspecto.color,a+a/128)
+                    pix[k] = (rgb and 0xffffff) or ((a+(b >> 24)*(255-a)/255) << 24)
+        x += g.advance
+
+priv func rgb_obj3(t: &listview[&strview],i: i64) -> u32:
+    c: u32 = 255
+    for k in i..i+3:
+        c = (c << 8) or byte_de(parse_float(t[k]) ifnull 0.0)
+    return c
+
+priv func materiales3(ruta: &strview,mapa: *&map[&strview,u32]):
+    datos := read_file(ruta)
+    if datos is FsError:
+        return
+    defer free(datos)
+    nombre := ""
+    for l in split(view(datos),"\n"):
+        t := words(l)
+        if t.len >= 2 and t[0] == "newmtl":
+            nombre = t[1]
+        if t.len >= 4 and t[0] == "Kd":
+            mapa[(" "+nombre)[1:]] = rgb_obj3(t,1)
+
+# OBJ con v x y z [r g b], vn, f v/vt/vn, indices negativos y Kd de la biblioteca MTL.
+func modelo3(m: *Mundo3,archivo: &strview) -> bool:
+    with scratch():
+        datos := read_file(archivo)
+        if datos is FsError:
+            return false
+        defer free(datos)
+        dir := max(find_last(archivo,"/") ifnull -1,find_last(archivo,"\\") ifnull -1)+1
+        materiales: &map[&strview,u32] = heap({})
+        defer free(materiales)
+        puntos: &list[P3] = heap([])
+        normales: &list[P3] = heap([])
+        tintas: &list[u32] = heap([])
+        cara: &list[Dato3] = heap([])
+        defer free(puntos)
+        defer free(normales)
+        defer free(tintas)
+        defer free(cara)
+        color := m.aspecto.color
+        hay := false
+        for l in split(view(datos),"\n"):
+            t := words(l[:find(l,"#") ifnull l.len])
+            if t.len < 2:
+                continue
+            if t[0] == "mtllib":
+                materiales3(archivo[:dir]+t[1],ptr(materiales))
+            elif t[0] == "usemtl":
+                color = materiales[t[1]] ifnull m.aspecto.color
+            elif (t[0] == "v" or t[0] == "vn") and t.len >= 4:
+                p := P3{f32(parse_float(t[1]) ifnull return false),f32(parse_float(t[2]) ifnull return false),f32(parse_float(t[3]) ifnull return false)}
+                if t[0] == "vn":
+                    append(normales,p)
+                else:
+                    append(puntos,p)
+                    append(tintas,rgb_obj3(t,4) if t.len >= 7 else 0)
+            elif t[0] == "f" and t.len >= 4:
+                clear(cara)
+                for palabra in t[1:]:
+                    partes := split(palabra,"/")
+                    i := parse_int(partes[0]) ifnull return false
+                    i = i-1 if i >= 0 else puntos.len+i
+                    if i < 0 or i >= puntos.len:
+                        return false
+                    n := P3{}
+                    if partes.len >= 3 and partes[2].len > 0:
+                        j := parse_int(partes[2]) ifnull return false
+                        j = j-1 if j >= 0 else normales.len+j
+                        if j < 0 or j >= normales.len:
+                            return false
+                        n = normales[j]
+                    if m.revisa:
+                        incluye3(m,transforma3(m.matriz,puntos[i]))
+                    else:
+                        append(cara,dato3(m,puntos[i],n,tintas[i] if tintas[i] != 0 else color))
+                if m.revisa:
+                    hay = true
+                    continue
+                normal := normal3(cruz3(menos3(cara[1].p,cara[0].p),menos3(cara[2].p,cara[0].p)))
+                for k in 0..cara.len:
+                    if dot3(cara[k].n,cara[k].n) == 0.0:
+                        cara[k].n = normal
+                    if m.aspecto.alambre:
+                        raya3(m,cara[k].p,cara[(k+1)%cara.len].p,m.aspecto.ancho,0)
+                    elif k >= 2:
+                        cara3(m,cara[0],cara[k-1],cara[k])
+                hay = true
+        return hay
+
+func mundo3_arena(a: *Arena) -> *Mundo3:
+    m := arena(a,Mundo3{muestras=arena(a,[]),estable=true,opacos=arena(a,[]),vidrios=arena(a,[]),cubos=arena(a,[]),cristal=arena(a,[]),rayas=arena(a,[]),finas=arena(a,[]),
+        series=[arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[]), arena(a,[])]})
+    return m
+
+func limites3(m: *Mundo3,lo: P3,hi: P3,w: i64,h: i64) -> Caja:
+    v := encuadre3(m,w,h)
+    b := Caja{}
+    for i in 0..8:
+        p := P3{lo.x if (i and 1)==0 else hi.x,lo.y if (i and 2)==0 else hi.y,lo.z if (i and 4)==0 else hi.z}
+        d := menos3(p,v.ojo)
+        z := max(v.cerca,v.lejos+(dot3(d,v.frente)-v.lejos)*v.perspectiva)
+        x := clamp((1.0+dot3(d,v.derecha)*v.fx/z)*0.5*v.w,0.0,v.w)
+        y := clamp((1.0-dot3(d,v.arriba)*v.fy/z)*0.5*v.h,0.0,v.h)
+        b.x0 = min(b.x0,i64(floor(x)))
+        b.y0 = min(b.y0,i64(floor(y)))
+        b.x1 = max(b.x1,i64(ceil(x)))
+        b.y1 = max(b.y1,i64(ceil(y)))
+    return b
+
+type Corte3:
+    eje: i64
+    valor: f32
+    color: u32
+
+priv func distancia_corte3(c: Corte3,p: P3) -> f32:
+    return c.valor-p.y if c.eje == 2 else (p.x if c.eje == 1 else p.z)-c.valor
+
+# Recorta los triangulos en el mundo. Conserva los segmentos para cerrar el corte.
+func seccion3(m: *Mundo3,inicio: i64,vidrio: bool):
+    c := m.corte
+    v := ptr(m.vidrios) if vidrio else ptr(m.opacos)
+    if c.eje == 0 or v.len <= inicio:
+        return
+    originales := heap(v[inicio:])
+    defer free(originales)
+    while v.len > inicio:
+        _ = pop(v.*)
+    bordes: &list[P3] = heap([])
+    defer free(bordes)
+    for i in 0..originales.len/3:
+        pol: array[Dato3,4]
+        n := 0
+        for j in 0..3:
+            a := originales[i*3+j]
+            b := originales[i*3+(j+1)%3]
+            x := distancia_corte3(c,a.p)
+            y := distancia_corte3(c,b.p)
+            if x <= 0:
+                pol[n] = a
+                n += 1
+            if (x > 0) != (y > 0):
+                t := x/(x-y)
+                a.p = mas3(a.p,por3(menos3(b.p,a.p),t))
+                a.n = normal3(mas3(a.n,por3(menos3(b.n,a.n),t)))
+                a.color = mezcla3(a.color,b.color,t)
+                pol[n] = a
+                n += 1
+                append(bordes,a.p)
+        for j in 2..n:
+            cara3(m,pol[0],pol[j-1],pol[j])
+    if bordes.len < 6:
+        return
+    # Barrido por franjas. Los pares de cruces preservan huecos y componentes
+    # separados (por ejemplo el corte de un toro).
+    normal := P3{1,0,0} if c.eje == 1 else P3{0,-1,0} if c.eje == 2 else P3{0,0,1}
+    u := P3{0,1,0} if c.eje == 1 else P3{1,0,0}
+    eje := cruz3(normal,u)
+    alturas: &list[f32] = heap([])
+    lados: &list[Lado] = heap([])
+    activos: &list[Lado] = heap([])
+    pares: &list[Punto] = heap([])
+    defer free(alturas)
+    defer free(lados)
+    defer free(activos)
+    defer free(pares)
+    for j in 0..bordes.len/2:
+        a := bordes[2*j]
+        b := bordes[2*j+1]
+        p := Punto{dot3(a,u),dot3(a,eje)}
+        r := Punto{dot3(b,u),dot3(b,eje)}
+        if p.y != r.y:
+            append(alturas,p.y)
+            append(alturas,r.y)
+            append(lados,Lado{p,r} if p.y < r.y else Lado{r,p})
+    sort(alturas)
+    sort(lados,orden_lado3)
+    primero := 0
+    base := por3(normal,-c.valor if c.eje == 2 else c.valor)
+    for j in 1..alturas.len:
+        y := alturas[j-1]
+        fin := alturas[j]
+        if fin == y:
+            continue
+        while primero < lados.len and lados[primero].a.y <= y:
+            append(activos,lados[primero])
+            primero += 1
+        clear(pares)
+        k := 0
+        while k < activos.len:
+            l := activos[k]
+            if l.b.y <= y:
+                activos[k] = activos[activos.len-1]
+                _ = pop(activos)
+                continue
+            pendiente := (l.b.x-l.a.x)/(l.b.y-l.a.y)
+            append(pares,Punto{l.a.x+pendiente*(y-l.a.y),l.a.x+pendiente*(fin-l.a.y)})
+            k += 1
+        sort(pares,orden_par3)
+        for i in 0..pares.len/2:
+            iz := pares[2*i]
+            der := pares[2*i+1]
+            pol: array[Dato3,4]
+            for t,p in [Punto{iz.x,y},Punto{der.x,y},Punto{der.y,fin},Punto{iz.y,fin}]:
+                punto := mas3(base,mas3(por3(u,p.x),por3(eje,p.y)))
+                pol[t] = Dato3{p=punto,n=normal,color=c.color,alfa=m.aspecto.alfa,pulido=0.15}
+            cara3(m,pol[0],pol[1],pol[2])
+            cara3(m,pol[0],pol[2],pol[3])
+
+priv func orden_lado3(a: Lado,b: Lado) -> bool:
+    return a.a.y < b.a.y
+
+priv func orden_par3(a: Punto,b: Punto) -> bool:
+    return a.x+a.y < b.x+b.y

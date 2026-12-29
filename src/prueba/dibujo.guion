@@ -1,0 +1,20 @@
+# vuelta
+El planeta recorre su órbita. De cerca vemos que la luna también gira, pero alrededor del planeta.
+    @ dibujo s = orbita avance 0 giro 0 nombre "El viaje" tono verde valores 3 5 7
+        mientras s.avance -> 320 durante 6 lineal
+        mientras s -> giro 720 tono azul valores 2 4 6 durante 6
+        señala s.planeta
+        marca s.planeta violeta, s.nombre -> "" durante 0.3
+        acerca s.planeta durante 0.7
+        sigue s.planeta
+        espera 1
+        aleja durante 0.6
+        atenua s.planeta
+        aviva s.planeta
+        borra s
+        s.nombre -> "Una vuelta" durante 0.5
+
+# ritmo
+Ahora el péndulo va y viene mientras las barras cambian de tamaño.
+    @ dibujo fondo = particulas pantalla, dibujo p = pendulo izquierda, dibujo t = tabla_animada derecha
+        t -> valores 17 21 27 35 tono naranja durante 2 lineal

@@ -1,0 +1,783 @@
+# Adaptador de las sendas al lenguaje. SinPy distingue un argumento omitido
+# de None (por ejemplo color=None deja un contorno sin relleno).
+use math
+use fs
+use image
+use json
+use os
+
+priv ASPECTOS2 = " color borde ancho alfa radio raya trazo brillo sombra punta relleno union"
+priv CAMPOS2 = 12
+
+func nativas2_py(p: *ProgramaPy):
+    n := nada_py()
+    z := numero_py(0)
+    nativa_py(p,"lee_json archivo",lee2_py)
+    nativa_py(p,"hsl h s l",pigmento2_py)
+    nativa_py(p,"degrade a b angulo",pigmento2_py,false,n,z)
+    nativa_py(p,"radial a b",pigmento2_py,false,n)
+    nativa_py(p,"opacidad alfa",capa2_py,true)
+    nativa_py(p,"mueve x y",transforma2_py,true,n)
+    nativa_py(p,"gira grados x y",transforma2_py,true,z,z)
+    nativa_py(p,"escala kx ky",transforma2_py,true,n)
+    nativa_py(p,"difumina r",capa2_py,true)
+    nativa_py(p,"recorta forma y w h radio",capa2_py,true,n,n,n,z)
+    nativa_py(p,"mide s tam fuente",medida2_py,false,numero_py(36),texto_py(p.mem,"sans"))
+    nativa_py(p,"mide_texto s tam fuente",medida2_py,false,numero_py(36),texto_py(p.mem,"sans"))
+    nativa_py(p,"forma_texto s tam fuente",descriptor2_py,false,numero_py(36),texto_py(p.mem,"sans"))
+    for firma in ["rect x y w h","circulo x y r","elipse x y rx ry","linea x0 y0 x1 y1","flecha x0 y0 x1 y1","arco x y r desde hasta","sector x y r desde hasta","poligono puntos","camino puntos cerrado suave","svg path x y escala","curva f a b pasos","puntos lista r","segmentos lista","texto x y s tam alinea fuente","texto_en camino s tam alinea fuente","formula x y s tam","imagen x y w h archivo","mapa x y w h matriz colores minimo maximo hasta suave numeros decimales","morfa forma_a forma_b t"]:
+        nativa_py(p,firma+ASPECTOS2,figura2_py)
+        # La lista de valores por defecto es parte de la función nativa.
+        # Se completan acá para poder expandir (x,y) sin ignorar palabras clave.
+        v := p.valores[find(p.nombres,words(firma)[0]) ifnull 0]
+        for i in 1..words(firma+ASPECTOS2).len:
+            append(v.obj.v,ValorPy{})
+
+priv func valor_json2(m: *Maquina, v: Value) -> ValorPy:
+    if not reserva_py(m,1):
+        return nada_py()
+    switch kind(v):
+    case Text:
+        s: &strview = v ifnull ""
+        return texto_py(m.mem,s)
+    case Boolean:
+        b: bool = v iferror false
+        return ValorPy{BoolPy,1.0 if b else 0.0}
+    case Number:
+        x: f64 = v iferror 0.0
+        return numero_py(x)
+    case Array:
+        a := lista_py(m.mem,m.prepara)
+        for u in v:
+            append(a.obj.v,valor_json2(m,u))
+        return a
+    case Object:
+        a := lista_py(m.mem,m.prepara,DicPy)
+        for par in entries(v):
+            append(a.obj.claves,texto_py(m.mem,par.key))
+            append(a.obj.v,valor_json2(m,par.value))
+        return a
+    case:
+        return nada_py()
+
+priv func lee2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool) -> ValorPy:
+    ruta := ruta_py(m,cadena_py(m,a[0]))
+    datos := read_file(ruta)
+    if datos is FsError:
+        return falla_py(m,"no pude leer "+ruta)
+    defer free(datos)
+    doc := parse_json(sin_bom(view(datos)))
+    if doc is NotJson:
+        return falla_py(m,"JSON inválido en "+ruta+" en la línea "+doc.line)
+    defer free(ptr(doc))
+    return valor_json2(m,Value(doc))
+
+priv func opc2(m: *Maquina,v: ValorPy,defecto: f32 = 0) -> f32:
+    return defecto if v.tipo == SinPy or v.tipo == NadaPy else dato_py(m,v)
+
+priv func descriptor2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool) -> ValorPy:
+    v := lista_py(m.mem,true,TuplaPy)
+    v.obj.s = nombre
+    for x in a:
+        append(v.obj.v,x)
+    return v
+
+priv func pigmento2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool) -> ValorPy:
+    if nombre != "hsl":
+        return descriptor2_py(m,nombre,a,false)
+    h := real_py(m,a[0])/360
+    s := real_py(m,a[1])
+    l := real_py(m,a[2])
+    sat := clamp(s/100 if s > 1 else s,0.0,1.0)
+    luz := clamp(l/100 if l > 1 else l,0.0,1.0)
+    c: u32 = 255
+    for k in [0,8,4]:
+        u := f64(k)+h*12
+        t := u-12*floor(u/12)
+        c = (c<<8) or byte_de(luz-sat*min(luz,1-luz)*clamp(min(t-3,9-t),-1.0,1.0))
+    return ValorPy{ColorPy,f64(c)}
+
+priv func pintura2_py(m: *Maquina,v: ValorPy,defecto: u32) -> Pintura2:
+    if v.tipo == SinPy:
+        return Pintura2{color=defecto}
+    if not es_lista_py(v):
+        if v.tipo == CadPy and v.obj.s == "transparente":
+            return Pintura2{color=0}
+        return Pintura2{color=color_py(m,v)}
+    colores: &list[u32] = arena(m.mem,[])
+    angular: f32 = 0
+    r := v.obj.s == "radial"
+    if r or v.obj.s == "degrade":
+        a := v.obj.v
+        if es_lista_py(a[0]):
+            for c in a[0].obj.v:
+                append(colores,color_py(m,c))
+            if not r:
+                angular = opc2(m,a[1],opc2(m,a[2]))
+        else:
+            append(colores,color_py(m,a[0]))
+            append(colores,color_py(m,a[1]))
+            if not r:
+                angular = opc2(m,a[2])
+    else:
+        for c in v.obj.v:
+            append(colores,color_py(m,c))
+    if colores.len < 2:
+        _ = falla_py(m,"un degradado necesita al menos dos colores")
+    return Pintura2{colores=colores,grados=angular,radial=r,local=true}
+
+priv func estilo2_py(m: *Maquina,d: *CuadroPy,b: &listview[ValorPy],linea: bool,flecha: bool) -> Estilo2:
+    color := pintura2_py(m,b[0],TINTA)
+    borde := pintura2_py(m,b[1],0)
+    nada := Pintura2{color=0}
+    e := Estilo2{radio=opc2(m,b[4]),fondo=color,borde=borde,ancho=opc2(m,b[2],3),alfa=d.alfa*opc2(m,b[3],1),raya=opc2(m,b[5]),trazo=opc2(m,b[6],1),brillo=opc2(m,b[7]),sombra=opc2(m,b[8]),flecha=flecha}
+    if linea or b[0].tipo == SinPy and b[1].tipo != SinPy:
+        e.fondo = nada
+        if b[1].tipo == SinPy:
+            e.borde = color
+    if b[10].tipo == BoolPy or b[10].tipo == NadaPy:
+        if b[10].tipo == NadaPy or b[10].n == 0:
+            e.fondo = nada
+            if b[1].tipo == SinPy:
+                e.borde = color
+        else:
+            e.fondo = color
+    elif b[10].tipo != SinPy:
+        e.fondo = pintura2_py(m,b[10],0)
+    if b[9].tipo == CadPy:
+        s := b[9].obj.s
+        e.flecha = s == "flecha"
+        e.punta = 0 if s == "recta" or s == "plana" else 3 if s == "cuadrada" else 1
+    elif b[9].tipo != SinPy:
+        e.flecha = opc2(m,b[9]) != 0
+    if b[11].tipo == CadPy:
+        e.union = 0 if b[11].obj.s == "recta" or b[11].obj.s == "inglete" else 2 if b[11].obj.s == "bisel" else 1
+    if e.ancho < 0 or e.ancho > 10000 or e.brillo < 0 or e.sombra < 0:
+        _ = falla_py(m,"usá ancho entre 0 y 10000, brillo y sombra no negativos")
+    return e
+
+
+priv func asegura2(m: *Maquina,d: *CuadroPy):
+    p := d.pluma
+    if not d.revisa or p.revisa:
+        return
+    # La revisión recorre exactamente los mismos contornos, sin rasterizar.
+    p.revisa = true
+    p.pila = arena(m.mem,[])
+    p.pares = arena(m.mem,{})
+    p.letras = arena(m.mem,[])
+    q := p.pintor
+    q.lienzo = arena(m.mem,Lienzo{w=1920,h=1080,base=arena(m.mem,[]),obra=arena(m.mem,[]),nv12=arena(m.mem,[]),acum=arena(m.mem,[]),desde=arena(m.mem,[]),hasta=arena(m.mem,[]),puntos=arena(m.mem,[]),contornos=arena(m.mem,[]),lados=arena(m.mem,[])})
+    q.bordes = arena(m.mem,[])
+    q.largos = arena(m.mem,[])
+    q.donde = arena(m.mem,[])
+
+priv func fuente2_py(m: *Maquina,v: ValorPy) -> i64:
+    s := cadena_py(m,v) if v.tipo != SinPy else "sans"
+    if s != "mono" and s != "negrita" and s != "sans":
+        _ = falla_py(m,"fuente debe ser 'sans', 'mono' o 'negrita'")
+    return 1 if s == "mono" else 2 if s == "negrita" else 0
+
+priv func medida2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool) -> ValorPy:
+    if m.prepara:
+        return falla_py(m,"medí el texto dentro de dibuja")
+    d := m.datos as *CuadroPy
+    f := fuente2_py(m,a[2])
+    if f >= d.escena.fuentes.len:
+        return falla_py(m,"faltan las fuentes de la escena")
+    return numero_py(f64(mide2(d.escena,cadena_py(m,a[0]),dato_py(m,a[1]),f)))
+
+priv func punto2_py(m: *Maquina,v: ValorPy) -> Punto:
+    if not es_lista_py(v) or v.obj.v.len != 2:
+        _ = falla_py(m,"se esperaba un punto (x, y)")
+        return Punto{}
+    return Punto{dato_py(m,v.obj.v[0]),dato_py(m,v.obj.v[1])}
+
+priv func senda2_py(m: *Maquina,mat: Afin2) -> *Senda:
+    return arena(m.mem,Senda{pts=arena(m.mem,[]),partes=arena(m.mem,[]),m=mat})
+
+priv func forma2_py(m: *Maquina,d: *CuadroPy,s: *Senda,v: ValorPy,cerrado: bool,suave: bool,nivel: i64 = 0):
+    if nivel > 16 or not reserva_py(m,1):
+        _ = falla_py(m,"demasiados contornos anidados")
+        return
+    if v.tipo == CadPy:
+        if not svg2(s,v.obj.s):
+            _ = falla_py(m,"camino SVG inválido, empezá con M x y")
+        return
+    if not es_lista_py(v) or v.obj.v.len == 0:
+        _ = falla_py(m,"la forma debe ser una lista de puntos o un camino SVG")
+        return
+    a := v.obj.v
+    if v.obj.s == "forma_texto":
+        f := fuente2_py(m,a[2])
+        if f >= d.escena.fuentes.len:
+            _ = falla_py(m,"faltan las fuentes")
+            return
+        _ = texto2(d.pluma,d.escena,0,0,cadena_py(m,a[0]),dato_py(m,a[1]),f,0.5,Estilo2{},null,s)
+    elif v.obj.s == "morfa":
+        x := senda2_py(m,s.m)
+        y := senda2_py(m,s.m)
+        forma2_py(m,d,x,a[0],cerrado,suave,nivel+1)
+        forma2_py(m,d,y,a[1],cerrado,suave,nivel+1)
+        if m.error == "":
+            morfa2(s,x,y,clamp(dato_py(m,a[2]),0.0,1.0))
+    elif a[0].tipo == CadPy and a[0].obj.s == "circulo" and a.len == 4:
+        r := dato_py(m,a[3])
+        arco2(s,dato_py(m,a[1]),dato_py(m,a[2]),r,r)
+    elif a[0].tipo == CadPy and a[0].obj.s == "rect" and a.len == 5:
+        rect2(s,dato_py(m,a[1]),dato_py(m,a[2]),dato_py(m,a[3]),dato_py(m,a[4]))
+    elif a[0].tipo == CadPy or es_lista_py(a[0]) and a[0].obj.v.len > 0 and es_lista_py(a[0].obj.v[0]):
+        for sub in a:
+            forma2_py(m,d,s,sub,cerrado,suave,nivel+1)
+            if m.error != "":
+                return
+    else:
+        if not reserva_py(m,a.len):
+            return
+        puntos: &list[Punto] = arena(m.mem,[])
+        reserve(puntos,a.len)
+        for q in a:
+            append(puntos,punto2_py(m,q))
+            if m.error != "":
+                return
+        camino2(s,puntos,cerrado,suave)
+
+priv func transforma2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool) -> ValorPy:
+    if m.prepara:
+        return falla_py(m,"usá with "+nombre+" dentro de dibuja")
+    d := m.datos as *CuadroPy
+    asegura2(m,d)
+    p := d.pluma
+    if sale:
+        _ = restaura2(p)
+        return nada_py()
+    i := 1 if nombre == "gira" else 0
+    q := Punto{}
+    if es_lista_py(a[i]):
+        q = punto2_py(m,a[i])
+    else:
+        q.x = dato_py(m,a[i])
+        q.y = q.x if nombre == "escala" and a[1].tipo == NadaPy else dato_py(m,a[i+1])
+    giro := dato_py(m,a[0]) if nombre == "gira" else 0.0
+    if m.error == "":
+        guarda2(p)
+        if nombre == "mueve":
+            mueve2(p,q.x,q.y)
+        elif nombre == "escala":
+            escala2(p,q.x,q.y)
+        else:
+            gira2(p,giro,q.x,q.y)
+    return nada_py()
+
+priv func capa2_py(m: *Maquina,nombre: &strview,a: &listview[ValorPy],sale: bool) -> ValorPy:
+    if m.prepara:
+        return falla_py(m,"usá with "+nombre+" dentro de dibuja")
+    d := m.datos as *CuadroPy
+    p := d.pluma
+    vuelca3_py(m)
+    asegura2(m,d)
+    if sale:
+        _ = restaura2(p)
+        return nada_py()
+    if nombre == "recorta":
+        s := inicia2(p)
+        if a[0].tipo == CadPy and a[0].obj.s == "circulo":
+            r := dato_py(m,a[3])
+            arco2(s,dato_py(m,a[1]),dato_py(m,a[2]),r,r)
+        elif a[0].tipo == CadPy and a[0].obj.s == "rect":
+            rect2(s,dato_py(m,a[1]),dato_py(m,a[2]),dato_py(m,a[3]),dato_py(m,a[4]))
+        elif a[1].tipo == NadaPy:
+            forma2_py(m,d,s,a[0],true,false)
+        else:
+            centro := es_lista_py(a[0])
+            q := punto2_py(m,a[0]) if centro else Punto{dato_py(m,a[0]),dato_py(m,a[1])}
+            i := 1 if centro else 2
+            ancho := dato_py(m,a[i])
+            if a[i+1].tipo == NadaPy:
+                arco2(s,q.x,q.y,ancho,ancho)
+            else:
+                rect2(s,q.x,q.y,ancho,dato_py(m,a[i+1]),opc2(m,a[4]))
+        if m.error == "":
+            _ = recorta2(p,s)
+    else:
+        x := dato_py(m,a[0])
+        if x < 0 or nombre == "opacidad" and x > 1:
+            return falla_py(m,"usá opacidad de 0 a 1 y radio no negativo")
+        if m.error == "":
+            if nombre == "opacidad":
+                guarda2(p,x)
+            else:
+                guarda2(p,1,x)
+    return nada_py()
+
+
+priv func mapa2_py(m: *Maquina,d: *CuadroPy,a: &listview[ValorPy],e: Estilo2) -> Caja:
+    matriz := a[4]
+    if not es_lista_py(matriz) or matriz.obj.v.len == 0:
+        _ = falla_py(m,"mapa necesita una matriz de números")
+        return Caja{}
+    datos: &list[f32] = arena(m.mem,[])
+    colores: &list[u32] = arena(m.mem,[])
+    if es_lista_py(a[5]):
+        for v in a[5].obj.v:
+            append(colores,color_py(m,v))
+    elif a[5].tipo != SinPy and a[5].tipo != NadaPy:
+        _ = falla_py(m,"colores debe ser una lista")
+        return Caja{}
+    if colores.len == 0:
+        for c in e.fondo.colores:
+            append(colores,c)
+    nx := 0
+    for i,fila in matriz.obj.v:
+        if not es_lista_py(fila) or fila.obj.v.len == 0 or i > 0 and fila.obj.v.len != nx:
+            _ = falla_py(m,"las filas de mapa deben tener el mismo largo")
+            return Caja{}
+        nx = fila.obj.v.len
+        if i == 0:
+            if not reserva_py(m,nx*matriz.obj.v.len):
+                return Caja{}
+            reserve(datos,nx*matriz.obj.v.len)
+        for v in fila.obj.v:
+            append(datos,dato_py(m,v))
+    z := Mapa2{datos=datos,nx=nx,ny=matriz.obj.v.len,colores=colores,minimo=opc2(m,a[6]),maximo=opc2(m,a[7],1),hasta=opc2(m,a[8],f32(nx))*clamp(e.trazo,0.0,1.0),suave=opc2(m,a[9]) != 0}
+    if opc2(m,a[10]) != 0 or a[11].tipo != SinPy:
+        z.decimales = i32(clamp(opc2(m,a[11]),0.0,8.0))
+    if m.error != "":
+        return Caja{}
+    return mapa2(d.pluma,dato_py(m,a[0]),dato_py(m,a[1]),dato_py(m,a[2]),dato_py(m,a[3]),z,d.escena,e.alfa,e)
+
+priv func rotulo2_py(m: *Maquina,d: *CuadroPy,nombre: &strview,a: &listview[ValorPy],e: Estilo2) -> Caja:
+    p := d.pluma
+    ruta: *Senda? = null
+    x: f32 = 0
+    y: f32 = 0
+    i := 2
+    if nombre == "texto_en":
+        s := senda2_py(m,p.m)
+        forma2_py(m,d,s,a[0],false,false)
+        ruta = s
+        i = 1
+    else:
+        x = dato_py(m,a[0])
+        y = dato_py(m,a[1])
+    texto := cadena_py(m,a[i])
+    tam := opc2(m,a[i+1],36)
+    if tam <= 0 or tam > 4096:
+        _ = falla_py(m,"usá tam positivo de hasta 4096 píxeles")
+        return Caja{}
+    c := Caja{}
+    if nombre == "formula":
+        c = tex2_py(m,d,x,y,texto,tam,e)
+    else:
+        f := fuente2_py(m,a[i+3])
+        al := a[i+2]
+        alineacion: f32 = 0.5
+        if al.tipo == CadPy:
+            if al.obj.s == "izquierda":
+                alineacion = 0
+            elif al.obj.s == "derecha":
+                alineacion = 1
+            elif al.obj.s != "centro":
+                _ = falla_py(m,"alinea admite 'izquierda', 'centro' o 'derecha'")
+        elif al.tipo != SinPy:
+            alineacion = dato_py(m,al)
+        if f >= d.escena.fuentes.len:
+            _ = falla_py(m,"faltan las fuentes de la escena")
+        if m.error == "":
+            c = texto2(p,d.escena,x,y,texto,tam,f,alineacion,e,ruta)
+    alto := tam*p.pintor.k*hypot(p.m.c,p.m.d)/max(p.unidad,1e-8)
+    if not vacia(c):
+        append(d.salida.textos,TextoPy{texto,alcance2(p,c),alto,m.archivo,m.linea})
+    return c
+
+priv func lote2_py(m: *Maquina,d: *CuadroPy,nombre: &strview,a: &listview[ValorPy],e: Estilo2) -> Caja:
+    if not es_lista_py(a[0]):
+        _ = falla_py(m,"usá una lista de puntos o segmentos")
+        return Caja{}
+    v := a[0].obj.v
+    if not reserva_py(m,v.len):
+        return Caja{}
+    if nombre == "puntos":
+        pts: &list[Punto] = arena(m.mem,[])
+        for u in v:
+            append(pts,punto2_py(m,u))
+        return puntos2(d.pluma,pts,opc2(m,a[1],3*d.pluma.pintor.k/max(d.pluma.unidad,1e-8)),e)
+    lados: &list[Lado] = arena(m.mem,[])
+    for u in v:
+        if not es_lista_py(u) or u.obj.v.len != 2 and u.obj.v.len != 4:
+            _ = falla_py(m,"cada segmento lleva dos puntos o cuatro números")
+            return Caja{}
+        w := u.obj.v
+        if w.len == 2:
+            append(lados,Lado{punto2_py(m,w[0]),punto2_py(m,w[1])})
+        else:
+            append(lados,Lado{Punto{dato_py(m,w[0]),dato_py(m,w[1])},Punto{dato_py(m,w[2]),dato_py(m,w[3])}})
+    return segmentos2(d.pluma,lados,e)
+
+priv func geometria2_py(m: *Maquina,d: *CuadroPy,nombre: &strview,a: &listview[ValorPy],e: Estilo2,radio: f32) -> Caja:
+    p := d.pluma
+    s := inicia2(p)
+    if nombre == "poligono" or nombre == "camino":
+        if nombre == "poligono" and es_lista_py(a[0]) and a[0].obj.s == "":
+            puntos := a[0].obj.v
+            if puntos.len < 3 and puntos.len > 0 and es_lista_py(puntos[0]) and puntos[0].obj.v.len == 2:
+                _ = falla_py(m,"poligono necesita al menos tres puntos")
+        forma2_py(m,d,s,a[0],nombre == "poligono" or opc2(m,a[1]) != 0,nombre == "camino" and opc2(m,a[2]) != 0)
+    elif nombre == "morfa":
+        forma2_py(m,d,s,descriptor2_py(m,nombre,a,false),true,false)
+    elif nombre == "svg":
+        k := opc2(m,a[3],1)
+        s.m = compone2(p.m,Afin2{k,0,0,k,opc2(m,a[1]),opc2(m,a[2])})
+        forma2_py(m,d,s,a[0],true,false)
+    elif nombre == "curva":
+        inicio := real_py(m,a[1])
+        fin := real_py(m,a[2])
+        n := i64(clamp(opc2(m,a[3],256),2.0,65536.0))
+        s = senda2_py(m,p.m)
+        for i in 0..=n:
+            x := inicio+(fin-inicio)*f64(i)/f64(n)
+            v := llama_py(m,a[0],[numero_py(x)][:])
+            if m.error != "":
+                return Caja{}
+            q := punto2_py(m,v) if es_lista_py(v) else Punto{f32(x),dato_py(m,v)}
+            va2(s,q.x,q.y)
+    else:
+        x := dato_py(m,a[0])
+        y := dato_py(m,a[1])
+        w := dato_py(m,a[2])
+        h := w if nombre == "circulo" else dato_py(m,a[3])
+        if nombre == "rect":
+            rect2(s,x,y,w,h,radio)
+        elif nombre == "linea" or nombre == "flecha":
+            va2(s,x,y)
+            va2(s,w,h)
+        elif nombre == "arco" or nombre == "sector":
+            arco2(s,x,y,w,w,h,dato_py(m,a[4]),nombre == "sector")
+        elif nombre == "imagen":
+            return foto2_py(m,d,x,y,w,h,cadena_py(m,a[4]),e)
+        else:
+            arco2(s,x,y,w,h)
+    return pinta2(p,s,e) if m.error == "" else Caja{}
+
+# Desplaza solo los posicionales sucesivos. Los argumentos con nombre que
+# siguen a un hueco conservan el índice de la firma.
+priv func expande2(m: *Maquina,v: *array[ValorPy,32],i: i64,n: i64):
+    q := punto2_py(m,v[i])
+    j := i+1
+    while j < n and v[j].tipo != SinPy:
+        j += 1
+    for k in reverse i+1..min(j+1,n):
+        v[k] = v[k-1]
+    v[i] = numero_py(f64(q.x))
+    v[i+1] = numero_py(f64(q.y))
+
+priv func figura2_py(m: *Maquina,nombre: &strview,args: &listview[ValorPy],sale: bool) -> ValorPy:
+    n := args.len-CAMPOS2
+    if nombre == "morfa":
+        pintar := false
+        for b in args[n:]:
+            if b.tipo != SinPy:
+                pintar = true
+        if not pintar:
+            return descriptor2_py(m,nombre,args[:3],false)
+    if m.prepara:
+        return falla_py(m,"poné "+nombre+" dentro de dibuja")
+    d := m.datos as *CuadroPy
+    p := d.pluma
+    vuelca3_py(m)
+    asegura2(m,d)
+    par := nombre == "linea" or nombre == "flecha"
+    a: array[ValorPy,32]
+    for i in 0..n:
+        a[i] = args[i]
+    if es_lista_py(a[0]) and (par or contains(words("texto formula imagen rect circulo elipse arco sector mapa"),nombre)):
+        expande2(m,ptr(a),0,n)
+    if par and es_lista_py(a[2]):
+        expande2(m,ptr(a),2,n)
+    if nombre == "svg" and es_lista_py(a[1]):
+        expande2(m,ptr(a),1,n)
+    b := args[n:]
+    abierta := par or nombre == "arco" or nombre == "segmentos" or nombre == "curva" or nombre == "camino" and b[10].tipo == SinPy
+    e := estilo2_py(m,d,b,abierta,nombre == "flecha")
+    if m.error != "":
+        return nada_py()
+    c := Caja{}
+    if nombre == "texto" or nombre == "texto_en" or nombre == "formula":
+        c = rotulo2_py(m,d,nombre,a[:n],e)
+    elif nombre == "mapa":
+        c = mapa2_py(m,d,a[:n],e)
+    elif nombre == "puntos" or nombre == "segmentos":
+        c = lote2_py(m,d,nombre,a[:n],e)
+    else:
+        c = geometria2_py(m,d,nombre,a[:n],e,opc2(m,b[4]))
+    if m.error == "":
+        toca_py(d,alcance2(p,c))
+    return nada_py()
+
+
+# Una vez por proceso. El mutex protege decodificación y publicación.
+# Los hilos reciben punteros estables y dibujan sin mantener el bloqueo.
+priv type Ecuacion2:
+    piezas: &list[Senda] = heap([])
+    tintas: &list[u32] = heap([])
+    centro: Punto
+    cero: i64 = -1
+    digitos: i64 = 0
+
+shared context recursos2:
+    acceso: Lock[null]
+    fotos: &map[&str,*Textura2] = heap({})
+    formulas: &map[&str,*Ecuacion2] = heap({})
+    vistas: &map[&str,bool] = heap({})
+
+priv func foto2_py(m: *Maquina,d: *CuadroPy,x: f32,y: f32,w: f32,h: f32,nombre: &strview,e: Estilo2) -> Caja:
+    ruta := ruta_py(m,nombre)
+    t: *Textura2
+    with lock(recursos2.acceso):
+        anterior := recursos2.fotos[ruta]
+        if anterior is *Textura2:
+            t = anterior
+        else:
+            datos := read_file(ruta)
+            if datos is FsError:
+                _ = falla_py(m,"no pude leer la imagen "+ruta)
+                return Caja{}
+            defer free(datos)
+            foto := decode_png(datos) if ends_with(lower(ruta),".png") else decode_jpg(datos)
+            if foto is ImageError:
+                _ = falla_py(m,"imagen inválida: "+ruta+", usá un PNG o JPG")
+                return Caja{}
+            t = heap(textura2(foto))
+            free(foto.pixels)
+            recursos2.fotos[heap(ruta)] = t
+    return imagen2(d.pluma,x,y,w,h,t,e)
+
+priv func atributo2(s: &strview,n: &strview) -> &strview:
+    j := find(s," "+n+"='") ifnull return ""
+    i := j+n.len+3
+    return s[i:i+(find(s[i:],"'") ifnull 0)]
+
+priv func num2(s: &strview,n: &strview) -> f32:
+    return f32(parse_float(atributo2(s,n)) ifnull 0.0)
+
+# Se usan los SVG de compone. Los contornos nuevos de fórmulas variables
+# no pueden ampliar trazados.todos mientras otros hilos leen la escena.
+priv func lee_tex2(texto: &strview,carpeta: &strview) -> *Ecuacion2:
+    f := heap(Ecuacion2{})
+    datos := read_file(carpeta+"/"+hex(huella_de("v2"+texto),16)+".svg")
+    if datos is FsError:
+        return f
+    defer free(datos)
+    defs: &map[&strview,&strview] = heap({})
+    defer free(defs)
+    colores: &list[u32] = heap([0])
+    defer free(colores)
+    lo := Punto{inf,inf}
+    hi := Punto{-inf,-inf}
+    for trozo in split(view(datos),"<"):
+        tag := trozo[:find(trozo,">") ifnull trozo.len]
+        tinta := colores[colores.len-1]
+        fill := atributo2(tag,"fill")
+        if starts_with(fill,"#"):
+            valor := fill[1:]
+            if valor.len == 3:
+                valor = ""+valor[:1]+valor[:1]+valor[1:2]+valor[1:2]+valor[2:]+valor[2:]
+            tinta = 0xff000000 or u32(parse_hex(valor) ifnull 0)
+        if starts_with(tag,"g ") or tag == "g":
+            append(colores,tinta)
+            continue
+        if starts_with(tag,"/g") and colores.len > 1:
+            _ = pop(colores)
+            continue
+        camino := atributo2(tag,"d")
+        id := atributo2(tag,"id")
+        if id != "" and camino != "":
+            defs[id] = camino
+            continue
+        href := atributo2(tag,"xlink:href")
+        if ends_with(href,"-48") and f.digitos < 10:
+            f.cero = f.piezas.len
+            f.digitos = 0
+        if f.cero >= 0 and f.digitos < 10 and f.piezas.len == f.cero+f.digitos and ends_with(href,"-"+(48+f.digitos)):
+            f.digitos += 1
+        if href.len > 1:
+            camino = defs[href[1:]] ifnull ""
+        rect := starts_with(tag,"rect ")
+        if not rect and camino == "":
+            continue
+        # Aplanar a cuerpo alto para conservar la precisión al ampliar.
+        s := Senda{m=Afin2{64,0,0,64,64*num2(tag,"x"),64*num2(tag,"y")}}
+        if rect:
+            rect2(ptr(s),0,0,num2(tag,"width"),num2(tag,"height"))
+        else:
+            _ = svg2(ptr(s),camino)
+        for q in s.pts:
+            lo = Punto{min(lo.x,q.x),min(lo.y,q.y)}
+            hi = Punto{max(hi.x,q.x),max(hi.y,q.y)}
+        append(f.piezas,s)
+        append(f.tintas,tinta)
+    f.centro = Punto{(lo.x+hi.x)/2,(lo.y+hi.y)/2}
+    # Una orden de TeX puede tomar el primer dígito como argumento.
+    # Sólo sustituir una serie regular en la misma línea de base.
+    if f.digitos == 10 and f.cero+MUESTRA2.len <= f.piezas.len:
+        base := f.piezas[f.cero].m
+        paso := (f.piezas[f.cero+10].m.x-base.x)/10
+        for i in 1..=10:
+            a := f.piezas[f.cero+i].m
+            if a.y != base.y or abs(a.x-base.x-f32(i)*paso) > 0.01:
+                f.digitos = 0
+    return f
+
+# Un solo número decimal de longitud variable entre dos expresiones fijas.
+# Los diez dígitos tienen el mismo avance en la fuente de matemáticas.
+# Dejar a TeX el espaciado de signos, unidades y del punto decimal.
+priv MUESTRA2 = "0123456789.0"
+
+priv func decimal2(s: &strview) -> (i64,i64):
+    inicio := -1
+    fin := -1
+    nivel := 0
+    punto := false
+    # Admitir constantes fijas a la izquierda de la igualdad.
+    desde := 0
+    for i in 0..s.len:
+        if s[i] == '=':
+            desde = i+1
+    for i in 0..s.len:
+        c := s[i]
+        if c == '{':
+            nivel += 1
+        elif c == '}':
+            nivel -= 1
+        elif i >= desde and c >= '0' and c <= '9':
+            if inicio < 0:
+                if nivel != 0 or i > 0 and (s[i-1] == '^' or s[i-1] == '_' or s[i-1] == '.'):
+                    return {-1,-1}
+                inicio = i
+            elif i != fin:
+                return {-1,-1}
+            fin = i+1
+        elif c == '.' and i == fin and not punto and i+1 < s.len and s[i+1] >= '0' and s[i+1] <= '9':
+            punto = true
+            fin += 1
+    return {inicio,fin}
+
+priv func sustituye2(m: *Maquina,f: *Ecuacion2,numero: &strview) -> *Ecuacion2:
+    # Las sendas compartidas no se modifican ni se guarda una copia por valor.
+    r := arena(m.mem,Ecuacion2{piezas=arena(m.mem,[]),tintas=arena(m.mem,[])})
+    k := f.cero
+    x := f.piezas[k].m.x
+    paso := (f.piezas[k+10].m.x-x)/10
+    punto := f.piezas[k+11].m.x-f.piezas[k+10].m.x
+    lo := Punto{inf,inf}
+    hi := Punto{-inf,-inf}
+    for i in 0..f.piezas.len-MUESTRA2.len+numero.len:
+        j := i
+        dx: f32 = 0
+        if i >= k and i < k+numero.len:
+            c := numero[i-k]
+            j = k+(10 if c == '.' else i64(c)-48)
+            dx = x-f.piezas[j].m.x
+            x += punto if c == '.' else paso
+        elif i >= k:
+            j += MUESTRA2.len-numero.len
+            dx = x-(f.piezas[k+11].m.x+paso)
+        s := f.piezas[j]
+        s.pts = arena(m.mem,[])
+        for a in f.piezas[j].pts:
+            q := Punto{a.x+dx,a.y}
+            append(s.pts,q)
+            lo = Punto{min(lo.x,q.x),min(lo.y,q.y)}
+            hi = Punto{max(hi.x,q.x),max(hi.y,q.y)}
+        append(r.piezas,s)
+        append(r.tintas,f.tintas[j])
+    r.centro = Punto{(lo.x+hi.x)/2,(lo.y+hi.y)/2}
+    return r
+
+priv func tex2_py(m: *Maquina,d: *CuadroPy,x: f32,y: f32,texto: &strview,tam: f32,e: Estilo2) -> Caja:
+    if texto == "":
+        return Caja{}
+    f: *Ecuacion2
+    inicio,fin := decimal2(texto)
+    modelo: &strview = texto
+    if inicio >= 0:
+        modelo = texto[:inicio]+MUESTRA2+texto[fin:]
+    with lock(recursos2.acceso):
+        anterior := recursos2.formulas[texto]
+        plantilla := recursos2.formulas[modelo]
+        if anterior is *Ecuacion2:
+            f = anterior
+            modelo = texto
+        elif plantilla is *Ecuacion2:
+            f = plantilla
+        else:
+            carpeta := (env("TEMP") ifnull ".")+"/video-explicativo-tex2"
+            lista: &list[&strview] = arena(m.mem,[])
+            # Literales de las llamadas a formula(x,y,s,...) del programa.
+            for r in m.p.funciones:
+                for i,q in r.codigo:
+                    if q.s == "formula" and i+3 < r.codigo.len:
+                        v := r.codigo[i+3].v
+                        if v.tipo == CadPy and v.obj.s != "" and not contains(lista,v.obj.s):
+                            append(lista,v.obj.s)
+            clave := m.archivo+":"+m.linea
+            if contains(lista,texto):
+                modelo = texto
+            elif inicio >= 0:
+                append(lista,modelo)
+                # Preparar los dos signos en la misma ejecución de LaTeX.
+                prefijo := texto[:inicio]
+                if ends_with(trim(prefijo),"=") or trim(prefijo) == "":
+                    append(lista,prefijo+"-"+MUESTRA2+texto[fin:])
+                elif ends_with(prefijo,"-"):
+                    append(lista,prefijo[:prefijo.len-1]+MUESTRA2+texto[fin:])
+            else:
+                append(lista,texto)
+                if (recursos2.vistas[clave] ifnull false) == false:
+                    eprint("! ",clave," la fórmula cambia o se calcula en ejecución. Compilar textos distintos puede demorar el video.")
+                    recursos2.vistas[heap(clave)] = true
+            err := compone(lista,carpeta)
+            if err is ErrorDeTex:
+                _ = falla_py(m,err.que+" "+err.formula)
+                return Caja{}
+            for u in lista:
+                if recursos2.formulas[u] is null:
+                    recursos2.formulas[heap(u)] = lee_tex2(u,carpeta)
+            f = recursos2.formulas[modelo] ifnull panic("fórmula sin preparar")
+        if modelo != texto and (f.digitos != 10 or f.cero+MUESTRA2.len > f.piezas.len):
+            carpeta := (env("TEMP") ifnull ".")+"/video-explicativo-tex2"
+            err := compone([texto][:],carpeta)
+            if err is ErrorDeTex:
+                _ = falla_py(m,err.que+" "+err.formula)
+                return Caja{}
+            f = lee_tex2(texto,carpeta)
+            recursos2.formulas[heap(texto)] = f
+            modelo = texto
+    if modelo != texto:
+        f = sustituye2(m,f,texto[inicio:fin])
+    if f.piezas.len == 0:
+        _ = falla_py(m,"no se encontraron símbolos en la fórmula "+texto)
+        return Caja{}
+    p := d.pluma
+    q := proyecta2(p.m,x,y)
+    k := tam*p.pintor.k/(640*max(p.unidad,1e-8))
+    signo: f32 = -1 if p.m.a*p.m.d < p.m.b*p.m.c else 1
+    mat := Afin2{p.m.a*k,p.m.b*k,p.m.c*k*signo,p.m.d*k*signo,q.x,q.y}
+    s := inicia2(p)
+    s.m = mat
+    total := Caja{}
+    for j,parte in f.piezas:
+        for c in parte.partes:
+            for i in c.desde..c.hasta:
+                r := parte.pts[i]
+                va2(s,r.x-f.centro.x,r.y-f.centro.y,i == c.desde)
+            if c.cerrado:
+                cierra2(s)
+        if j+1 == f.piezas.len or f.tintas[j] != f.tintas[j+1]:
+            estilo := e
+            if f.tintas[j] != 0:
+                estilo.fondo = Pintura2{color=f.tintas[j]}
+            total = juntas(total,pinta2(p,s,estilo))
+            s = inicia2(p)
+            s.m = mat
+    return total

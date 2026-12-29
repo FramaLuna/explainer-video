@@ -1,0 +1,8 @@
+newmtl casco
+Kd 0.24 0.52 0.98
+newmtl cubierta
+Kd 0.96 0.64 0.34
+newmtl vela
+Kd 0.98 0.92 0.79
+newmtl foque
+Kd 1 0.52 0.09

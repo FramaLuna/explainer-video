@@ -1,0 +1,197 @@
+# Cuentas escritas como texto, "sin(x)/x + 2y", listas para evaluar muchas veces.
+use math
+
+type enum Op = Poner|Variable|Mas|Menos|Por|Dividido|Potencia|Negar|Llamar
+
+type Paso:
+    op: Op
+    k: i64 # la variable, o la funcion
+    v: f64
+
+type Cuenta = &list[Paso]
+
+type error ErrorDeCuenta:
+    que: &strview
+
+FUNCIONES: array[&strview, 17] = ["sin", "cos", "tan", "exp", "ln", "log", "sqrt", "abs", "min", "max", "atan", "tanh", "floor", "sen", "raiz", "sigmoide", "relu"]
+
+priv type Lector:
+    texto: &strview
+    k: i64
+    pasos: &list[Paso]
+
+func cuenta(texto: &strview) -> Cuenta|ErrorDeCuenta: # variables: x o t, y, z
+    l := Lector{texto, 0, heap([])}
+    try suma(l)
+    saltea(l)
+    if l.k < texto.len:
+        return ErrorDeCuenta{"no entiendo '" + texto[l.k:] + "' en la cuenta '" + texto + "'"}
+    return l.pasos
+
+priv func saltea(l: *Lector):
+    while l.k < l.texto.len and l.texto[l.k] == ' ':
+        l.k += 1
+
+priv func toca(l: *Lector, c: byte) -> bool:
+    saltea(l)
+    if l.k < l.texto.len and l.texto[l.k] == c:
+        l.k += 1
+        return true
+    return false
+
+priv func suma(l: *Lector) -> ErrorDeCuenta?:
+    try producto(l)
+    while true:
+        if toca(l, '+'):
+            try producto(l)
+            append(l.pasos, Paso{Mas, 0, 0.0})
+        elif toca(l, '-'):
+            try producto(l)
+            append(l.pasos, Paso{Menos, 0, 0.0})
+        else:
+            return null
+
+priv func empieza_factor(l: *Lector) -> bool:
+    saltea(l)
+    if l.k >= l.texto.len:
+        return false
+    c := l.texto[l.k]
+    return c == '(' or c >= 'a' and c <= 'z' or c >= '0' and c <= '9' or c == '.'
+
+priv func producto(l: *Lector) -> ErrorDeCuenta?:
+    try signo(l)
+    while true:
+        if toca(l, '*'):
+            try signo(l)
+            append(l.pasos, Paso{Por, 0, 0.0})
+        elif toca(l, '/'):
+            try signo(l)
+            append(l.pasos, Paso{Dividido, 0, 0.0})
+        elif empieza_factor(l): # 2x, 3(x+1)
+            try potencia(l)
+            append(l.pasos, Paso{Por, 0, 0.0})
+        else:
+            return null
+
+priv func signo(l: *Lector) -> ErrorDeCuenta?:
+    if toca(l, '-'):
+        try signo(l)
+        append(l.pasos, Paso{Negar, 0, 0.0})
+        return null
+    return potencia(l)
+
+priv func potencia(l: *Lector) -> ErrorDeCuenta?:
+    try atomo(l)
+    if toca(l, '^'):
+        try signo(l)
+        append(l.pasos, Paso{Potencia, 0, 0.0})
+    return null
+
+priv func atomo(l: *Lector) -> ErrorDeCuenta?:
+    saltea(l)
+    if toca(l, '('):
+        try suma(l)
+        if not toca(l, ')'):
+            return ErrorDeCuenta{"falta cerrar un parentesis en '" + l.texto + "'"}
+        return null
+    desde := l.k
+    while l.k < l.texto.len and (l.texto[l.k] >= '0' and l.texto[l.k] <= '9' or l.texto[l.k] == '.'):
+        l.k += 1
+    if l.k > desde:
+        append(l.pasos, Paso{Poner, 0, parse_float(l.texto[desde:l.k]) ifnull 0.0})
+        return null
+    while l.k < l.texto.len and l.texto[l.k] >= 'a' and l.texto[l.k] <= 'z':
+        l.k += 1
+    palabra := l.texto[desde:l.k]
+    f := find(ptr(FUNCIONES), palabra)
+    if f is i64:
+        if not toca(l, '('):
+            return ErrorDeCuenta{"despues de " + palabra + " va un parentesis, en '" + l.texto + "'"}
+        try suma(l)
+        if toca(l, ','):
+            try suma(l)
+        elif palabra == "min" or palabra == "max":
+            return ErrorDeCuenta{palabra + " lleva dos valores, en '" + l.texto + "'"}
+        if not toca(l, ')'):
+            return ErrorDeCuenta{"falta cerrar un parentesis en '" + l.texto + "'"}
+        append(l.pasos, Paso{Llamar, f, 0.0})
+        return null
+    if palabra == "pi":
+        append(l.pasos, Paso{Poner, 0, 3.141592653589793})
+        return null
+    if palabra == "e":
+        append(l.pasos, Paso{Poner, 0, 2.718281828459045})
+        return null
+    if palabra.len == 0:
+        return ErrorDeCuenta{"falta algo en '" + l.texto + "'"}
+    for c in palabra as &bytesview: # xy es x por y
+        k := 0 if c == 'x' or c == 't' or c == 'u' else 1 if c == 'y' or c == 'v' else 2 if c == 'z' else -1
+        if k < 0:
+            return ErrorDeCuenta{"no conozco '" + palabra + "' en '" + l.texto + "'"}
+        append(l.pasos, Paso{Variable, k, 0.0})
+    for k in 1..palabra.len:
+        append(l.pasos, Paso{Por, 0, 0.0})
+    return null
+
+func evalua(c: Cuenta, x: f64, y: f64 = 0.0, z: f64 = 0.0) -> f64:
+    s: array[f64, 32]
+    n := 0
+    for p in c:
+        switch p.op:
+        case Poner:
+            s[n] = p.v
+            n += 1
+        case Variable:
+            s[n] = x if p.k == 0 else y if p.k == 1 else z
+            n += 1
+        case Negar:
+            s[n - 1] = -s[n - 1]
+        case Llamar:
+            a := s[n - 1]
+            switch p.k:
+            case 0, 13:
+                s[n - 1] = sin(a)
+            case 1:
+                s[n - 1] = cos(a)
+            case 2:
+                s[n - 1] = tan(a)
+            case 3:
+                s[n - 1] = exp(a)
+            case 4:
+                s[n - 1] = log(a)
+            case 5:
+                s[n - 1] = log10(a)
+            case 6, 14:
+                s[n - 1] = sqrt(a)
+            case 7:
+                s[n - 1] = abs(a)
+            case 8:
+                n -= 1
+                s[n - 1] = min(s[n - 1], a)
+            case 9:
+                n -= 1
+                s[n - 1] = max(s[n - 1], a)
+            case 10:
+                s[n - 1] = atan(a)
+            case 11:
+                s[n - 1] = 1.0 - 2.0 / (1.0 + exp(2.0 * a))
+            case 12:
+                s[n - 1] = floor(a)
+            case 15:
+                s[n - 1] = 1.0 / (1.0 + exp(-a))
+            case:
+                s[n - 1] = max(a, 0.0)
+        case:
+            n -= 1
+            a := s[n - 1]
+            b := s[n]
+            s[n - 1] = a + b if p.op is Mas else a - b if p.op is Menos else a * b if p.op is Por else a / b if p.op is Dividido else a * a if b == 2.0 else pow(a, b)
+    return s[0]
+
+func test_cuentas():
+    c := trust cuenta("2x^2 - 3(x+1)y/2 + sin(0) + max(x, y)")
+    assert abs(evalua(c, 2.0, 4.0) - (8.0 - 18.0 + 4.0)) < 1e-9
+    assert abs(evalua(trust cuenta("-x^2"), 3.0) + 9.0) < 1e-9
+    assert abs(evalua(trust cuenta("e^(-xy)"), 1.0, 1.0) - 0.36787944117) < 1e-9
+    assert cuenta("2+") is ErrorDeCuenta
+    assert cuenta("foo(2)") is ErrorDeCuenta

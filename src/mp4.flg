@@ -1,0 +1,190 @@
+# Escribe un MP4 con H.264 y AAC. En Windows lo hace el sistema con la placa; en Linux y Mac, o si no se puede, ffmpeg.
+use os
+use fs
+
+type error ErrorDeVideo:
+    paso: &strview
+    codigo: i32
+
+type Mp4:
+    escritor: *byte # IMFSinkWriter
+    video: u32
+    audio: u32
+    hz: i64
+    tubo: Process # ffmpeg
+    fps: i64
+    ultimo: Pedazo # se repite al final, para que dure lo suyo
+    hasta: f64
+
+type Pedazo: # un cuadro o un rato de sonido
+    buffer: *byte # de Media Foundation, o nada si va por el tubo
+    datos: *byte
+    largo: i64
+
+priv extern "c":
+    func calloc(n: i64, size: i64) -> *byte
+    func free(p: *byte) = "free"
+
+priv shared context salida_de_video:
+    por_tubo: bool
+
+func crea_mp4(archivo: &strview, w: i64, h: i64, fps: i64, calidad: u32, hz: i64, con_ffmpeg: bool) -> Mp4|ErrorDeVideo:
+    where @windows():
+        if not con_ffmpeg:
+            m := crea_mf(archivo, w, h, fps, calidad, hz)
+            if m is Mp4:
+                return m
+            if ffmpeg() == "":
+                return m
+            print("  Windows no pudo codificar (", m.paso, "); sigue con ffmpeg")
+    salida_de_video.por_tubo = true
+    return crea_tubo(archivo, w, h, fps, hz)
+
+func pedazo(largo: i64) -> Pedazo:
+    where @windows():
+        if not salida_de_video.por_tubo:
+            return pedazo_mf(largo)
+    return Pedazo{datos = calloc(largo, 1), largo = largo}
+
+func escribe_cuadro(m: *Mp4, p: Pedazo, desde: f64, dura: f64) -> ErrorDeVideo?:
+    where @windows():
+        if not salida_de_video.por_tubo:
+            return cuadro_mf(m, p, desde, dura)
+    manda(m, 1, desde, p.datos, p.largo)
+    if m.ultimo.largo > 0:
+        free(m.ultimo.datos)
+    m.ultimo = p
+    m.hasta = desde + dura
+    return fallo_del_tubo(m)
+
+func escribe_sonido(m: *Mp4, muestras: &listview[i16], desde: i64) -> ErrorDeVideo?: # desde: en muestras
+    if muestras.len == 0:
+        return null
+    where @windows():
+        if not salida_de_video.por_tubo:
+            return sonido_mf(m, muestras, desde)
+    manda(m, 2, f64(desde) / f64(m.hz), ptr(muestras.*) as *byte, muestras.len * 2)
+    return fallo_del_tubo(m)
+
+func termina(m: *Mp4) -> ErrorDeVideo?:
+    where @windows():
+        if not salida_de_video.por_tubo:
+            return termina_mf(m)
+    if m.ultimo.largo > 0:
+        manda(m, 1, m.hasta - 1.0 / f64(m.fps), m.ultimo.datos, m.ultimo.largo)
+    close(m.tubo.input)
+    codigo := wait(ptr(m.tubo))
+    if codigo != 0:
+        return ErrorDeVideo{"ffmpeg no pudo cerrar el archivo", codigo}
+    return null
+
+# --- ffmpeg ---
+
+# Los cuadros van por un tubo como un Matroska sin comprimir, que dice cuando empieza cada uno: lo quieto se manda y se codifica una sola vez.
+
+func ffmpeg() -> &strview: # el programa, o "" si no esta
+    propio := file_dir(program_path()) + "lib/ffmpeg" + (".exe" if @windows() else "")
+    for nombre in [propio, "ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"]:
+        r := run_with_output(ptr([nombre, "-version"]))
+        if r is FsError:
+            continue
+        codigo, texto := r
+        free(texto)
+        if codigo == 0:
+            return heap(nombre)
+    return ""
+
+priv func codificador(programa: &strview) -> &listview[&strview]: # el mejor de los que trae
+    r := run_with_output(ptr([programa, "-hide_banner", "-encoders"]))
+    texto := ""
+    if not r is FsError:
+        texto = r.1
+    if contains(texto, " libx264 "):
+        return heap(["libx264", "-preset", "veryfast", "-crf", "18"])
+    if contains(texto, " h264_videotoolbox "):
+        return heap(["h264_videotoolbox", "-q:v", "70"])
+    if contains(texto, " h264_mf "):
+        return heap(["h264_mf", "-b:v", "12M"])
+    return heap(["libopenh264", "-b:v", "12M"])
+
+priv func crea_tubo(archivo: &strview, w: i64, h: i64, fps: i64, hz: i64) -> Mp4|ErrorDeVideo:
+    programa := ffmpeg()
+    if programa == "":
+        return ErrorDeVideo{"falta ffmpeg (Mac: brew install ffmpeg; Linux: sudo apt install ffmpeg, o el de tu sistema)", 0}
+    orden: &list[&strview] = heap([programa, "-hide_banner", "-loglevel", "error", "-y", "-f", "matroska", "-i", "pipe:0", "-c:v"])
+    for x in codificador(programa):
+        append(orden, x)
+    for x in ["-pix_fmt", "yuv420p", "-force_key_frames", "expr:gte(t,n_forced*2)", "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]:
+        append(orden, x)
+    append(orden, archivo)
+    p := spawn(orden)
+    if p is FsError:
+        return ErrorDeVideo{heap("" + p), 0}
+    m := Mp4{hz = hz, tubo = p, fps = fps}
+    cabeza := heap("")
+    elemento(cabeza, 0x1a45dfa3, texto_en(0x4282, "matroska") + numero_en(0x4287, 4) + numero_en(0x4285, 2))
+    cabeza += "\x18\x53\x80\x67\x01\xff\xff\xff\xff\xff\xff\xff" # todo lo que sigue, sin largo
+    elemento(cabeza, 0x1549a966, numero_en(0x2ad7b1, 10000)) # el tiempo va en centesimos de milisegundo
+    color := heap("")
+    elemento(color, 0x55b0, numero_en(0x55b1, 1) + numero_en(0x55b9, 1) + numero_en(0x55ba, 1) + numero_en(0x55bb, 1))
+    video := heap("")
+    elemento(video, 0xe0, numero_en(0xb0, w) + numero_en(0xba, h) + texto_en(0x2eb524, "NV12") + color)
+    audio := heap("")
+    elemento(audio, 0xe1, real_en(0xb5, f64(hz)) + numero_en(0x9f, 1) + numero_en(0x6264, 16))
+    pistas := heap("")
+    elemento(pistas, 0xae, numero_en(0xd7, 1) + numero_en(0x73c5, 1) + numero_en(0x83, 1) + numero_en(0x23e383, 1_000_000_000 / fps) + texto_en(0x86, "V_UNCOMPRESSED") + video)
+    elemento(pistas, 0xae, numero_en(0xd7, 2) + numero_en(0x73c5, 2) + numero_en(0x83, 2) + texto_en(0x86, "A_PCM/INT/LIT") + audio)
+    elemento(cabeza, 0x1654ae6b, pistas)
+    write(p.input, view(cabeza))
+    return m
+
+priv type Tramo_: # la forma de una vista, para mirar memoria suelta como texto
+    en: *byte
+    largo: i64
+
+priv func manda(m: *Mp4, pista: i64, cuando: f64, datos: *byte, largo: i64):
+    tiempo := numero_en(0xe7, i64(max(cuando, 0.0) * 100_000.0 + 0.5))
+    cabeza := heap("\x1f\x43\xb6\x75")
+    defer free(cabeza)
+    pone_largo(cabeza, tiempo.len + 1 + 8 + 4 + largo)
+    cabeza += tiempo
+    cabeza += "\xa3"
+    pone_largo(cabeza, 4 + largo)
+    add_byte(cabeza, byte(0x80 + pista))
+    cabeza += "\x00\x00\x80"
+    write(m.tubo.input, view(cabeza))
+    write(m.tubo.input, Tramo_{datos, largo} as &strview)
+
+priv func fallo_del_tubo(m: *Mp4) -> ErrorDeVideo?:
+    if flush_file(m.tubo.input) is FsError:
+        return ErrorDeVideo{"ffmpeg se corto (arriba dice por que)", 0}
+    return null
+
+priv func pone_largo(s: *&str, n: i64): # siempre en 8 bytes
+    add_byte(s, byte(1))
+    for k in reverse 0..7:
+        add_byte(s, byte((n >> u64(k * 8)) and 255))
+
+priv func pone_nombre(s: *&str, id: i64):
+    for k in reverse 0..4:
+        if id >> u64(k * 8) != 0:
+            add_byte(s, byte((id >> u64(k * 8)) and 255))
+
+priv func elemento(s: *&str, id: i64, adentro: &strview):
+    pone_nombre(s, id)
+    pone_largo(s, adentro.len)
+    s.* += adentro
+
+priv func texto_en(id: i64, texto: &strview) -> &strview:
+    s := heap("")
+    elemento(s, id, texto)
+    return s
+
+priv func numero_en(id: i64, n: i64) -> &strview:
+    s := heap("")
+    for k in reverse 0..8:
+        add_byte(s, byte((n >> u64(k * 8)) and 255))
+    return texto_en(id, s)
+
+priv func real_en(id: i64, x: f64) -> &strview:
+    return numero_en(id, x as i64)

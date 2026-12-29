@@ -1,0 +1,100 @@
+use os
+use fs
+
+priv type Banco:
+    cantidad: i64
+    suma: f64
+    niveles: i64
+
+priv func cuenta_rect(m: *Maquina, s: &strview, a: &listview[ValorPy], sale: bool) -> ValorPy:
+    b := m.datos as *Banco
+    if s == "con":
+        b.niveles += -1 if sale else 1
+    elif s == "evalua":
+        return llama_py(m,a[0],[numero_py(3.0)][:])
+    else:
+        b.cantidad += 1
+        b.suma += real_py(m,a[0])
+    return nada_py()
+
+priv func verifica_hilo(p: *ProgramaPy, t: f64):
+    a: Arena
+    defer free(a)
+    for i in 0..1000:
+        with scratch():
+            clear(a)
+            b := Banco{}
+            m := Maquina{p=p,mem=ptr(a),datos=ptr(b) as *byte,tiempo=t}
+            x := llama_py(m,p.entrada,[])
+            if m.error != "" or x.n != 35.0+t or b.niveles != 0:
+                panic("resultado incorrecto: " + x.n + " " + m.error)
+
+priv func debe_fallar(codigo: &strview, pista: &strview):
+    a: Arena
+    defer free(a)
+    ruta := "salida/lenguaje/error.py"
+    _ = write_file(ruta,codigo as &bytesview)
+    p := programa_py(a)
+    basicas_py(p)
+    nativa_py(p,"con",cuenta_rect,true)
+    b := Banco{}
+    error := prepara_py(p,ruta)
+    if error == "":
+        m := Maquina{p=p,mem=ptr(a),datos=ptr(b) as *byte,archivo=ruta}
+        _ = llama_py(m,p.entrada,[])
+        error = m.error
+    if b.niveles != 0 or find(error,pista) is null or find(error,ruta+":") is null:
+        panic("se esperaba " + pista + ", llegó " + error)
+    print(error)
+
+func main():
+    comun: Arena
+    defer free(comun)
+    p := programa_py(comun)
+    basicas_py(p)
+    nativa_py(p,"rect x y w h color ancho",cuenta_rect,false,texto_py(comun,"verde"),numero_py(3.0))
+    nativa_py(p,"con",cuenta_rect,true)
+    nativa_py(p,"evalua f",cuenta_rect)
+    error := prepara_py(p,args()[1])
+    if error != "":
+        print(error)
+        exit(1)
+    a: Arena
+    defer free(a)
+    banco := args().len > 2
+    if not banco:
+        if not p.usa_tiempo:
+            panic("no detectó tiempo")
+        h := parallel verifica_hilo(p,1.0)
+        verifica_hilo(p,2.0)
+        wait(h)
+        debe_fallar("x = [[1]]\ndef dibuja(): x[0][0] = 3","congelados")
+        debe_fallar("def dibuja():\n    global x\n    x = 4","global")
+        debe_fallar("def dibuja():\n    with con(): return 1/0","cero")
+        debe_fallar("def dibuja(): return sqrrt(4)","sqrt")
+        debe_fallar("def dibuja(): return sin()","falta")
+        debe_fallar("def dibuja(): return [1][2]","índice")
+        debe_fallar("def dibuja():\n    while True: pass","límite")
+        debe_fallar("def dibuja(): return dibuja()","recursión")
+        debe_fallar("class X(Base): pass","esperaba")
+        debe_fallar("def dibuja()\n    pass","esperaba")
+        print("OK dos hilos, 2000 cuadros y errores")
+        return
+    for j,n in [5, 100, 100, 100]:
+        referencia := j == 1
+        t := clock()
+        b := Banco{}
+        for i in 0..n:
+            with scratch():
+                clear(a)
+                b = Banco{}
+                m := Maquina{p = p, mem = ptr(a), datos = ptr(b) as *byte, tiempo = 2.0, archivo = args()[1]}
+                x := llama_py(m,p.entrada,[numero_py(1.0 if referencia else 0.0)][:])
+                if m.error != "":
+                    print(m.error)
+                    exit(1)
+                if b.niveles != 0:
+                    exit(2)
+                if b.cantidad != 5000:
+                    exit(3)
+        print("base " if referencia else "20 cuentas ", n, " cuadros ",fixed((clock()-t)*1000.0/f64(n),3)," ms/cuadro, suma ",b.suma)

@@ -1,0 +1,579 @@
+# video archivo.guion salida.mp4: lee el guion, graba la voz que falta, compone las formulas, y dibuja.
+use os
+use fs
+use math
+use image
+use letras
+
+VERSION = "1.0.0"
+USO = "video -baja-voz | -version
+video -biblioteca [palabra o lamina.png]
+video dibujo.py -cuadros desde hasta cuantos fila.png [parametro inicio fin ...]
+video archivo.guion [salida.mp4]
+  -alto 1080      alto del video
+  -fps 60         cuadros por segundo
+  -escena nombre  solo esa escena
+  -revisa         no hace el video: dice los errores y los avisos, en un instante
+  -hoja h.png     todo el video en una imagen: fin de pagina y de parrafo, y medio de animaciones largas
+  -cuadros escena desde hasta cuantos h.png   fila de cuadros con sus segundos, sin grabar
+  -hojas carpeta  una imagen por escena, con la pantalla despues de cada accion
+  -sin-voz        silencios del largo estimado donde falte la voz
+  -hilos 4
+  -ffmpeg         en Windows, graba con ffmpeg en lugar del sistema"
+
+VOZ = "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/"
+DE_LA_VOZ: array[(&strview, i64), 8] = [{"LICENSE", 15007}, {"onnx/tts.json", 8253}, {"onnx/unicode_indexer.json", 277676}, {"voice_styles/M3.json", 290198}, {"onnx/duration_predictor.onnx", 3700147},
+    {"onnx/text_encoder.onnx", 36416150}, {"onnx/vocoder.onnx", 101424195}, {"onnx/vector_estimator.onnx", 256534781}]
+
+type Tanda: # cuadros seguidos que se mueven, de una escena
+    cuadro: i64
+    desde: i64
+    hasta: i64
+
+type Trabajo:
+    libro: *Libro
+    tandas: &list[Tanda]
+    empieza: &list[i64] # en que cuadro del video empieza cada escena
+    mueve: &list[bool]
+    hilos: i64
+    alto: i64
+    fps: i64
+    canales: array[Channel[Pedazo, 18], 16]
+    dibujando: array[f64, 16]
+
+priv func libera_dibujo(p: *Pintor):
+    pluma := p.pluma_py
+    if pluma is *Pluma:
+        libera_pluma2(pluma)
+    free(p.memoria_py)
+
+func dibuja_tandas(w: *Trabajo, yo: i64): # cada hilo hace una de cada `hilos` tandas
+    p := pintor(w.alto, FONDO)
+    defer libera_dibujo(p)
+    ancho := w.alto * 16 / 9
+    k := yo
+    antes := -1
+    base_vacia := false
+    while k < w.tandas.len:
+        t := w.tandas[k]
+        t0 := clock()
+        if t.cuadro != antes: # las fotos son de cada escena
+            clear(p.fotos)
+            base_vacia = false
+            antes = t.cuadro
+        e := ptr(w.libro.cuadros[t.cuadro].escena)
+        primera := empieza(p, e, f64(t.desde - 1) / f64(w.fps), f64(t.hasta - 1) / f64(w.fps),base_vacia)
+        base_vacia = primera == 1 and e.fondos.len == 0 and e.dibujos.len > 0
+        for c in t.desde..t.hasta:
+            dibuja_en(p, e, primera, f64(c) / f64(w.fps))
+            q := pedazo(w.alto * ancho * 3 / 2)
+            saca(p.lienzo, q.datos, ancho, q.datos + ancho * w.alto, ancho)
+            t1 := clock()
+            w.dibujando[yo] += t1 - t0
+            send(w.canales[yo], q)
+            t0 = clock()
+        k += w.hilos
+
+func carga_fuentes() -> &list[Font]:
+    salida: &list[Font] = heap([])
+    for datos in [@embed("letras/SourceSansPro-Regular.ttf"), @embed("letras/CascadiaMono.ttf"), @embed("letras/SourceSansPro-SemiBold.ttf")]:
+        f := decode_font(datos)
+        if f is FontError:
+            termina_mal("" + f)
+        append(salida, f)
+    return salida
+
+func carpeta_de_voz() -> &strview: # fuera del programa: se baja una vez y sirve para todas las versiones
+    return heap(env("VIDEO_VOZ") ifnull (env("USERPROFILE" if @windows() else "HOME") ifnull ".") + "/.cache/supertonic3")
+
+func falta_voz(carpeta: &strview) -> bool:
+    for x in DE_LA_VOZ:
+        if (file_size(carpeta + "/" + x.0) iferror -1) != x.1:
+            return true
+    return false
+
+func baja_voz(): # Supertonic 3, de quienes la hicieron
+    carpeta := carpeta_de_voz()
+    print("La voz es Supertonic 3, de Supertone, con licencia OpenRAIL-M (queda en ", carpeta, "/LICENSE)")
+    for x in DE_LA_VOZ:
+        archivo := heap(carpeta + "/" + x.0)
+        if (file_size(archivo) iferror -1) == x.1:
+            continue
+        _ = make_dir(file_dir(archivo))
+        print("  ", x.0, "  ", fixed(f64(x.1) / 1e6, 1), " MB")
+        salio := run(ptr(["curl", "-fL", "--retry", "3", "--progress-bar", "-o", archivo + ".parte", VOZ + x.0]))
+        if salio is FsError or salio != 0 or (file_size(archivo + ".parte") iferror -1) != x.1:
+            termina_mal("no se pudo bajar " + x.0 + "; revisa la conexion y proba de nuevo: sigue desde donde quedo")
+        _ = rename_file(archivo + ".parte", archivo)
+    print("voz lista")
+
+func termina_mal(que: &strview) -> never:
+    eprint(que)
+    exit(1)
+
+func hoja(e: *Escena, archivo: &strview): # la pantalla despues de cada accion
+    p := pintor(360, FONDO)
+    defer libera_dibujo(p)
+    n := e.momentos.len
+    ancho := 3 * 640
+    alto := (n + 2) / 3 * 360
+    pixeles := lleno(ancho * alto * 4, u8(255))
+    for k, t in e.momentos:
+        dibuja_en(p, e, 0, t)
+        for y in 0..360:
+            for x in 0..640:
+                c := p.lienzo.obra[y * 640 + x]
+                en := ((k / 3 * 360 + y) * ancho + k % 3 * 640 + x) * 4
+                pixeles[en] = u8((c >> 16) and 255)
+                pixeles[en + 1] = u8((c >> 8) and 255)
+                pixeles[en + 2] = u8(c and 255)
+    png := encode_png(Image{i32(ancho), i32(alto), pixeles})
+    _ = write_file(archivo, png)
+    free(pixeles)
+
+CUADROS = 36 # por hoja: mas no se leen
+
+type Cuadrito:
+    e: *Escena
+    t: f64
+
+priv func tira_de_cuadros(e: *Escena, desde: f64, hasta: f64, n: i64, archivo: &strview):
+    if desde < 0.0 or hasta < desde or hasta > e.dura or n < 1 or n > 32:
+        termina_mal("usa -cuadros escena desde hasta cuantos h.png con segundos entre 0 y " + fixed(e.dura, 2) + " y de 1 a 32 cuadros")
+    vistas: &list[Cuadrito] = heap([])
+    defer free(vistas)
+    for j in 0..n:
+        t := desde + (hasta - desde) * f64(j) / f64(max(n - 1, 1))
+        append(vistas,Cuadrito{e,t})
+    lamina_py(vistas,[],n,archivo)
+
+priv func lamina_py(vistas: &listview[Cuadrito],rotulos: &listview[&strview],columnas: i64,archivo: &strview):
+    p := pintor(270, FONDO)
+    defer libera_dibujo(p)
+    ancho := columnas*480
+    alto := (vistas.len+columnas-1)/columnas*300
+    pixeles := lleno(ancho * alto * 4, u8(255))
+    for j,vista in vistas:
+        e := vista.e
+        t := vista.t
+        dibuja_en(p, e, 0, t)
+        p.k = p.base
+        for y in 0..300:
+            if y == 270:
+                limpia(p.lienzo)
+                _ = letrero(p, e, rotulos[j] if rotulos.len > 0 else fixed(t, 2) + " s", 240.0, 21.0, 68.0, TINTA, MONO, 0.5, 1.0)
+            for x in 0..480:
+                c := BORDE if x == 479 else p.lienzo.obra[(y % 270) * 480 + x]
+                en := ((j/columnas*300+y)*ancho+j%columnas*480+x) * 4
+                pixeles[en] = u8((c >> 16) and 255)
+                pixeles[en + 1] = u8((c >> 8) and 255)
+                pixeles[en + 2] = u8(c and 255)
+        limpia(p.lienzo)
+    png := encode_png(Image{i32(ancho), i32(alto), pixeles})
+    if write_file(archivo, png) is FsError:
+        termina_mal("no se pudo escribir " + archivo)
+    print("cuadros: ", archivo)
+    free(pixeles)
+
+priv func agrega_vistas(vistas: *&list[Cuadrito], e: *Escena, desde: f64, hasta: f64):
+    larga := 3.0
+    medio := 0.0
+    for a in e.animaciones:
+        inicio := max(a.t0, desde)
+        fin := min(a.t1, hasta)
+        if fin - inicio >= larga and movimiento_real(e, a) and estado(e, a.figura, (inicio + fin) / 2.0)[ALFA] > 0.01:
+            larga = fin - inicio
+            medio = (inicio + fin) / 2.0
+    if medio > 0.0:
+        append(vistas, Cuadrito{e, medio})
+    append(vistas, Cuadrito{e, hasta})
+
+func hoja_general(libro: *Libro, archivo: &strview): # si no entra en una, sigue en h-2.png
+    vistas: &list[Cuadrito] = heap([])
+    for c in libro.cuadros:
+        for k, v in c.voces:
+            hasta := c.voces[k + 1].desde - 0.05 if k + 1 < c.voces.len else c.escena.dura - 0.55
+            desde := v.desde
+            for t in c.limpias: # la pagina que se va en el medio
+                if t > v.desde + 1.5 and t < hasta:
+                    agrega_vistas(ptr(vistas), ptr(c.escena), desde, t - 0.02)
+                    desde = t
+            agrega_vistas(ptr(vistas), ptr(c.escena), desde, hasta)
+    p := pintor(270, FONDO)
+    defer libera_dibujo(p)
+    sin_punto := archivo[:archivo.len - path_extension(archivo).len]
+    parte := 0
+    while parte * CUADROS < vistas.len:
+        estas := vistas[parte * CUADROS:min((parte + 1) * CUADROS, vistas.len)]
+        alto := (estas.len + 3) / 4 * 270
+        pixeles := lleno(1920 * alto * 4, u8(255))
+        for k, v in estas:
+            clear(p.fotos)
+            dibuja_en(p, v.e, 0, v.t)
+            for y in 0..270:
+                for x in 0..480:
+                    borde := x == 479 or y == 269
+                    c := BORDE if borde else p.lienzo.obra[y * 480 + x]
+                    en := ((k / 4 * 270 + y) * 1920 + k % 4 * 480 + x) * 4
+                    pixeles[en] = u8((c >> 16) and 255)
+                    pixeles[en + 1] = u8((c >> 8) and 255)
+                    pixeles[en + 2] = u8(c and 255)
+        png := encode_png(Image{1920, i32(alto), pixeles})
+        nombre := archivo if parte == 0 else sin_punto + "-" + (parte + 1) + ".png"
+        _ = write_file(nombre, png)
+        print("hoja: ", nombre)
+        free(pixeles)
+        parte += 1
+
+func opcion(nombre: &strview, si_no: &strview) -> &strview:
+    for k, a in args():
+        if a == nombre and k + 1 < args().len:
+            return args()[k + 1]
+    return si_no
+
+func entero(nombre: &strview, si_no: i64) -> i64:
+    return parse_int(opcion(nombre, "")) ifnull si_no
+
+func formulas_de(libro: *Libro) -> &list[&strview]:
+    salida: &list[&strview] = heap([])
+    for c in libro.cuadros:
+        nombres: &list[&strview] = heap([])
+        defer free(nombres)
+        for p in c.parrafos:
+            for a in p.acciones:
+                for una in juntas_de(a.texto):
+                    t := trozos(una)
+                    if t.len > 0 and t[0].texto == "formula":
+                        append(nombres, t[1].texto if t.len > 2 and t[2].texto == "=" else "formula")
+                        for x in t:
+                            if x.citado and not (starts_with(x.texto, "#") and color_llamado(x.texto) is u32):
+                                append(salida, x.texto)
+                                break
+                    elif t.len > 2 and t[1].texto == "->" and t[2].citado and contains(nombres, t[0].texto):
+                        append(salida, t[2].texto)
+    return salida
+
+func hora(t: f64) -> &strview:
+    ms := i64(t * 1000.0 + 0.5)
+    return dos(ms / 3_600_000) + ":" + dos(ms / 60_000 % 60) + ":" + dos(ms / 1000 % 60) + "," + ("00" if ms % 1000 < 10 else "0" if ms % 1000 < 100 else "") + ms % 1000
+
+func dos(n: i64) -> &strview:
+    return ("0" if n < 10 else "") + n
+
+func main():
+    t0 := clock()
+    if args().len < 2:
+        print(USO)
+        exit(2)
+    archivo := args()[1]
+    if archivo == "-version":
+        print("video ", VERSION)
+        return
+    if archivo == "-baja-voz":
+        baja_voz()
+        return
+    if archivo == "-biblioteca":
+        if args().len > 3:
+            termina_mal("usá -biblioteca [palabra o lámina.png]")
+        biblioteca_py(args()[2] if args().len > 2 else "")
+        return
+    if ends_with(archivo,".py"):
+        prueba_py(archivo)
+        return
+    fila := find(args(), "-cuadros") ifnull -1
+    if fila >= 0 and fila + 5 >= args().len:
+        termina_mal("usa -cuadros escena desde hasta cuantos h.png")
+    salida: &strview = ""
+    vistas := fila >= 0 or contains(args(),"-hoja") or contains(args(),"-hojas")
+    i := 2
+    vistos: &list[&strview] = heap([])
+    while i < args().len:
+        arg := args()[i]
+        i += 1
+        if not starts_with(arg,"-"):
+            if salida != "" or not ends_with(lower(arg),".mp4"):
+                termina_mal("argumento inesperado: "+arg+"; usá una salida .mp4")
+            salida = arg
+            continue
+        if contains(vistos,arg):
+            termina_mal("opción repetida: "+arg)
+        append(vistos,arg)
+        if arg == "-revisa" or arg == "-sin-voz" or arg == "-ffmpeg":
+            continue
+        if not contains(words("-alto -fps -escena -hoja -hojas -cuadros -hilos"),arg):
+            termina_mal("opción desconocida: "+arg)
+        n := 5 if arg == "-cuadros" else 1
+        for k in 0..n:
+            if i >= args().len or starts_with(args()[i],"-"):
+                termina_mal("faltan argumentos para "+arg)
+            if arg == "-alto" or arg == "-fps" or arg == "-hilos":
+                if (parse_int(args()[i]) ifnull 0) <= 0:
+                    termina_mal(arg+" necesita un entero positivo")
+            i += 1
+    revisa_nomas := contains(args(),"-revisa") or salida == "" and vistas
+    if salida == "" and not revisa_nomas:
+        termina_mal("falta salida.mp4 o -revisa")
+    if salida != "" and revisa_nomas:
+        termina_mal("-revisa no genera un mp4; quitá -revisa para grabarlo")
+    libro := abre_libro(archivo)
+    if libro is FsError:
+        termina_mal("" + libro)
+    elif libro is ErrorDeGuion:
+        termina_mal(archivo + ":" + libro.renglon + ": " + libro.que)
+    lee_lexico(libro.lexico, file_dir(program_path()) + "lexico.txt")
+    sola := opcion("-escena","")
+    if fila >= 0 and not contains(args(),"-hoja") and not contains(args(),"-hojas") and salida == "" and sola == "":
+        sola = args()[fila+1]
+    if sola.len > 0:
+        for k in reverse 0..libro.cuadros.len:
+            if libro.cuadros[k].nombre != sola:
+                _ = remove(libro.cuadros, k)
+        if libro.cuadros.len == 0:
+            termina_mal("no hay una escena que se llame " + sola)
+    mal := compone(formulas_de(libro), libro.carpeta + "cache/tex")
+    if mal is ErrorDeTex:
+        termina_mal(archivo + ": la formula \"" + mal.formula + "\": " + mal.que)
+    t1 := clock()
+    voces := heap(libro.carpeta + "cache/voz")
+    textos: &list[&strview] = heap([])
+    for c in libro.cuadros:
+        for p in c.parrafos:
+            append(textos, p.texto)
+    dudas := raras(textos, libro.lexico)
+    if dudas.len > 0:
+        print("  ? la voz puede leer mal: ", join(dudas, " "), "  (se arregla en lexico.txt, GPU=ge pe u, o en el guion, <x²|equis al cuadrado>)")
+    if not revisa_nomas and not contains(args(), "-sin-voz"):
+        modelos := carpeta_de_voz()
+        if falta_voz(modelos):
+            print("falta la voz; la bajo una sola vez (400 MB)")
+            baja_voz()
+        cuantas, segundos := graba_lo_que_falta(textos, libro.lexico, voces, file_dir(program_path()) + "lib", modelos)
+        if cuantas > 0:
+            print("voz: ", cuantas, " oraciones, ", fixed(segundos, 1), " s de audio en ", fixed(clock() - t1, 1), " s")
+    t2 := clock()
+    fuentes := carga_fuentes()
+    total_dura := 0.0
+    avisos := 0
+    fallo := false
+    for c in libro.cuadros:
+        c.solo_medidas = revisa_nomas and opcion("-hojas", "").len == 0 and opcion("-hoja", "").len == 0 and not contains(args(), "-cuadros")
+        c.escena.fuentes = fuentes
+        for p in c.parrafos:
+            append(c.voces, habla(p.texto, libro.lexico, voces))
+        peor := arma(c)
+        if peor is ErrorDeGuion: # sigue con las demas, para decir todos los errores juntos
+            eprint(archivo, ":", peor.renglon, ": ", peor.que)
+            fallo = true
+            continue
+        if revisa_nomas:
+            print("  ", c.nombre, "  ", fixed(c.escena.dura, 1), " s  movimiento ", fixed(c.movimiento * 100.0, 0), "%  pantalla media ", fixed(c.ocupacion * 100.0, 1), "%")
+        for a in c.avisos:
+            print("  ! ", c.nombre, ", ", a)
+        avisos += c.avisos.len
+        total_dura += c.escena.dura
+    if fallo:
+        exit(1)
+    print(libro.cuadros.len, " escenas, ", fixed(total_dura / 60.0, 1), " min, ", avisos, " avisos; armadas en ", fixed((clock() - t2) * 1000.0, 0), " ms")
+    if fila >= 0:
+        desde := parse_float(args()[fila + 2]) ifnull termina_mal("desde va en segundos")
+        hasta := parse_float(args()[fila + 3]) ifnull termina_mal("hasta va en segundos")
+        n := parse_int(args()[fila + 4]) ifnull termina_mal("cuantos es un entero de 1 a 32")
+        encontrada := false
+        for c in libro.cuadros:
+            if c.nombre == args()[fila+1]:
+                tira_de_cuadros(ptr(c.escena),desde,hasta,n,args()[fila+5])
+                encontrada = true
+                break
+        if not encontrada:
+            termina_mal("no hay una escena que se llame "+args()[fila+1])
+    carpeta := opcion("-hojas", "")
+    if carpeta.len > 0:
+        _ = make_dir(carpeta)
+        haciendo: &list[Thread[null]] = heap([])
+        for c in libro.cuadros:
+            append(haciendo, parallel hoja(ptr(c.escena), heap(carpeta + "/" + c.nombre + ".png")))
+        for h in haciendo:
+            wait(h)
+    if opcion("-hoja", "").len > 0:
+        hoja_general(libro, opcion("-hoja", ""))
+    if revisa_nomas:
+        return
+    t3 := clock()
+    w := heap(Trabajo{libro = ptr(libro), tandas = heap([]), empieza = heap([]), mueve = heap([]), hilos = clamp(entero("-hilos", cores()), 1, 16), alto = entero("-alto", 1080), fps = entero("-fps", 60)})
+    total := 0
+    for k, c in libro.cuadros:
+        append(w.empieza, total)
+        e := ptr(c.escena)
+        n := i64(e.dura * f64(w.fps) + 0.5)
+        for j in 0..n:
+            append(w.mueve, j == 0)
+        for a in e.animaciones: # los cuadros en los que alguna animacion cambia algo
+            if a.desde == a.hasta and a.t1 > a.t0:
+                continue
+            for j in max(i64(a.t0 * f64(w.fps)), 0)..=min(i64(a.t1 * f64(w.fps)) + 1, n - 1):
+                if a.t0 <= f64(j) / f64(w.fps) and a.t1 > f64(j - 1) / f64(w.fps):
+                    w.mueve[total + j] = true
+        libre := 0
+        while libre < n:
+            desde := libre
+            while libre < n and w.mueve[total + libre] and libre - desde < 12:
+                libre += 1
+            if libre > desde:
+                append(w.tandas, Tanda{k, desde, libre})
+            else:
+                libre += 1
+        total += n
+    m := crea_mp4(salida, w.alto * 16 / 9, w.alto, w.fps, 78, HZ, contains(args(), "-ffmpeg"))
+    if m is ErrorDeVideo:
+        termina_mal(m.paso + " " + hex(u32(m.codigo)))
+    pista := lleno(total * HZ / w.fps, i16(0))
+    subtitulos := heap("")
+    cuantos := 0
+    for k, c in libro.cuadros:
+        antes := f64(w.empieza[k]) / f64(w.fps)
+        for v in c.voces:
+            en := i64((antes + v.desde) * f64(HZ))
+            for j, x in v.muestras:
+                if en + j < pista.len:
+                    pista[en + j] = x
+            for s in v.subtitulos:
+                cuantos += 1
+                subtitulos += "" + cuantos + "\n" + hora(antes + v.desde + s.desde) + " --> " + hora(antes + v.desde + s.hasta) + "\n" + s.texto + "\n\n"
+    sin_punto := salida[:salida.len - path_extension(salida).len]
+    _ = write_file(sin_punto + ".srt", subtitulos)
+    trabajan: &list[Thread[null]] = heap([])
+    for k in 0..w.hilos:
+        append(trabajan, parallel dibuja_tandas(w, k))
+    escritos := 0
+    esperando := 0.0
+    codificando := 0.0
+    sonido := 0
+    for k, t in w.tandas:
+        for c in t.desde..t.hasta:
+            u0 := clock()
+            q := receive(w.canales[k % w.hilos]) ifnull break
+            u1 := clock()
+            esperando += u1 - u0
+            a := w.empieza[t.cuadro] + c
+            sigue := a + 1
+            while sigue < total and not w.mueve[sigue]:
+                sigue += 1
+            largo := q.largo
+            datos := q.datos
+            # Las escenas con dibujos conservan un solo cuadro por tramo quieto.
+            con_dibujo := libro.cuadros[t.cuadro].escena.dibujos.len > 0
+            while a < sigue:
+                b := sigue if con_dibujo else min(a + w.fps / 2, sigue)
+                otro := q
+                if b < sigue:
+                    otro = pedazo(largo)
+                    _ = memcpy(otro.datos, datos, largo)
+                peor := escribe_cuadro(m, otro, f64(a) / f64(w.fps), f64(b - a) / f64(w.fps))
+                if peor is ErrorDeVideo:
+                    termina_mal(peor.paso + " " + hex(u32(peor.codigo)))
+                escritos += 1
+                a = b
+            hasta := min(sigue * HZ / w.fps, pista.len)
+            if hasta - sonido > HZ / 2 or sigue == total:
+                _ = escribe_sonido(m, pista[sonido:hasta], sonido)
+                sonido = hasta
+            codificando += clock() - u1
+    for t in trabajan:
+        wait(t)
+    cerro := termina(m)
+    if cerro is ErrorDeVideo:
+        termina_mal("" + cerro.paso)
+    dibujando := 0.0
+    for d in w.dibujando:
+        dibujando += d
+    print(salida, ": ", w.alto, "p", w.fps, ", ", fixed(total_dura / 60.0, 1), " min en ", fixed(clock() - t3, 1), " s de render y ", fixed(clock() - t0, 1), " s en total")
+    print("  ", escritos, " cuadros codificados; dibujar llevo ", fixed(dibujando, 1), " s entre ", w.hilos, " hilos; el video espero dibujos ", fixed(esperando, 1), " s y a la placa ", fixed(codificando, 1), " s")
+
+priv func muestra_dibujo(ruta: &strview,fuentes: &list[Font],datos: &list[Trozo],desde: f64,hasta: f64,fin: &listview[Trozo] = []) -> *Escena:
+    g := heap(Cuadro{carpeta=file_dir(ruta),lineal=true})
+    e := ptr(g.escena)
+    e.fuentes = fuentes
+    e.dura = hasta
+    cam := pone(g,Camara,960,540,0,0,0)
+    empieza_en(g,cam,ALFA,1)
+    pieza := Pieza{datos=datos,zona=5,nombre="muestra",clase="dibujo"}
+    error := crea_dibujo(g,pieza,ruta)
+    if error is ErrorDeGuion:
+        termina_mal(error.que)
+    g.t = desde
+    fallo := asigna_dibujo(g,e.dibujos[0],fin,"",hasta-desde)
+    if fallo is ErrorDeGuion:
+        termina_mal(fallo.que)
+    ordena(e)
+    return e
+
+priv func prueba_py(ruta: &strview):
+    if args().len < 7 or args()[2] != "-cuadros" or (args().len-7)%3 != 0:
+        termina_mal("usá video dibujo.py -cuadros 0 4 6 fila.png [avance 0 1]")
+    desde := parse_float(args()[3]) ifnull termina_mal("desde va en segundos")
+    hasta := parse_float(args()[4]) ifnull termina_mal("hasta va en segundos")
+    n := parse_int(args()[5]) ifnull termina_mal("cuántos es un entero de 1 a 32")
+    inicio: &list[Trozo] = heap([])
+    fin: &list[Trozo] = heap([])
+    append(inicio,Trozo{ruta,false})
+    i := 7
+    while i < args().len:
+        append(inicio,Trozo{args()[i],false})
+        append(inicio,Trozo{args()[i+1],false})
+        append(fin,Trozo{args()[i],false})
+        append(fin,Trozo{args()[i+2],false})
+        i += 3
+    e := muestra_dibujo(ruta,carga_fuentes(),inicio,desde,hasta,fin)
+    tira_de_cuadros(e,desde,hasta,n,args()[6])
+
+priv func biblioteca_py(filtro: &strview):
+    carpeta := file_dir(program_path())+"biblioteca/"
+    archivos := list_dir(carpeta)
+    if archivos is FsError:
+        termina_mal("no pude abrir "+carpeta)
+    vistas: &list[Cuadrito] = heap([])
+    rotulos: &list[&strview] = heap([])
+    hoja := ends_with(lower(filtro),".png")
+    fuentes: &list[Font] = heap([])
+    if hoja:
+        fuentes = carga_fuentes()
+    for nombre in archivos:
+        if not ends_with(nombre,".py") or starts_with(nombre,"_"):
+            continue
+        with scratch():
+            ruta := carpeta+nombre
+            datos := read_file(ruta)
+            if datos is FsError:
+                termina_mal("no pude leer "+ruta)
+            defer free(datos)
+            fuente := sin_bom(view(datos))
+            breve: &strview = ""
+            muestra: &strview = ""
+            dibuja := false
+            for linea in split(fuente,"\n"):
+                if starts_with(linea,"def dibuja("):
+                    dibuja = true
+                if starts_with(linea,"# muestra:"):
+                    muestra = trim(linea[10:])
+                elif breve == "" and starts_with(linea,"#"):
+                    breve = trim(linea[1:])
+            if not dibuja:
+                continue
+            base := nombre[:nombre.len-3]
+            if hoja:
+                e := muestra_dibujo(ruta,fuentes,trozos(base+" "+muestra),0,1)
+                append(vistas,Cuadrito{e,1})
+                append(rotulos,base)
+            else:
+                a: Arena
+                defer free(a)
+                p,error := carga_dibujo(a,ruta,carpeta)
+                if error != "":
+                    termina_mal(error)
+                ficha := base+"("+join(parametros_py(p),", ")+")  "+breve
+                if find(lower(ficha),lower(filtro)) is i64:
+                    print(ficha)
+    if hoja:
+        if vistas.len == 0:
+            termina_mal("no hay dibujos en "+carpeta)
+        lamina_py(vistas,rotulos,min(vistas.len,5),filtro)

@@ -1,0 +1,2195 @@
+# Programa inmutable, una arena por cuadro. Las instrucciones direccionan
+# variables por ranura. Solo la preparacion puede escribir en la arena comun.
+use math
+use fs
+
+type enum ClasePy = SinPy|NadaPy|NumPy|BoolPy|CadPy|ListaPy|TuplaPy|DicPy|FuncPy|ColorPy|SetPy|TipoPy|InstanciaPy|MetodoPy
+
+type ValorPy:
+    tipo: ClasePy
+    n: f64
+    obj: *ObjetoPy @n
+
+type ObjetoPy:
+    s: &strview = ""
+    v: &list[ValorPy] = heap([])
+    claves: &list[ValorPy] = heap([])
+    fijo: bool
+    id: i64
+    entorno: *MarcoPy
+
+type NativaPy = func(*Maquina, &strview, &listview[ValorPy], bool) -> ValorPy
+
+priv type enum CodigoPy = Literal|Carga|Guarda|Descarta|DuplicaPar|Opera|SumaPy|RestaPy|ProductoPy|DivisionPy|Negativo|Invierte|Salta|SiNo|CortoY|CortoO|Construye|Subindice|Rebana|Escribe|LlamaPy|Retorna|DefinePy|EntraPy|SalePy|Itera|Siguiente|Desarma|Agrega|Formato|AtributoPy
+
+priv type OrdenPy:
+    op: CodigoPy
+    linea: i64
+    a: i64
+    b: i64
+    s: &strview = ""
+    v: ValorPy
+    expandir: &listview[i64] = []
+    nombres: &listview[&strview] = []
+
+priv type RutinaPy:
+    nombre: &strview
+    archivo: &strview
+    codigo: &list[OrdenPy]
+    locales: &list[&strview]
+    cierre: &list[&strview]
+    clase: bool
+    variadica: bool
+    globales: &list[&strview]
+    padre: *RutinaPy
+    id: i64
+    parametros: i64
+    nativa: NativaPy
+    contexto: bool
+    externa: bool
+    prefijo: &strview = ""
+
+priv type MarcoPy:
+    datos: &list[ValorPy]
+    fijo: bool
+    padre: *MarcoPy
+
+type ProgramaPy:
+    mem: *Arena
+    funciones: &list[*RutinaPy]
+    nombres: &list[&strview]
+    valores: &list[ValorPy]
+    modulos: &list[&strview]
+    biblioteca: &strview
+    usa_tiempo: bool
+    entrada: ValorPy
+
+type Maquina:
+    p: *ProgramaPy
+    mem: *Arena
+    datos: *byte
+    prepara: bool
+    tiempo: f64
+    semilla: u32 = 42
+    error: &strview = ""
+    archivo: &strview = ""
+    linea: i64 = 1
+    saldo: i64 = 20_000_000
+    espacio: i64 = 2_000_000
+    nivel: i64
+
+inline func numero_py(x: f64) -> ValorPy:
+    return ValorPy{NumPy, x}
+
+inline func nada_py() -> ValorPy:
+    return ValorPy{tipo = NadaPy}
+
+priv func logico_py(x: bool) -> ValorPy:
+    return ValorPy{BoolPy, 1.0 if x else 0.0}
+
+func texto_py(a: *Arena, s: &strview) -> ValorPy:
+    return ValorPy{tipo = CadPy, obj = arena(a, ObjetoPy{s = arena(a, s)})}
+
+func lista_py(a: *Arena, fijo: bool = true, tipo: ClasePy = ListaPy) -> ValorPy:
+    return ValorPy{tipo = tipo, obj = arena(a, ObjetoPy{v = arena(a, []), claves = arena(a, []), fijo = fijo})}
+
+func falla_py(m: *Maquina, s: &strview) -> ValorPy:
+    if m.error == "":
+        m.error = arena(m.mem, m.archivo + ":" + m.linea + ": " + s)
+    return nada_py()
+
+func reserva_py(m: *Maquina, n: i64) -> bool:
+    if n < 0 or n > m.espacio:
+        _ = falla_py(m, "demasiados datos; acortá las listas o los bucles")
+        return false
+    m.espacio -= n
+    return true
+
+inline func es_lista_py(v: ValorPy) -> bool:
+    return v.tipo == ListaPy or v.tipo == TuplaPy
+
+func real_py(m: *Maquina, v: ValorPy) -> f64:
+    if v.tipo == NumPy or v.tipo == BoolPy:
+        return v.n
+    _ = falla_py(m, "se esperaba un número")
+    return 0.0
+
+func cadena_py(m: *Maquina, v: ValorPy) -> &strview:
+    if v.tipo == CadPy:
+        return v.obj.s
+    _ = falla_py(m, "se esperaba un texto entre comillas")
+    return ""
+
+priv func ranura(p: *ProgramaPy, s: &strview) -> i64:
+    k := find(p.nombres, s)
+    if k is i64:
+        return k
+    append(p.nombres, arena(p.mem,s))
+    append(p.valores, ValorPy{})
+    return p.nombres.len - 1
+
+priv func rutina(p: *ProgramaPy, nombre: &strview, archivo: &strview) -> *RutinaPy:
+    a := p.mem
+    r := arena(a, RutinaPy{nombre = nombre, archivo = archivo, codigo = arena(a, []), locales = arena(a, []), cierre = arena(a, []), globales = arena(a, []), id = p.funciones.len})
+    append(p.funciones, r)
+    return r
+
+func programa_py(a: *Arena, biblioteca: &strview = "") -> *ProgramaPy:
+    p := arena(a, ProgramaPy{mem = a, funciones = arena(a, []), nombres = arena(a, []), valores = arena(a, []), modulos = arena(a, []), biblioteca = arena(a,biblioteca)})
+    _ = rutina(p, "<preparación>", "")
+    k := ranura(p, "tiempo")
+    p.valores[k] = numero_py(0.0)
+    return p
+
+# Firma separada por espacios. Los valores por defecto son los últimos.
+func nativa_py(p: *ProgramaPy, firma: &strview, fn: NativaPy, contexto: bool = false, ..defectos: ValorPy):
+    t := words(arena(p.mem,firma))
+    r := rutina(p, t[0], "")
+    r.externa = true
+    r.contexto = contexto
+    r.nativa = fn
+    for s in t[1:]:
+        append(r.locales, s)
+    r.parametros = r.locales.len
+    v := lista_py(p.mem, true, FuncPy)
+    v.obj.id = r.id
+    for d in defectos:
+        append(v.obj.v, d)
+    k := ranura(p, r.nombre)
+    p.valores[k] = v
+
+priv type FichaPy:
+    s: &strview
+    linea: i64
+    clase: i64 = 0 # 1 nombre, 2 número, 3 texto, 4 f-string
+
+priv type LazoPy:
+    inicio: i64
+    salidas: &list[i64]
+    niveles: i64
+    iterador: bool
+
+priv type LeePy:
+    m: *Maquina
+    r: *RutinaPy
+    t: &list[FichaPy]
+    pos: i64
+    lazos: &list[LazoPy]
+    niveles: i64
+    profundidad: i64
+    alias: &list[&strview]
+    prefijos: &list[&strview]
+    anonimas: i64
+
+priv func letra_py(c: byte) -> bool:
+    return c >= 'a' and c <= 'z' or c >= 'A' and c <= 'Z' or c == '_' or c >= 128
+
+priv func dig_py(c: byte) -> bool:
+    return c >= '0' and c <= '9'
+
+priv func fichas(m: *Maquina, s: &strview, linea: i64 = 1) -> &list[FichaPy]:
+    t: &list[FichaPy] = arena(m.mem, [])
+    sangria := arena(m.mem, [0])
+    i := 0
+    nivel := 0
+    inicio := true
+    while i < s.len and m.error == "":
+        m.linea = linea
+        j := i
+        while i < s.len and (s[i] == ' ' or s[i] == '\t' or s[i] == '\r'):
+            i += 1
+        if i == s.len:
+            break
+        c := s[i]
+        if c == '#':
+            while i < s.len and s[i] != '\n':
+                i += 1
+            continue
+        if c == '\n':
+            if not inicio and nivel == 0:
+                append(t, FichaPy{"\n", linea, 0})
+            inicio = nivel == 0
+            linea += 1
+            i += 1
+            continue
+        if inicio:
+            n := i - j
+            if n > sangria[sangria.len - 1]:
+                append(sangria, n)
+                append(t, FichaPy{"<entra>", linea, 0})
+            while n < sangria[sangria.len - 1]:
+                _ = pop(sangria)
+                append(t, FichaPy{"<sale>", linea, 0})
+            if n != sangria[sangria.len - 1]:
+                _ = falla_py(m, "sangría desigual; usá cuatro espacios por nivel")
+            inicio = false
+        j = i
+        i += 1
+        formato := c == 'f' and i < s.len and (s[i] == '"' or s[i] == '\'')
+        if formato or c == '"' or c == '\'':
+            if formato:
+                c = s[i]
+                i += 1
+            triple := i + 1 < s.len and s[i] == c and s[i+1] == c
+            if triple:
+                i += 2
+            b := arena(m.mem, "")
+            origen := linea
+            while i < s.len:
+                if s[i] == c and (not triple or i + 2 < s.len and s[i+1] == c and s[i+2] == c):
+                    break
+                if s[i] == '\n':
+                    if not triple:
+                        break
+                    linea += 1
+                if s[i] == '\\' and i + 1 < s.len:
+                    i += 1
+                    if s[i] == 'n':
+                        b += "\n"
+                    elif s[i] == 't':
+                        b += "\t"
+                    else:
+                        b += s[i:i+1]
+                else:
+                    b += s[i:i+1]
+                i += 1
+            if i >= s.len or s[i] != c:
+                _ = falla_py(m, "faltan las comillas de cierre")
+                break
+            i += 3 if triple else 1
+            append(t, FichaPy{b, origen, 4 if formato else 3})
+        elif letra_py(c):
+            while i < s.len and (letra_py(s[i]) or dig_py(s[i])):
+                i += 1
+            append(t, FichaPy{s[j:i], linea, 1})
+        elif dig_py(c) or c == '.' and i < s.len and dig_py(s[i]):
+            while i < s.len and (dig_py(s[i]) or s[i] == '.' or s[i] == '_'):
+                i += 1
+            if i < s.len and (s[i] == 'e' or s[i] == 'E'):
+                i += 1
+                if i < s.len and (s[i] == '+' or s[i] == '-'):
+                    i += 1
+                while i < s.len and dig_py(s[i]):
+                    i += 1
+            append(t, FichaPy{s[j:i], linea, 2})
+        else:
+            if c == '(' or c == '[' or c == '{':
+                nivel += 1
+            if c == ')' or c == ']' or c == '}':
+                nivel -= 1
+            if i < s.len and (s[i] == '=' and contains("<>=!+-*/%",s[j:j+1]) or c == '*' and s[i] == '*' or c == '/' and s[i] == '/'):
+                i += 1
+            append(t, FichaPy{s[j:i], linea, 0})
+    if not inicio:
+        append(t, FichaPy{"\n", linea, 0})
+    for k in 1..sangria.len:
+        append(t, FichaPy{"<sale>", linea, 0})
+    append(t, FichaPy{"", linea, 0})
+    return t
+
+
+priv func mira_py(l: *LeePy, d: i64 = 0) -> &strview:
+    if l.m.error != "" or l.pos + d >= l.t.len:
+        return ""
+    t := l.t[l.pos+d]
+    return "<texto>" if t.clase >= 3 else t.s
+
+priv func toma_py(l: *LeePy) -> FichaPy:
+    f := l.t[min(l.pos, l.t.len-1)]
+    l.m.linea = f.linea
+    if l.pos < l.t.len-1:
+        l.pos += 1
+    return f
+
+priv func acepta_py(l: *LeePy, s: &strview) -> bool:
+    if mira_py(l) != s:
+        return false
+    _ = toma_py(l)
+    return true
+
+priv func exige_py(l: *LeePy, s: &strview):
+    if not acepta_py(l, s):
+        l.m.linea = l.t[l.pos].linea
+        encontrado := mira_py(l)
+        if encontrado == "\n" or encontrado == "":
+            encontrado = "fin de línea"
+        _ = falla_py(l.m, "se esperaba " + ("el fin de la línea" if s == "\n" else "sangría" if s == "<entra>" else "'" + s + "'") + ", encontré '" + encontrado + "'")
+
+priv func nombre_py(l: *LeePy) -> &strview:
+    f := toma_py(l)
+    if f.clase != 1:
+        _ = falla_py(l.m, "se esperaba un nombre")
+    return f.s
+
+priv func emite(l: *LeePy, op: CodigoPy, a: i64 = 0, s: &strview = "", v: ValorPy = ValorPy{}) -> i64:
+    k := l.r.codigo.len
+    rapido := op
+    if op == Opera:
+        rapido = SumaPy if s == "+" else RestaPy if s == "-" else ProductoPy if s == "*" else DivisionPy if s == "/" else Opera
+    append(l.r.codigo, OrdenPy{op = rapido, linea = l.m.linea, a = a, s = s, v = v})
+    return k
+
+priv func destino(l: *LeePy, k: i64):
+    l.r.codigo[k].a = l.r.codigo.len
+
+priv func local_py(l: *LeePy, s: &strview):
+    if find(l.r.cierre,s) is i64:
+        return
+    if l.r.id != 0 and l.r.nombre != "<módulo>" and find(l.r.globales, s) is null and find(l.r.locales, s) is null:
+        append(l.r.locales, s)
+    if l.r.id == 0 or l.r.nombre == "<módulo>" or find(l.r.globales, s) is i64:
+        _ = ranura(l.m.p, l.r.prefijo + s)
+
+priv func guarda_py(l: *LeePy, s: &strview):
+    local_py(l, s)
+    _ = emite(l, Guarda, 0, s)
+
+priv func prioridad(s: &strview) -> i64:
+    if s == "or":
+        return 2
+    if s == "and":
+        return 3
+    if s == "<" or s == ">" or s == "==" or s == "!=" or s == "<=" or s == ">=" or s == "in" or s == "is":
+        return 4
+    if s == "+" or s == "-" or s == "|" or s == "&" or s == "^":
+        return 5
+    if s == "*" or s == "/" or s == "//" or s == "%":
+        return 6
+    return 8 if s == "**" else 0
+
+priv func formato_py(l: *LeePy, f: FichaPy):
+    _ = emite(l, Literal, 0, "", texto_py(l.m.mem, ""))
+    i := 0
+    while i < f.s.len and l.m.error == "":
+        if i+1 < f.s.len and f.s[i] == '{' and f.s[i+1] == '{':
+            _ = emite(l,Literal,0,"",texto_py(l.m.mem,"{"))
+            _ = emite(l,Opera,0,"+")
+            i += 2
+            continue
+        j := i
+        while i < f.s.len and f.s[i] != '{':
+            i += 1
+        if i > j:
+            _ = emite(l, Literal, 0, "", texto_py(l.m.mem, replace(f.s[j:i],"}}","}")))
+            _ = emite(l, Opera, 0, "+")
+        if i == f.s.len:
+            break
+        if i+1 < f.s.len and f.s[i+1] == '{':
+            continue
+        i += 1
+        j = i
+        while i < f.s.len and f.s[i] != '}' and f.s[i] != ':':
+            i += 1
+        antes := l.t
+        pos := l.pos
+        l.t = fichas(l.m, f.s[j:i], f.linea)
+        l.pos = 0
+        expr_py(l)
+        exige_py(l, "\n")
+        l.t = antes
+        l.pos = pos
+        spec: &strview = ""
+        if i < f.s.len and f.s[i] == ':':
+            j = i+1
+            while i < f.s.len and f.s[i] != '}':
+                i += 1
+            spec = f.s[j:i]
+        if i >= f.s.len:
+            _ = falla_py(l.m,"falta } en el texto")
+        i += 1
+        _ = emite(l,Formato,0,spec)
+        _ = emite(l, Opera, 0, "+")
+
+priv func variables_py(l: *LeePy) -> &list[&strview]:
+    nombres: &list[&strview] = arena(l.m.mem,[])
+    if l.profundidad > 64:
+        _ = falla_py(l.m,"demasiados niveles de tuplas")
+        return nombres
+    while l.m.error == "":
+        if acepta_py(l,"("):
+            l.profundidad += 1
+            append(nombres,"(")
+            for s in variables_py(l):
+                append(nombres,s)
+            append(nombres,")")
+            l.profundidad -= 1
+            exige_py(l,")")
+        else:
+            append(nombres,nombre_py(l))
+        if not acepta_py(l,","):
+            break
+    return nombres
+
+priv func reparte_py(l: *LeePy, nombres: &listview[&strview]):
+    nivel := 0
+    n := 0
+    for s in nombres:
+        if nivel == 0:
+            n += 1
+        if s == "(":
+            nivel += 1
+        elif s == ")":
+            nivel -= 1
+    if n > 1:
+        _ = emite(l,Desarma,n)
+    inicio := 0
+    for j,s in nombres:
+        if s == "(":
+            if nivel == 0:
+                inicio = j+1
+            nivel += 1
+        elif s == ")":
+            nivel -= 1
+            if nivel == 0:
+                reparte_py(l,nombres[inicio:j])
+        elif nivel == 0:
+            guarda_py(l,s)
+
+priv func anonima_py(l: *LeePy) -> &strview:
+    l.anonimas += 1
+    return arena(l.m.mem,"$" + l.anonimas)
+
+priv func comprension_py(l: *LeePy,inicio: i64,tipo: i64):
+    copia: &list[OrdenPy] = arena(l.m.mem,l.r.codigo[inicio:])
+    l.r.codigo.len = inicio
+    lista := emite(l,Construye)
+    l.r.codigo[lista].b = tipo
+    vueltas: &list[i64] = arena(l.m.mem,[])
+    nombres: &list[&strview] = arena(l.m.mem,[])
+    internas: &list[&strview] = arena(l.m.mem,[])
+    desde: &list[i64] = arena(l.m.mem,[])
+    while l.m.error == "":
+        vars := variables_py(l)
+        exige_py(l,"in")
+        expr_py(l,2)
+        _ = emite(l,Itera)
+        vuelve := emite(l,Siguiente)
+        append(vueltas,vuelve)
+        base := internas.len
+        for s in vars:
+            append(nombres,s)
+            append(internas,s if s == "(" or s == ")" else anonima_py(l))
+            append(desde,l.r.codigo.len)
+        reparte_py(l,internas[base:])
+        while acepta_py(l,"if"):
+            expr_py(l,2)
+            _ = emite(l,SiNo,vuelve)
+        if not acepta_py(l,"for"):
+            break
+    delta := l.r.codigo.len-inicio
+    for o in copia:
+        q := o
+        if q.op == Salta or q.op == SiNo or q.op == CortoY or q.op == CortoO or q.op == Siguiente:
+            q.a += delta
+        append(l.r.codigo,q)
+    for i in inicio..l.r.codigo.len:
+        q := ptr(l.r.codigo[i])
+        if q.op == Carga:
+            for j,s in nombres:
+                if i >= desde[j] and s == q.s:
+                    q.s = internas[j]
+    k := emite(l,Agrega,tipo)
+    l.r.codigo[k].b = 2*(vueltas.len-1)
+    while vueltas.len > 0:
+        vuelve := pop(vueltas) ifnull 0
+        _ = emite(l,Salta,vuelve)
+        destino(l,vuelve)
+
+priv func coleccion_py(l: *LeePy, abre: &strview):
+    fin := ")" if abre == "(" else "]" if abre == "[" else "}"
+    tipo := 1 if abre == "(" else 2 if abre == "{" else 0
+    n := 0
+    while mira_py(l) != fin and l.m.error == "":
+        inicio := l.r.codigo.len
+        expr_py(l)
+        if tipo == 2:
+            if n == 0 and mira_py(l) != ":":
+                tipo = 3
+            else:
+                exige_py(l, ":")
+                expr_py(l)
+        if n == 0 and acepta_py(l,"for"):
+            comprension_py(l,inicio,0 if tipo == 1 else tipo)
+            exige_py(l, fin)
+            return
+        n += 1
+        if not acepta_py(l, ","):
+            if n == 1 and tipo == 1:
+                exige_py(l, fin)
+                return
+            break
+    exige_py(l, fin)
+    k := emite(l, Construye, n)
+    l.r.codigo[k].b = tipo
+
+priv func llamada_py(l: *LeePy, contexto: bool, extra: i64 = 0):
+    nombres: &list[&strview] = arena(l.m.mem, [])
+    expandir: &list[i64] = arena(l.m.mem,[])
+    n := extra
+    linea := l.m.linea
+    while mira_py(l) != ")" and l.m.error == "":
+        if acepta_py(l,"**"):
+            append(nombres,"**")
+            append(expandir,n)
+        elif mira_py(l, 1) == "=":
+            append(nombres, nombre_py(l))
+            exige_py(l, "=")
+        elif nombres.len > 0:
+            _ = falla_py(l.m, "los argumentos con nombre van al final")
+        elif acepta_py(l,"*"):
+            append(expandir,n)
+        inicio := l.r.codigo.len
+        expr_py(l)
+        if acepta_py(l,"for"):
+            comprension_py(l,inicio,0)
+            n += 1
+            break
+        n += 1
+        if not acepta_py(l, ","):
+            break
+    exige_py(l, ")")
+    k := emite(l, EntraPy if contexto else LlamaPy, n)
+    l.r.codigo[k].linea = linea
+    l.r.codigo[k].expandir = expandir
+    l.r.codigo[k].nombres = nombres
+
+priv func funcion_py(l: *LeePy, nombre: &strview, lambda_py: bool, clase: bool = false):
+    padre := l.r
+    r := rutina(l.m.p, nombre, padre.archivo)
+    r.padre = padre
+    r.prefijo = padre.prefijo
+    r.clase = clase
+    if clase:
+        if acepta_py(l,"("):
+            exige_py(l,")")
+    elif not lambda_py:
+        exige_py(l, "(")
+    n := 0
+    while not clase and mira_py(l) != (":" if lambda_py else ")") and l.m.error == "":
+        r.variadica = acepta_py(l,"*")
+        s := nombre_py(l)
+        if find(r.locales, s) is i64:
+            _ = falla_py(l.m, "parámetro repetido: " + s)
+        append(r.locales, s)
+        if r.variadica:
+            break
+        if acepta_py(l, "="):
+            expr_py(l)
+            n += 1
+        elif n > 0:
+            _ = falla_py(l.m, "faltó el valor por defecto de " + s)
+        if not acepta_py(l, ","):
+            break
+    r.parametros = r.locales.len - (1 if r.variadica else 0)
+    l.r = r
+    if lambda_py:
+        exige_py(l, ":")
+        expr_py(l)
+        _ = emite(l, Retorna)
+    else:
+        if not clase:
+            exige_py(l, ")")
+        lazos := l.lazos
+        niveles := l.niveles
+        l.lazos = arena(l.m.mem, [])
+        l.niveles = 0
+        bloque_py(l)
+        l.lazos = lazos
+        l.niveles = niveles
+    l.r = padre
+    k := emite(l, DefinePy, n)
+    l.r.codigo[k].b = r.id
+    if clase:
+        _ = emite(l,LlamaPy)
+    if not lambda_py:
+        guarda_py(l, nombre)
+
+priv func expr_py(l: *LeePy, minimo: i64 = 1):
+    if l.m.error != "":
+        return
+    if l.profundidad > 80:
+        _ = falla_py(l.m, "expresión demasiado anidada")
+        return
+    l.profundidad += 1
+    comienzo := l.r.codigo.len
+    f := toma_py(l)
+    s := f.s
+    if f.clase == 3:
+        _ = emite(l, Literal, 0, "", texto_py(l.m.mem, s))
+    elif f.clase == 4:
+        formato_py(l, f)
+    elif f.clase == 2:
+        x := parse_float(replace(s, "_", ""))
+        if x is f64:
+            _ = emite(l, Literal, 0, "", numero_py(x))
+        else:
+            _ = falla_py(l.m, "número mal escrito: " + s)
+    elif s == "True" or s == "False" or s == "None":
+        _ = emite(l, Literal, 0, "", nada_py() if s == "None" else logico_py(s == "True"))
+    elif s == "-" or s == "+" or s == "not":
+        expr_py(l, 4 if s == "not" else 7)
+        if s != "+":
+            _ = emite(l, Negativo if s == "-" else Invierte)
+    elif s == "(" or s == "[" or s == "{":
+        coleccion_py(l, s)
+    elif s == "lambda":
+        funcion_py(l, "<lambda>", true)
+    elif f.clase == 1:
+        nombre := s
+        k := find(l.alias,s)
+        if mira_py(l) == "." and k is i64:
+            _ = toma_py(l)
+            nombre = arena(l.m.mem,l.prefijos[k] + nombre_py(l))
+        _ = emite(l, Carga, 0, nombre)
+    else:
+        _ = falla_py(l.m, "se esperaba una expresión, encontré '" + s + "'")
+    comparaciones: &list[i64] = arena(l.m.mem,[])
+    while l.m.error == "":
+        op := mira_py(l)
+        if acepta_py(l, "("):
+            llamada_py(l, false)
+        elif acepta_py(l, "."):
+            metodo := nombre_py(l)
+            _ = emite(l,AtributoPy,0,metodo,texto_py(l.m.mem,metodo))
+        elif acepta_py(l, "["):
+            if mira_py(l) == ":":
+                _ = emite(l, Literal, 0, "", nada_py())
+            else:
+                expr_py(l)
+            if acepta_py(l, ":"):
+                for i in 0..2:
+                    if (i == 0 or acepta_py(l, ":")) and mira_py(l) != "]" and mira_py(l) != ":":
+                        expr_py(l)
+                    else:
+                        _ = emite(l, Literal, 0, "", nada_py())
+                _ = emite(l, Rebana)
+            else:
+                _ = emite(l, Subindice)
+            exige_py(l, "]")
+        elif minimo == 1 and acepta_py(l, "if"):
+            # Primero se ejecuta la condición, luego una sola de las ramas.
+            inicio := l.r.codigo.len
+            # La rama verdadera comienza en la primera instrucción de esta expresión.
+            antes := emite(l, Salta)
+            expr_py(l, 2)
+            exige_py(l, "else")
+            falso := emite(l, SiNo)
+            _ = emite(l, Salta, comienzo)
+            destino(l, falso)
+            expr_py(l)
+            destino(l, antes)
+            inserta_salto(l, comienzo, inicio + 1)
+        else:
+            no_en := op == "not" and mira_py(l,1) == "in"
+            pr := 4 if no_en else prioridad(op)
+            if pr < 4:
+                for j in comparaciones:
+                    destino(l,j)
+                clear(comparaciones)
+            if pr < minimo:
+                break
+            _ = toma_py(l)
+            if pr <= 3:
+                k := emite(l, CortoY if pr == 3 else CortoO)
+                expr_py(l, pr + 1)
+                destino(l, k)
+            else:
+                if no_en:
+                    op = toma_py(l).s
+                niega := no_en or op == "is" and acepta_py(l, "not")
+                expr_py(l, pr if pr == 8 else pr + 1)
+                encadena := pr == 4 and prioridad(mira_py(l)) == 4
+                aux := ""
+                if encadena:
+                    aux = anonima_py(l)
+                    guarda_py(l,aux)
+                    _ = emite(l,Carga,0,aux)
+                _ = emite(l, Opera, 0, op)
+                if niega:
+                    _ = emite(l, Invierte)
+                if encadena:
+                    append(comparaciones,emite(l,CortoY))
+                    _ = emite(l,Carga,0,aux)
+    l.profundidad -= 1
+
+
+priv func inserta_salto(l: *LeePy, inicio: i64, hasta: i64):
+    c := ptr(l.r.codigo)
+    _ = emite(l, Salta)
+    i := c.len-1
+    while i > inicio:
+        q := c[i-1]
+        if q.op == Salta or q.op == SiNo or q.op == CortoY or q.op == CortoO or q.op == Siguiente:
+            q.a += 1
+        c[i] = q
+        i -= 1
+    c[inicio] = OrdenPy{op = Salta, a = hasta+1, linea = l.m.linea}
+
+priv func varios_py(l: *LeePy):
+    expr_py(l)
+    n := 1
+    while acepta_py(l, ","):
+        expr_py(l)
+        n += 1
+    if n > 1:
+        k := emite(l, Construye, n)
+        l.r.codigo[k].b = 1
+
+priv func importa_py(l: *LeePy,s: &strview) -> &strview:
+    p := l.m.p
+    if s == "math" or s == "random":
+        return ""
+    prefijo := arena(p.mem,s+".")
+    if find(p.modulos,s) is null:
+        if p.modulos.len >= 32:
+            _ = falla_py(l.m,"demasiados módulos")
+            return prefijo
+        append(p.modulos,s)
+        r := rutina(p,"<módulo>",ruta_py(l.m,s+".py"))
+        r.padre = p.funciones[0]
+        r.prefijo = prefijo
+        compila_archivo(l.m,r)
+        antes := l.r
+        l.m.archivo = antes.archivo
+        while l.r.id != 0 and l.r.nombre != "<módulo>":
+            l.r = l.r.padre
+        k := emite(l,DefinePy)
+        l.r.codigo[k].b = r.id
+        _ = emite(l,LlamaPy)
+        _ = emite(l,Descarta,1)
+        l.r = antes
+    return prefijo
+
+priv func simple_py(l: *LeePy):
+    if acepta_py(l, "return"):
+        if l.r.id == 0:
+            _ = falla_py(l.m, "return va dentro de una función")
+        if mira_py(l) == "\n" or mira_py(l) == ";":
+            _ = emite(l, Literal, 0, "", nada_py())
+        else:
+            varios_py(l)
+        _ = emite(l, Retorna)
+    elif acepta_py(l, "pass"):
+        pass
+    elif mira_py(l) == "break" or mira_py(l) == "continue":
+        sale := toma_py(l).s == "break"
+        if l.lazos.len == 0:
+            _ = falla_py(l.m, "break y continue van dentro de for o while")
+            return
+        q := ptr(l.lazos[l.lazos.len-1])
+        for k in q.niveles..l.niveles:
+            _ = emite(l, SalePy)
+        if sale:
+            if q.iterador:
+                _ = emite(l, Descarta, 2)
+            append(q.salidas, emite(l, Salta))
+        else:
+            _ = emite(l, Salta, q.inicio)
+    elif acepta_py(l, "global"):
+        for s in variables_py(l):
+            append(l.r.globales, s)
+    elif acepta_py(l,"nonlocal"):
+        for s in variables_py(l):
+            append(l.r.cierre,s)
+    elif acepta_py(l,"from"):
+        prefijo := importa_py(l,nombre_py(l))
+        exige_py(l,"import")
+        if acepta_py(l,"*"):
+            if prefijo != "":
+                total := l.m.p.nombres.len
+                for i in 0..total:
+                    s := l.m.p.nombres[i]
+                    if starts_with(s,prefijo) and s.len > prefijo.len and s[prefijo.len] != '_' and s[prefijo.len] != '$':
+                        _ = emite(l,Carga,0,s)
+                        guarda_py(l,s[prefijo.len:])
+        else:
+            parentesis := acepta_py(l,"(")
+            while l.m.error == "" and mira_py(l) != ")":
+                s := nombre_py(l)
+                _ = emite(l,Carga,0,arena(l.m.mem,prefijo+s))
+                guarda_py(l,nombre_py(l) if acepta_py(l,"as") else s)
+                if not acepta_py(l,","):
+                    break
+            if parentesis:
+                exige_py(l,")")
+    elif acepta_py(l, "import"):
+        while l.m.error == "":
+            s := nombre_py(l)
+            prefijo := importa_py(l,s)
+            append(l.alias,nombre_py(l) if acepta_py(l,"as") else s)
+            append(l.prefijos,prefijo)
+            if not acepta_py(l, ","):
+                break
+    elif mira_py(l) == "try" or mira_py(l) == "raise" or mira_py(l) == "yield" or mira_py(l) == "except":
+        _ = falla_py(l.m, "no hay '" + mira_py(l) + "'; usá def, diccionarios, if o import archivo")
+    elif l.t[l.pos].clase == 1 and mira_py(l,1) == "[" and multiple_indexado(l):
+        pass
+    elif mira_py(l, 1) == "," or mira_py(l) == "(" and mira_py(l, 2) == "," and es_destino(l):
+        nombres := variables_py(l)
+        exige_py(l, "=")
+        varios_py(l)
+        reparte_py(l, nombres)
+    else:
+        inicio := l.r.codigo.len
+        expr_py(l)
+        if l.m.error != "":
+            return
+        s := mira_py(l)
+        if s == "=" or s == "+=" or s == "-=" or s == "*=" or s == "/=" or s == "%=":
+            _ = toma_py(l)
+            q := l.r.codigo[l.r.codigo.len-1]
+            if q.op == Carga and inicio+1 == l.r.codigo.len:
+                if s == "=":
+                    _ = pop(l.r.codigo)
+                varios_py(l)
+                if s != "=":
+                    _ = emite(l, Opera, 0, s[:1])
+                guarda_py(l, q.s)
+            elif q.op == Subindice or q.op == AtributoPy:
+                _ = pop(l.r.codigo)
+                if q.op == AtributoPy:
+                    _ = emite(l,Literal,0,"",q.v)
+                if s != "=":
+                    _ = emite(l, DuplicaPar)
+                    _ = emite(l, Subindice)
+                varios_py(l)
+                if s != "=":
+                    _ = emite(l, Opera, 0, s[:1])
+                _ = emite(l, Escribe)
+            else:
+                _ = falla_py(l.m, "asigná a un nombre o a lista[índice]")
+        else:
+            _ = emite(l, Descarta, 1)
+
+priv func es_destino(l: *LeePy) -> bool:
+    i := 1
+    while mira_py(l, i) != "" and mira_py(l, i) != "\n":
+        if mira_py(l, i) == ")":
+            return mira_py(l, i+1) == "="
+        i += 1
+    return false
+
+priv func bloque_py(l: *LeePy):
+    exige_py(l, ":")
+    if acepta_py(l, "\n"):
+        exige_py(l, "<entra>")
+        instrucciones_py(l)
+        exige_py(l, "<sale>")
+    else:
+        linea_py(l)
+
+priv func linea_py(l: *LeePy):
+    simple_py(l)
+    while acepta_py(l, ";") and mira_py(l) != "\n":
+        simple_py(l)
+    exige_py(l, "\n")
+
+priv func instrucciones_py(l: *LeePy):
+    if l.profundidad > 60:
+        _ = falla_py(l.m, "demasiados bloques anidados")
+        return
+    l.profundidad += 1
+    while mira_py(l) != "" and mira_py(l) != "<sale>":
+        l.m.linea = l.t[l.pos].linea
+        if acepta_py(l, "def"):
+            funcion_py(l, nombre_py(l), false)
+        elif acepta_py(l,"class"):
+            funcion_py(l,nombre_py(l),false,true)
+        elif acepta_py(l, "if"):
+            finales: &list[i64] = arena(l.m.mem, [])
+            while l.m.error == "":
+                expr_py(l)
+                k := emite(l, SiNo)
+                bloque_py(l)
+                append(finales, emite(l, Salta))
+                destino(l, k)
+                if not acepta_py(l, "elif"):
+                    break
+            if acepta_py(l, "else"):
+                bloque_py(l)
+            for j in finales:
+                destino(l, j)
+        elif mira_py(l) == "while" or mira_py(l) == "for":
+            it := toma_py(l).s == "for"
+            inicio := l.r.codigo.len
+            fin := inicio
+            if it:
+                nombres := variables_py(l)
+                exige_py(l, "in")
+                expr_py(l)
+                _ = emite(l, Itera)
+                inicio = emite(l, Siguiente)
+                fin = inicio
+                reparte_py(l, nombres)
+            else:
+                expr_py(l)
+                fin = emite(l, SiNo)
+            append(l.lazos, LazoPy{inicio, arena(l.m.mem, []), l.niveles, it})
+            bloque_py(l)
+            _ = emite(l, Salta, inicio)
+            destino(l, fin)
+            q := l.lazos[l.lazos.len-1]
+            _ = pop(l.lazos)
+            for j in q.salidas:
+                destino(l, j)
+        elif acepta_py(l, "with"):
+            antes := l.niveles
+            while l.m.error == "":
+                _ = emite(l, Carga, 0, nombre_py(l))
+                exige_py(l, "(")
+                llamada_py(l, true)
+                l.niveles += 1
+                if not acepta_py(l, ","):
+                    break
+            bloque_py(l)
+            for i in antes..l.niveles:
+                _ = emite(l, SalePy)
+            l.niveles = antes
+        else:
+            linea_py(l)
+    l.profundidad -= 1
+
+func ruta_py(m: *Maquina, nombre: &strview) -> &strview:
+    i := m.archivo.len
+    while i > 0 and m.archivo[i-1] != '/' and m.archivo[i-1] != '\\':
+        i -= 1
+    ruta := m.archivo[:i] + nombre
+    if m.p.biblioteca != "" and not path_exists(ruta):
+        ruta = m.p.biblioteca + "/" + nombre
+    return arena(m.mem, ruta)
+
+func sin_bom(s: &strview) -> &strview:
+    return s[3:] if s.len >= 3 and s[0] == 239 and s[1] == 187 and s[2] == 191 else s
+
+priv func compila_archivo(m: *Maquina, r: *RutinaPy):
+    datos := read_file(r.archivo)
+    if datos is FsError:
+        _ = falla_py(m, "no pude leer " + r.archivo + "; usá archivos locales, no la biblioteca de Python")
+        return
+    defer free(datos)
+    m.archivo = r.archivo
+    s: &strview = arena(m.mem, sin_bom(view(datos)))
+    l := LeePy{alias = arena(m.mem,[]), prefijos = arena(m.mem,[]), m = m, r = r, t = fichas(m, s), lazos = arena(m.mem, [])}
+    instrucciones_py(l)
+    if mira_py(l) != "":
+        _ = falla_py(m, "sangría inesperada")
+
+
+priv func enlaza_py(p: *ProgramaPy, r: *RutinaPy):
+    for i in 0..r.codigo.len:
+        q := ptr(r.codigo[i])
+        if q.op != Carga and q.op != Guarda:
+            continue
+        padre := r
+        while padre.id != 0:
+            k := find(padre.locales, q.s)
+            if k is i64:
+                q.a = k
+                break
+            if find(padre.globales, q.s) is i64:
+                padre = p.funciones[0]
+                break
+            padre = padre.padre
+            q.b += 1
+        if padre.id == 0:
+            q.b = -1
+            nombre := r.prefijo + q.s
+            q.a = ranura(p, nombre if find(p.nombres, nombre) is i64 else q.s)
+            if q.a == 0:
+                p.usa_tiempo = true
+
+priv func desconocido_py(m: *Maquina, s: &strview) -> ValorPy:
+    pista := ""
+    mejor := 3
+    for nombre in m.p.nombres:
+        if nombre == s or abs(nombre.len-s.len) > 2 or nombre.len > 100:
+            continue
+        d: array[i64, 101]
+        for j in 0..=nombre.len:
+            d[j] = j
+        for i in 0..s.len:
+            diag := d[0]
+            d[0] += 1
+            for j in 1..=nombre.len:
+                viejo := d[j]
+                d[j] = min(min(d[j-1], viejo)+1, diag + (0 if s[i] == nombre[j-1] else 1))
+                diag = viejo
+        if d[nombre.len] < mejor:
+            mejor = d[nombre.len]
+            pista = "; ¿quisiste decir " + nombre + "?"
+    return falla_py(m, "no conozco '" + s + "'" + pista)
+
+priv func cierto_py(x: ValorPy) -> bool:
+    switch x.tipo:
+    case CadPy:
+        return x.obj.s.len > 0
+    case DicPy, TuplaPy, ListaPy, SetPy:
+        return x.obj.v.len > 0
+    case NumPy, BoolPy:
+        return x.n != 0.0
+    case:
+        return x.tipo != NadaPy and x.tipo != SinPy
+
+priv func igual_py(m: *Maquina, x: ValorPy, y: ValorPy, nivel: i64 = 0) -> bool:
+    if x.tipo != y.tipo:
+        return false
+    if x.tipo == CadPy:
+        return x.obj.s == y.obj.s
+    if x.tipo == SetPy or x.tipo == DicPy:
+        if x.obj.v.len != y.obj.v.len or nivel > 32:
+            return false
+        for i,z in secuencia_py(m,x):
+            j := busca_py(m,secuencia_py(m,y),z)
+            if j < 0 or x.tipo == DicPy and not igual_py(m,x.obj.v[i],y.obj.v[j],nivel+1):
+                return false
+        return true
+    if es_lista_py(x):
+        if x.obj == y.obj:
+            return true
+        if x.obj.v.len != y.obj.v.len or nivel > 32:
+            return false
+        m.saldo -= x.obj.v.len
+        if m.saldo < 0:
+            return false
+        for i, a in x.obj.v:
+            if not igual_py(m, a, y.obj.v[i], nivel+1):
+                return false
+        return true
+    if x.tipo == FuncPy:
+        return x.obj == y.obj
+    return x.n == y.n
+
+priv func muestra_py(m: *Maquina, x: ValorPy, nivel: i64 = 0) -> &strview:
+    switch x.tipo:
+    case CadPy:
+        return x.obj.s
+    case BoolPy:
+        return "True" if x.n != 0.0 else "False"
+    case NumPy:
+        return "" + i64(x.n) if abs(x.n) < 9e18 and floor(x.n) == x.n else "" + x.n
+    case ListaPy, TuplaPy, DicPy, SetPy:
+        if nivel > 12 or not reserva_py(m, x.obj.v.len):
+            return "…"
+        b := arena(m.mem, "{" if x.tipo == DicPy or x.tipo == SetPy else "(" if x.tipo == TuplaPy else "[")
+        for i, v in x.obj.v:
+            if i > 0:
+                b += ", "
+            if x.tipo == DicPy:
+                b += muestra_py(m, x.obj.claves[i], nivel+1) + ": "
+            b += muestra_py(m, v, nivel+1)
+            if b.len > 1000000 or m.error != "":
+                _ = falla_py(m, "texto demasiado largo")
+                break
+        b += "}" if x.tipo == DicPy or x.tipo == SetPy else ")" if x.tipo == TuplaPy else "]"
+        return b
+    case:
+        return "None"
+
+priv func secuencia_py(m: *Maquina, v: ValorPy) -> &listview[ValorPy]:
+    if v.tipo == DicPy:
+        return v.obj.claves
+    if es_lista_py(v) or v.tipo == SetPy:
+        return v.obj.v
+    if v.tipo == CadPy:
+        a: &list[ValorPy] = arena(m.mem, [])
+        if reserva_py(m, v.obj.s.len):
+            for c in v.obj.s:
+                append(a, texto_py(m.mem, c))
+        return a
+    _ = falla_py(m, "se esperaba una lista, tupla, texto o diccionario")
+    return []
+
+priv func busca_py(m: *Maquina, a: &listview[ValorPy], v: ValorPy) -> i64:
+    for i, x in a:
+        m.saldo -= 1
+        if m.saldo < 0:
+            break
+        if igual_py(m, x, v):
+            return i
+    return -1
+
+priv func indice_py(m: *Maquina, x: ValorPy, y: ValorPy, cambia: ValorPy = ValorPy{}) -> ValorPy:
+    escribe := cambia.tipo != SinPy
+    if escribe:
+        if x.tipo != ListaPy and x.tipo != DicPy and x.tipo != InstanciaPy and x.tipo != TipoPy:
+            return falla_py(m, "solo podés modificar listas o diccionarios")
+        if x.obj.fijo and not m.prepara:
+            return falla_py(m, "los datos de preparación están congelados; usá una copia local con [:]")
+    if x.tipo == DicPy or x.tipo == InstanciaPy or x.tipo == TipoPy:
+        i := busca_py(m, x.obj.claves, y)
+        if i < 0:
+            if not escribe:
+                return falla_py(m, "no existe la clave " + muestra_py(m, y))
+            append(x.obj.claves, y)
+            append(x.obj.v, cambia)
+            return cambia
+        if escribe:
+            x.obj.v[i] = cambia
+        return x.obj.v[i]
+    a := secuencia_py(m, x)
+    n := real_py(m, y)
+    i := i64(n)
+    if i < 0:
+        i += a.len
+    if i < 0 or i >= a.len or floor(n) != n:
+        return falla_py(m, "índice " + n + " fuera de una secuencia de " + a.len + " elementos")
+    if escribe:
+        x.obj.v[i] = cambia
+    return a[i]
+
+priv func rebana_py(m: *Maquina, x: ValorPy, desde: ValorPy, hasta: ValorPy, salto: ValorPy) -> ValorPy:
+    a := secuencia_py(m, x)
+    paso := 1 if salto.tipo == NadaPy else i64(real_py(m, salto))
+    if paso == 0 or abs(f64(paso)) > 1e15:
+        return falla_py(m, "el paso de una rebanada debe ser entero y distinto de cero")
+    i := 0 if paso > 0 else a.len-1
+    fin := a.len if paso > 0 else -1
+    if desde.tipo != NadaPy:
+        i = i64(real_py(m, desde))
+        i = clamp(i + (a.len if i < 0 else 0), 0 if paso > 0 else -1, a.len if paso > 0 else a.len-1)
+    if hasta.tipo != NadaPy:
+        fin = i64(real_py(m, hasta))
+        fin = clamp(fin + (a.len if fin < 0 else 0), 0 if paso > 0 else -1, a.len if paso > 0 else a.len-1)
+    v := lista_py(m.mem, m.prepara, x.tipo)
+    b := arena(m.mem, "")
+    while (i < fin if paso > 0 else i > fin) and reserva_py(m, 1):
+        if x.tipo == CadPy:
+            b += a[i].obj.s
+        else:
+            append(v.obj.v, a[i])
+        i += paso
+    return texto_py(m.mem, b) if x.tipo == CadPy else v
+
+priv func opera_py(m: *Maquina, s: &strview, x: ValorPy, y: ValorPy) -> ValorPy:
+    if s == "==" or s == "is" or s == "!=":
+        return logico_py(igual_py(m, x, y) != (s == "!="))
+    if x.tipo == SetPy and y.tipo == SetPy and (s == "|" or s == "&" or s == "-" or s == "^"):
+        return conjunto_py(m,s,x,y)
+    if s == "in" and x.tipo == CadPy and y.tipo == CadPy:
+        return logico_py(find(y.obj.s,x.obj.s) is i64)
+    if (x.tipo == CadPy or es_lista_py(x)) and (s == "<" or s == ">" or s == "<=" or s == ">="):
+        antes := menor_py(m,x,y) if s == "<" or s == ">=" else menor_py(m,y,x)
+        return logico_py(antes if s.len == 1 else not antes)
+    if s == "in":
+        return logico_py(busca_py(m, secuencia_py(m, y), x) >= 0)
+    if s == "+" and x.tipo == CadPy and y.tipo == CadPy:
+        if not reserva_py(m, (x.obj.s.len+y.obj.s.len)/16+1):
+            return nada_py()
+        return texto_py(m.mem, x.obj.s + y.obj.s)
+    if s == "*" and y.tipo == ListaPy and x.tipo == NumPy:
+        return opera_py(m, s, y, x)
+    if es_lista_py(x) and (s == "+" or s == "*"):
+        v := lista_py(m.mem, m.prepara, x.tipo)
+        n := 1 if s == "+" else max(0, i64(real_py(m, y)))
+        if n > 2000000 or not reserva_py(m, n*(1+x.obj.v.len)):
+            return falla_py(m, "lista demasiado larga")
+        for i in 0..n:
+            for z in x.obj.v:
+                append(v.obj.v, z)
+        if s == "+":
+            otros := secuencia_py(m, y)
+            if not reserva_py(m,otros.len):
+                return nada_py()
+            for z in otros:
+                append(v.obj.v, z)
+        return v
+    a := real_py(m, x)
+    b := real_py(m, y)
+    if s == "+":
+        return numero_py(a+b)
+    if s == "-":
+        return numero_py(a-b)
+    if s == "*":
+        return numero_py(a*b)
+    if s == "**":
+        return numero_py(pow(a,b))
+    if s == "<":
+        return logico_py(a < b)
+    if s == ">":
+        return logico_py(a > b)
+    if s == "<=":
+        return logico_py(a <= b)
+    if s == ">=":
+        return logico_py(a >= b)
+    if b == 0.0:
+        return falla_py(m, "división por cero")
+    return numero_py(a/b if s == "/" else floor(a/b) if s == "//" else a-floor(a/b)*b)
+
+
+# Una nativa puede volver a entrar en la máquina por acá.
+func llama_py(m: *Maquina, f: ValorPy, args: &listview[ValorPy], nombres: &listview[&strview] = [], entra: bool = false) -> ValorPy:
+    if (f.tipo == TipoPy or f.tipo == MetodoPy) and not entra:
+        if not reserva_py(m,args.len+6):
+            return nada_py()
+        if f.tipo == MetodoPy and f.obj.s != "":
+            return metodo_py(m,f.obj.s,f.obj.v[0],args,nombres)
+        llamada: &list[ValorPy] = arena(m.mem,[])
+        if f.tipo == TipoPy:
+            x := lista_py(m.mem,m.prepara,InstanciaPy)
+            if not reserva_py(m,2*f.obj.v.len):
+                return nada_py()
+            x.obj.v = arena(m.mem,f.obj.v)
+            x.obj.claves = arena(m.mem,f.obj.claves)
+            k := busca_py(m,x.obj.claves,texto_py(m.mem,"__init__"))
+            if k >= 0 and x.obj.v[k].tipo == FuncPy:
+                append(llamada,x)
+                for arg in args:
+                    append(llamada,arg)
+                _ = llama_py(m,x.obj.v[k],llamada,nombres)
+            elif args.len > 0:
+                return falla_py(m,"falta __init__ para estos argumentos")
+            return x
+        append(llamada,f.obj.v[0])
+        for arg in args:
+            append(llamada,arg)
+        return llama_py(m,f.obj.v[1],llamada,nombres)
+    if f.tipo != FuncPy:
+        return falla_py(m, "se esperaba una función")
+    r := m.p.funciones[f.obj.id]
+    if r.externa and (r.nombre == "min" or r.nombre == "max") and not entra:
+        if nombres.len > 1 or nombres.len == 1 and nombres[0] != "key":
+            return falla_py(m,"usá "+r.nombre+"(valores,key=...)")
+        cantidad := args.len-nombres.len
+        xs := secuencia_py(m,args[0]) if cantidad == 1 else args[:cantidad]
+        if xs.len == 0:
+            return falla_py(m,r.nombre+" necesita valores")
+        ganador := 0
+        mejor := nada_py()
+        for i,x in xs:
+            clave := llama_py(m,args[cantidad],[x][:]) if nombres.len == 1 and args[cantidad].tipo != NadaPy else x
+            if i == 0 or (menor_py(m,clave,mejor) if r.nombre == "min" else menor_py(m,mejor,clave)):
+                ganador = i
+                mejor = clave
+            if m.error != "":
+                break
+        return xs[ganador]
+    if r.contexto != entra:
+        return falla_py(m, "usá with " + r.nombre + "(...):" if r.contexto else r.nombre + " no se usa con with")
+    if m.nivel >= 64:
+        return falla_py(m, "demasiadas llamadas; revisá la recursión")
+    if args.len > r.parametros and not r.variadica or nombres.len > args.len:
+        return falla_py(m, r.nombre + " acepta " + r.parametros + " argumentos")
+    if r.externa and not reserva_py(m, 1):
+        return nada_py()
+    if r.externa and args.len == r.parametros and nombres.len == 0:
+        return r.nativa(m, r.nombre, args, false)
+    if not reserva_py(m, r.locales.len+(1 if r.externa else 24)):
+        return nada_py()
+    datos: &list[ValorPy] = arena(m.mem, [])
+    reserve(datos, r.locales.len)
+    for j in 0..r.locales.len:
+        append(datos, ValorPy{})
+    pos := args.len - nombres.len
+    if r.variadica:
+        extras := lista_py(m.mem,m.prepara,TuplaPy)
+        for x in args[min(pos,r.parametros):pos]:
+            append(extras.obj.v,x)
+        datos[r.parametros] = extras
+    for i in 0..min(pos,r.parametros):
+        datos[i] = args[i]
+    for i, nombre in nombres:
+        k := find(r.locales[:r.parametros], nombre)
+        if k is null:
+            return falla_py(m, r.nombre + " no acepta el argumento '" + nombre + "'")
+        if datos[k].tipo != SinPy:
+            return falla_py(m, "argumento repetido: " + nombre)
+        datos[k] = args[pos+i]
+    requeridos := r.parametros - f.obj.v.len
+    for i in min(pos,r.parametros)..r.parametros:
+        if datos[i].tipo == SinPy:
+            if i < requeridos:
+                return falla_py(m, "a " + r.nombre + " le falta '" + r.locales[i] + "'")
+            datos[i] = f.obj.v[i-requeridos]
+    if r.externa:
+        return r.nativa(m, r.nombre, datos, false)
+    archivo := m.archivo
+    linea := m.linea
+    m.archivo = r.archivo
+    m.nivel += 1
+    salida := ejecuta_py(m, r, arena(m.mem, MarcoPy{datos, m.prepara, f.obj.entorno}))
+    if r.clase:
+        salida = lista_py(m.mem,m.prepara,TipoPy)
+        for i,s in r.locales:
+            _ = indice_py(m,salida,texto_py(m.mem,s),datos[i])
+    m.nivel -= 1
+    m.archivo = archivo
+    m.linea = linea
+    return salida
+
+priv func cierra_py(m: *Maquina, abiertos: *&list[*RutinaPy]):
+    r := abiertos[abiertos.len-1]
+    _ = pop(abiertos)
+    _ = r.nativa(m, r.nombre, [], true)
+
+priv func ejecuta_py(m: *Maquina, r: *RutinaPy, marco: *MarcoPy) -> ValorPy:
+    pila: &list[ValorPy] = arena(m.mem, [])
+    reserve(pila, 16)
+    abiertos: &list[*RutinaPy] = arena(m.mem, [])
+    pc := 0
+    resultado := nada_py()
+    while pc < r.codigo.len and m.error == "":
+        q := ptr(r.codigo[pc])
+        pc += 1
+        m.linea = q.linea
+        m.saldo -= 1
+        if m.saldo < 0:
+            _ = falla_py(m, "se agotó el límite de instrucciones; revisá los bucles")
+            break
+        n := pila.len
+        switch q.op:
+        case Literal:
+            append(pila, q.v)
+        case Carga, Guarda:
+            g := marco
+            j := q.b
+            while j > 0:
+                g = g.padre
+                j -= 1
+            if q.op == Guarda:
+                if q.b < 0:
+                    if not m.prepara:
+                        _ = falla_py(m, "no se puede cambiar la global '" + q.s + "' desde dibuja; usá una variable local")
+                    else:
+                        m.p.valores[q.a] = pila[n-1]
+                elif g.fijo and not m.prepara:
+                    _ = falla_py(m,"no podés cambiar datos de preparación con nonlocal")
+                else:
+                    g.datos[q.a] = pila[n-1]
+                pila.len -= 1
+            else:
+                x := g.datos[q.a] if q.b >= 0 else numero_py(m.tiempo) if q.a == 0 else m.p.valores[q.a]
+                if x.tipo == SinPy:
+                    _ = desconocido_py(m, q.s)
+                append(pila, x)
+        case Descarta:
+            pila.len -= q.a
+        case DuplicaPar:
+            x := pila[n-2]
+            y := pila[n-1]
+            if q.a == 1:
+                pila[n-2] = y
+                pila[n-1] = x
+            else:
+                append(pila, x)
+                append(pila, y)
+        case Opera, SumaPy, RestaPy, ProductoPy, DivisionPy:
+            x := pila[n-2]
+            y := pila[n-1]
+            if q.op != Opera and x.tipo == NumPy and y.tipo == NumPy and (q.op != DivisionPy or y.n != 0.0):
+                pila[n-2].n = x.n+y.n if q.op == SumaPy else x.n-y.n if q.op == RestaPy else x.n*y.n if q.op == ProductoPy else x.n/y.n
+            else:
+                pila[n-2] = opera_py(m, q.s, x, y)
+            pila.len -= 1
+        case Negativo:
+            pila[n-1] = numero_py(-real_py(m, pila[n-1]))
+        case Invierte:
+            pila[n-1] = logico_py(not cierto_py(pila[n-1]))
+        case Salta:
+            pc = q.a
+        case SiNo, CortoY, CortoO:
+            salto := cierto_py(pila[n-1]) == (q.op == CortoO)
+            if salto:
+                pc = q.a
+            if not salto or q.op == SiNo:
+                pila.len -= 1
+        case Construye:
+            x := lista_py(m.mem, m.prepara, TuplaPy if q.b == 1 else DicPy if q.b == 2 else SetPy if q.b == 3 else ListaPy)
+            base := n - (2*q.a if q.b == 2 else q.a)
+            if reserva_py(m, q.a+4):
+                for i in 0..q.a:
+                    if q.b == 2:
+                        _ = indice_py(m, x, pila[base+2*i], pila[base+2*i+1])
+                    elif q.b != 3 or busca_py(m,x.obj.v,pila[base+i]) < 0:
+                        append(x.obj.v, pila[base+i])
+            pila.len = base
+            append(pila, x)
+        case AtributoPy:
+            x := pila[n-1]
+            if x.tipo == InstanciaPy or x.tipo == TipoPy:
+                valor := indice_py(m,x,q.v)
+                if valor.tipo != FuncPy or x.tipo == TipoPy:
+                    pila[n-1] = valor
+                    continue
+                f := lista_py(m.mem,m.prepara,MetodoPy)
+                append(f.obj.v,x)
+                append(f.obj.v,valor)
+                pila[n-1] = f
+            else:
+                f := lista_py(m.mem,m.prepara,MetodoPy)
+                f.obj.s = q.s
+                append(f.obj.v,x)
+                pila[n-1] = f
+        case Subindice:
+            pila[n-2] = indice_py(m, pila[n-2], pila[n-1])
+            pila.len -= 1
+        case Escribe:
+            _ = indice_py(m, pila[n-3], pila[n-2], pila[n-1])
+            pila.len -= 3
+        case Rebana:
+            pila[n-4] = rebana_py(m, pila[n-4], pila[n-3], pila[n-2], pila[n-1])
+            pila.len -= 3
+        case DefinePy:
+            if not reserva_py(m,8+q.a):
+                break
+            x := lista_py(m.mem, m.prepara, FuncPy)
+            x.obj.id = q.b
+            x.obj.entorno = marco
+            for i in n-q.a..n:
+                append(x.obj.v, pila[i])
+            pila.len -= q.a
+            append(pila, x)
+        case LlamaPy, EntraPy:
+            base := n-q.a-1
+            f := pila[base]
+            args := pila[base+1:]
+            nombres := q.nombres
+            if q.expandir.len > 0:
+                claves: &list[&strview] = arena(m.mem,[])
+                todos: &list[ValorPy] = arena(m.mem,[])
+                for i,arg in args:
+                    k := i-(args.len-q.nombres.len)
+                    if k >= 0 and q.nombres[k] == "**":
+                        if arg.tipo != DicPy:
+                            return falla_py(m,"** necesita un diccionario")
+                        for j,nombre in arg.obj.claves:
+                            append(claves,cadena_py(m,nombre))
+                            append(todos,arg.obj.v[j])
+                    elif find(q.expandir,i) is i64:
+                        extra := secuencia_py(m,arg)
+                        if reserva_py(m,extra.len):
+                            for z in extra:
+                                append(todos,z)
+                    else:
+                        if k >= 0:
+                            append(claves,q.nombres[k])
+                        append(todos,arg)
+                args = todos
+                nombres = claves
+            x := llama_py(m, f, args, nombres, q.op == EntraPy)
+            pila.len = base
+            if q.op == LlamaPy:
+                append(pila, x)
+            elif m.error == "":
+                append(abiertos, m.p.funciones[f.obj.id])
+        case SalePy:
+            cierra_py(m, abiertos)
+        case Retorna:
+            resultado = pila[n-1]
+            pc = r.codigo.len
+        case Itera:
+            if pila[n-1].tipo == CadPy:
+                x := lista_py(m.mem, m.prepara)
+                for z in secuencia_py(m, pila[n-1]):
+                    append(x.obj.v, z)
+                pila[n-1] = x
+            append(pila, numero_py(0.0))
+        case Siguiente:
+            a := secuencia_py(m, pila[n-2])
+            i := i64(pila[n-1].n)
+            if i >= a.len:
+                pila.len -= 2
+                pc = q.a
+            else:
+                pila[n-1].n += 1.0
+                append(pila, a[i])
+        case Agrega:
+            if q.a == 2:
+                if reserva_py(m,2):
+                    _ = indice_py(m,pila[n-5-q.b],pila[n-2],pila[n-1])
+                pila.len -= 2
+            else:
+                x := pila[n-4-q.b]
+                if reserva_py(m, 1) and (q.a != 3 or busca_py(m,x.obj.v,pila[n-1]) < 0):
+                    append(x.obj.v, pila[n-1])
+                pila.len -= 1
+        case Desarma:
+            a := secuencia_py(m, pila[n-1])
+            pila.len -= 1
+            if a.len != q.a:
+                _ = falla_py(m, "se esperaban " + q.a + " valores y hay " + a.len)
+            for i in 0..a.len:
+                append(pila, a[a.len-1-i])
+        case Formato:
+            if not reserva_py(m, 8):
+                break
+            x := pila[n-1]
+            pila[n-1] = texto_py(m.mem,formatea_py(m,x,q.s))
+    while abiertos.len > 0:
+        cierra_py(m, abiertos)
+    return resultado
+
+func prepara_py(p: *ProgramaPy, archivo: &strview) -> &strview:
+    m := Maquina{p = p, mem = p.mem, prepara = true, archivo = archivo}
+    r := p.funciones[0]
+    r.archivo = arena(p.mem, archivo)
+    compila_archivo(m, r)
+    if m.error == "":
+        for f in p.funciones:
+            if not f.externa:
+                enlaza_py(p, f)
+        _ = ejecuta_py(m, r, arena(p.mem, MarcoPy{datos = arena(p.mem, [])}))
+    k := ranura(p, "dibuja")
+    p.entrada = p.valores[k]
+    if p.entrada.tipo != FuncPy:
+        _ = falla_py(m, "falta definir def dibuja(...):")
+    return m.error
+
+func parametros_py(p: *ProgramaPy) -> &listview[&strview]:
+    r := p.funciones[p.entrada.obj.id]
+    return r.locales[:r.parametros]
+
+
+func basicas_py(p: *ProgramaPy):
+    for s in ["pi", "e", "tau"]:
+        k := ranura(p, s)
+        p.valores[k] = numero_py(3.141592653589793 if s == "pi" else 2.718281828459045 if s == "e" else 6.283185307179586)
+    for s in words("sin cos tan asin acos atan exp sqrt log2 log10 floor ceil abs radians degrees tanh str int float bool len sum keys values items seed choice lee copy"):
+        nativa_py(p, s + " x", basica_py)
+    for s in ["atan2 y x", "pow x y", "hypot x y", "append lista valor", "uniform a b", "randint a b"]:
+        nativa_py(p, s, basica_py)
+    z := nada_py()
+    for s in ["min x y", "max x y", "log x base", "round x ndigits", "enumerate x start", "zip x y z", "get d clave defecto"]:
+        nativa_py(p, s, basica_py, false, z)
+    for s in words("set list tuple dict"):
+        nativa_py(p,s+" x",otras_py,false,z)
+    for s in ["any x","all x","divmod x y","reversed x"]:
+        nativa_py(p,s,otras_py)
+    nativa_py(p,"sorted x key reverse",otras_py,false,z,z)
+    nativa_py(p, "range inicio fin paso", basica_py, false, z, numero_py(1.0))
+    nativa_py(p, "azar semilla", basica_py, false, z)
+    nativa_py(p, "random", basica_py)
+    nativa_py(p, "ruido x y z", basica_py, false, numero_py(0.0), numero_py(0.0))
+
+priv func azar_py(m: *Maquina) -> f64:
+    m.semilla = m.semilla * 1664525 + 1013904223
+    return f64(m.semilla) / 4294967296.0
+
+priv func ruido_py(x: f64, y: f64, z: f64) -> f64:
+    total := 0.0
+    for i in 0..8:
+        h: u32 = 2166136261
+        peso := 1.0
+        for j, v in [x,y,z]:
+            t := v-floor(v)
+            t = t*t*(3.0-2.0*t)
+            b := (i >> j) and 1
+            h = (h xor u32(i64(floor(v))+b)) * 16777619
+            peso *= t if b == 1 else 1.0-t
+        h = (h xor (h >> 16)) * 2246822519
+        total += peso * f64(h xor (h >> 13)) / 4294967296.0
+    return total
+
+priv func lee_csv(m: *Maquina, nombre: &strview) -> ValorPy:
+    if not m.prepara:
+        return falla_py(m, "poné lee fuera de dibuja para leer una sola vez")
+    ruta := ruta_py(m, nombre)
+    datos := read_file(ruta)
+    if datos is FsError:
+        return falla_py(m, "no pude leer " + ruta)
+    defer free(datos)
+    s := sin_bom(view(datos))
+    tabla := lista_py(m.mem)
+    fila := lista_py(m.mem)
+    campo := arena(m.mem, "")
+    comillas := false
+    i := 0
+    while i <= s.len:
+        c := s[i] if i < s.len else '\n'
+        if c == '"':
+            if comillas and i+1 < s.len and s[i+1] == '"':
+                campo += "\""
+                i += 1
+            else:
+                comillas = not comillas
+        elif not comillas and (c == ',' or c == '\n'):
+            if fila.obj.v.len > 0 or campo.len > 0 or c == ',':
+                if not reserva_py(m, 1):
+                    return nada_py()
+                x := parse_float(trim(campo))
+                append(fila.obj.v, numero_py(x) if x is f64 else texto_py(m.mem, campo))
+                campo.len = 0
+                if c == '\n':
+                    append(tabla.obj.v, fila)
+                    fila = lista_py(m.mem)
+        elif c != '\r' and i < s.len:
+            campo += s[i:i+1]
+        i += 1
+    if comillas:
+        return falla_py(m, "faltan comillas en " + ruta)
+    return tabla
+
+priv func basica_py(m: *Maquina, s: &strview, a: &listview[ValorPy], sale: bool) -> ValorPy:
+    if s == "random" or s == "azar":
+        if a.len != 0 and a[0].tipo != NadaPy:
+            m.semilla = u32(i64(real_py(m,a[0])))
+        return numero_py(azar_py(m))
+    v := a[0]
+    if s == "lee":
+        return lee_csv(m, cadena_py(m,v))
+    if s == "str":
+        return texto_py(m.mem, muestra_py(m,v))
+    if s == "bool":
+        return logico_py(cierto_py(v))
+    if s == "len":
+        return numero_py(f64(secuencia_py(m,v).len))
+    if s == "copy":
+        if v.tipo != DicPy and v.tipo != ListaPy and v.tipo != SetPy:
+            return falla_py(m,"copy necesita una lista o diccionario")
+        copia := lista_py(m.mem,m.prepara,v.tipo)
+        if reserva_py(m,v.obj.v.len+v.obj.claves.len):
+            copia.obj.v = arena(m.mem,v.obj.v)
+            copia.obj.claves = arena(m.mem,v.obj.claves)
+        return copia
+    if s == "append":
+        if v.tipo != ListaPy or v.obj.fijo and not m.prepara:
+            return falla_py(m, "append necesita una lista local, no congelada")
+        if reserva_py(m, 1):
+            append(v.obj.v, a[1])
+        return nada_py()
+    if s == "get" or s == "keys" or s == "values" or s == "items":
+        if v.tipo != DicPy:
+            return falla_py(m, s + " necesita un diccionario")
+        if s == "get":
+            k := busca_py(m, v.obj.claves, a[1])
+            return a[2] if k < 0 else v.obj.v[k]
+    if s == "list" or s == "enumerate" or s == "zip" or s == "keys" or s == "values" or s == "items":
+        xs := secuencia_py(m,v)
+        ys := secuencia_py(m,a[1]) if s == "zip" else xs
+        triple := s == "zip" and a[2].tipo != NadaPy
+        zs := secuencia_py(m,a[2]) if triple else xs
+        n := min(xs.len, min(ys.len, zs.len))
+        inicio := real_py(m,a[1]) if s == "enumerate" and a[1].tipo != NadaPy else 0.0
+        resultado := lista_py(m.mem,m.prepara)
+        if reserva_py(m,n*4):
+            for i in 0..n:
+                x := xs[i]
+                if s == "values":
+                    x = v.obj.v[i]
+                elif s == "enumerate" or s == "zip" or s == "items":
+                    x = lista_py(m.mem,m.prepara,TuplaPy)
+                    append(x.obj.v, numero_py(f64(i)+inicio) if s == "enumerate" else xs[i])
+                    append(x.obj.v, v.obj.v[i] if s == "items" else ys[i])
+                    if triple:
+                        append(x.obj.v,zs[i])
+                append(resultado.obj.v,x)
+        return resultado
+    if s == "choice":
+        xs := secuencia_py(m,v)
+        if xs.len == 0:
+            return falla_py(m,"choice necesita una lista no vacía")
+        return xs[i64(azar_py(m)*f64(xs.len))]
+    if s == "sum" or (s == "min" or s == "max") and a[1].tipo == NadaPy:
+        xs := secuencia_py(m,v)
+        if xs.len == 0 and s != "sum":
+            return falla_py(m, s + " necesita una lista no vacía")
+        t := 0.0
+        m.saldo -= xs.len
+        for i, item in xs:
+            u := real_py(m,item)
+            t = t+u if s == "sum" else u if i == 0 else min(t,u) if s == "min" else max(t,u)
+        return numero_py(t)
+    if (s == "int" or s == "float") and v.tipo == CadPy:
+        valor := parse_float(v.obj.s)
+        if valor is null:
+            return falla_py(m, "no es un número: " + v.obj.s)
+        return numero_py(trunc(valor) if s == "int" else valor)
+    x := real_py(m,v)
+    y := real_py(m,a[1]) if a.len >= 2 and a[1].tipo != NadaPy else 0.0
+    if s == "range":
+        i := 0.0 if a[1].tipo == NadaPy else x
+        fin := x if a[1].tipo == NadaPy else y
+        paso := real_py(m,a[2])
+        if paso == 0.0 or floor(i) != i or floor(fin) != fin or floor(paso) != paso:
+            return falla_py(m, "range lleva enteros y paso distinto de cero")
+        n := max(0,i64(ceil((fin-i)/paso)))
+        r := lista_py(m.mem,m.prepara,TuplaPy)
+        if reserva_py(m,n):
+            reserve(r.obj.v,n)
+            for j in 0..n:
+                append(r.obj.v,numero_py(i))
+                i += paso
+        return r
+    if s == "seed":
+        m.semilla = u32(i64(x))
+        return nada_py()
+    if s == "uniform" or s == "randint":
+        return numero_py(x+(y-x)*azar_py(m) if s == "uniform" else floor(x+(y-x+1.0)*azar_py(m)))
+    if s == "ruido":
+        return numero_py(ruido_py(x,y,real_py(m,a[2])))
+    if s == "round":
+        k := pow(10.0,y)
+        return numero_py(round(x*k)/k)
+    if s == "sqrt" and x < 0.0 or (s == "log" or s == "log2" or s == "log10") and x <= 0.0:
+        return falla_py(m, "valor fuera del dominio de " + s)
+    switch s:
+    case "min":
+        return numero_py(min(x,y))
+    case "max":
+        return numero_py(max(x,y))
+    case "pow":
+        return numero_py(pow(x,y))
+    case "atan2":
+        return numero_py(atan2(x,y))
+    case "hypot":
+        return numero_py(hypot(x,y))
+    case "abs":
+        return numero_py(abs(x))
+    case "int":
+        return numero_py(trunc(x))
+    case "float":
+        return numero_py(x)
+    case "tanh":
+        return numero_py(2.0/(1.0+exp(-2.0*x))-1.0)
+    case "degrees":
+        return numero_py(x*57.29577951308232)
+    case "radians":
+        return numero_py(x/57.29577951308232)
+    case "log":
+        return numero_py(log(x) if a[1].tipo == NadaPy else log(x)/log(y))
+    case "sin":
+        return numero_py(sin(x))
+    case "cos":
+        return numero_py(cos(x))
+    case "tan":
+        return numero_py(tan(x))
+    case "atan":
+        return numero_py(atan(x))
+    case "asin":
+        return numero_py(asin(x))
+    case "acos":
+        return numero_py(acos(x))
+    case "sqrt":
+        return numero_py(sqrt(x))
+    case "exp":
+        return numero_py(exp(x))
+    case "log10":
+        return numero_py(log10(x))
+    case "log2":
+        return numero_py(log2(x))
+    case "floor":
+        return numero_py(floor(x))
+    case "ceil":
+        return numero_py(ceil(x))
+    case:
+        return falla_py(m, "función desconocida: " + s)
+
+# a[i], a[j] = a[j], a[i]. Evaluar el lado derecho completo antes de escribir.
+priv func multiple_indexado(l: *LeePy) -> bool:
+    inicio := l.pos
+    i := 0
+    n := 1
+    nivel := 0
+    while mira_py(l,i) != "=":
+        s := mira_py(l,i)
+        if s == "" or s == "\n" or s == ";":
+            return false
+        if s == "[" or s == "(":
+            nivel += 1
+        elif s == "]" or s == ")":
+            nivel -= 1
+        elif nivel == 0 and s == ",":
+            n += 1
+        i += 1
+    if n == 1:
+        return false
+    l.pos += i+1
+    varios_py(l)
+    fin := l.pos
+    l.pos = inicio
+    _ = emite(l,Desarma,n)
+    for j in 0..n:
+        if j > 0:
+            exige_py(l,",")
+        if mira_py(l,1) == "[":
+            aux := anonima_py(l)
+            guarda_py(l,aux)
+            expr_py(l)
+            if l.m.error != "":
+                return true
+            q := l.r.codigo[l.r.codigo.len-1]
+            if q.op != Subindice:
+                _ = falla_py(l.m,"se esperaba lista[índice]")
+                return true
+            _ = pop(l.r.codigo)
+            _ = emite(l,Carga,0,aux)
+            _ = emite(l,Escribe)
+        else:
+            guarda_py(l,nombre_py(l))
+    exige_py(l,"=")
+    l.pos = fin
+    return true
+
+priv func menor_py(m: *Maquina,x: ValorPy,y: ValorPy,nivel: i64 = 0) -> bool:
+    if x.tipo == CadPy and y.tipo == CadPy:
+        return x.obj.s < y.obj.s
+    if es_lista_py(x) and es_lista_py(y) and nivel < 24:
+        for i in 0..min(x.obj.v.len,y.obj.v.len):
+            if not igual_py(m,x.obj.v[i],y.obj.v[i]):
+                return menor_py(m,x.obj.v[i],y.obj.v[i],nivel+1)
+        return x.obj.v.len < y.obj.v.len
+    return real_py(m,x) < real_py(m,y)
+
+# Mezcla estable sobre índices. La clave se calcula una sola vez.
+priv func orden_py(m: *Maquina,x: ValorPy,clave: ValorPy,inverso: bool) -> ValorPy:
+    xs := secuencia_py(m,x)
+    n := xs.len
+    if not reserva_py(m,4*n):
+        return nada_py()
+    claves: &list[ValorPy] = arena(m.mem,[])
+    orden: &list[i64] = arena(m.mem,[])
+    aux: &list[i64] = arena(m.mem,[])
+    for i,z in xs:
+        append(claves,z if clave.tipo == NadaPy else llama_py(m,clave,[z][:]))
+        if m.error != "":
+            return nada_py()
+        append(orden,i)
+        append(aux,i)
+    ancho := 1
+    while ancho < n:
+        inicio := 0
+        while inicio < n:
+            i := inicio
+            medio := min(n,inicio+ancho)
+            j := medio
+            fin := min(n,medio+ancho)
+            for k in inicio..fin:
+                derecha := i == medio
+                if not derecha and j < fin:
+                    a := claves[orden[i]]
+                    b := claves[orden[j]]
+                    derecha = menor_py(m,a,b) if inverso else menor_py(m,b,a)
+                if derecha:
+                    aux[k] = orden[j]
+                    j += 1
+                else:
+                    aux[k] = orden[i]
+                    i += 1
+            inicio = fin
+        viejo := orden
+        orden = aux
+        aux = viejo
+        ancho *= 2
+    salida := lista_py(m.mem,m.prepara)
+    for i in orden:
+        append(salida.obj.v,xs[i])
+    return salida
+
+priv func conjunto_py(m: *Maquina,s: &strview,x: ValorPy,y: ValorPy) -> ValorPy:
+    r := lista_py(m.mem,m.prepara,SetPy)
+    a := secuencia_py(m,x)
+    b := secuencia_py(m,y)
+    if not reserva_py(m,a.len+b.len):
+        return nada_py()
+    for z in a:
+        if s == "|" or (busca_py(m,b,z) >= 0) == (s == "&"):
+            append(r.obj.v,z)
+    if s == "|" or s == "^":
+        for z in b:
+            if busca_py(m,a,z) < 0:
+                append(r.obj.v,z)
+    return r
+
+priv func otras_py(m: *Maquina,s: &strview,a: &listview[ValorPy],sale: bool) -> ValorPy:
+    x := a[0]
+    if s == "sorted":
+        return orden_py(m,x,a[1],cierto_py(a[2]))
+    if s == "divmod":
+        r := lista_py(m.mem,m.prepara,TuplaPy)
+        append(r.obj.v,opera_py(m,"//",x,a[1]))
+        append(r.obj.v,opera_py(m,"%",x,a[1]))
+        return r
+    if s == "any" or s == "all":
+        for z in secuencia_py(m,x):
+            if cierto_py(z) == (s == "any"):
+                return logico_py(s == "any")
+        return logico_py(s == "all")
+    if s == "dict" and x.tipo == DicPy:
+        return basica_py(m,"copy",a,false)
+    r := lista_py(m.mem,m.prepara,SetPy if s == "set" else TuplaPy if s == "tuple" else DicPy if s == "dict" else ListaPy)
+    if x.tipo != NadaPy:
+        xs := secuencia_py(m,x)
+        if reserva_py(m,xs.len*2):
+            for i,z in xs:
+                if s == "dict":
+                    par := secuencia_py(m,z)
+                    if par.len != 2:
+                        return falla_py(m,"dict necesita pares")
+                    _ = indice_py(m,r,par[0],par[1])
+                elif s != "set" or busca_py(m,r.obj.v,z) < 0:
+                    append(r.obj.v,xs[xs.len-1-i] if s == "reversed" else z)
+    return r
+
+priv func metodo_py(m: *Maquina,s: &strview,x: ValorPy,a: &listview[ValorPy],nombres: &listview[&strview]) -> ValorPy:
+    n := a.len
+    if s == "sort" and x.tipo == ListaPy:
+        if x.obj.fijo and not m.prepara:
+            return falla_py(m,"lista congelada")
+        clave := nada_py()
+        inverso := false
+        if n != nombres.len:
+            return falla_py(m,"usá sort(key=...,reverse=True)")
+        for i,k in nombres:
+            if k == "key":
+                clave = a[i]
+            elif k == "reverse":
+                inverso = cierto_py(a[i])
+            else:
+                return falla_py(m,"sort no acepta "+k)
+        r := orden_py(m,x,clave,inverso)
+        if r.tipo == ListaPy:
+            x.obj.v = r.obj.v
+        return nada_py()
+    if s == "format" and x.tipo == CadPy:
+        return plantilla_py(m,x.obj.s,a,nombres)
+    if nombres.len > 0:
+        return falla_py(m,"."+s+" necesita argumentos por posición")
+    if x.tipo == CadPy:
+        t := x.obj.s
+        if n == 0:
+            if s == "upper" or s == "lower":
+                return texto_py(m.mem,upper(t) if s == "upper" else lower(t))
+            if s == "strip" or s == "lstrip" or s == "rstrip":
+                return texto_py(m.mem,trim(t) if s == "strip" else trim_start(t) if s == "lstrip" else trim_end(t))
+        if s == "split" and n <= 1:
+            sep := cadena_py(m,a[0]) if n == 1 else " "
+            if sep == "":
+                return falla_py(m,"separador vacío")
+            partes := words(t) if n == 0 else split(t,sep)
+            r := lista_py(m.mem,m.prepara)
+            if reserva_py(m,partes.len):
+                for z in partes:
+                    append(r.obj.v,texto_py(m.mem,z))
+            return r
+        if s == "join" and n == 1:
+            b := arena(m.mem,"")
+            for i,z in secuencia_py(m,a[0]):
+                u := cadena_py(m,z)
+                if not reserva_py(m,1+(u.len+t.len)/16):
+                    return nada_py()
+                if i > 0:
+                    b += t
+                b += u
+            return texto_py(m.mem,b)
+        if n > 0:
+            u := cadena_py(m,a[0])
+            if s == "replace" and n == 2:
+                v := cadena_py(m,a[1])
+                if u != "" and reserva_py(m,1+(t.len+split(t,u).len*v.len)/16):
+                    return texto_py(m.mem,replace(t,u,v))
+            if s == "startswith" or s == "endswith":
+                return logico_py(starts_with(t,u) if s == "startswith" else ends_with(t,u))
+            if s == "count":
+                return numero_py(f64(split(t,u).len-1))
+            if s == "find" or s == "index":
+                k := find(t,u) ifnull -1
+                if k < 0 and s == "index":
+                    return falla_py(m,"texto no encontrado")
+                return numero_py(f64(k))
+    if (s == "copy" or s == "keys" or s == "values" or s == "items") and n == 0:
+        return basica_py(m,s,[x][:],false)
+    if s == "append" and n == 1:
+        return basica_py(m,s,[x,a[0]][:],false)
+    if s == "get" and (n == 1 or n == 2):
+        return basica_py(m,s,[x,a[0],a[1] if n == 2 else nada_py()][:],false)
+    if es_lista_py(x) and n == 1:
+        if s == "index":
+            i := busca_py(m,x.obj.v,a[0])
+            if i < 0:
+                return falla_py(m,"valor no encontrado")
+            return numero_py(f64(i))
+        if s == "count":
+            total := 0
+            for v in x.obj.v:
+                if igual_py(m,v,a[0]):
+                    total += 1
+            return numero_py(f64(total))
+    if x.tipo == SetPy and n == 1 and (s == "union" or s == "intersection" or s == "difference"):
+        return conjunto_py(m,"|" if s == "union" else "&" if s == "intersection" else "-",x,a[0])
+    if x.tipo != ListaPy and x.tipo != DicPy and x.tipo != SetPy:
+        return falla_py(m,"no hay método ."+s+" con esos argumentos")
+    if x.obj.fijo and not m.prepara:
+        return falla_py(m,"datos congelados; usá .copy()")
+    largo := x.obj.v.len
+    if s == "clear" and n == 0:
+        x.obj.v.len = 0
+        x.obj.claves.len = 0
+    elif x.tipo == DicPy:
+        if s == "update" and n == 1 and a[0].tipo == DicPy:
+            for i,k in a[0].obj.claves:
+                _ = indice_py(m,x,k,a[0].obj.v[i])
+        elif (s == "pop" or s == "setdefault") and (n == 1 or n == 2):
+            i := busca_py(m,x.obj.claves,a[0])
+            if s == "setdefault":
+                if i >= 0:
+                    return x.obj.v[i]
+                return indice_py(m,x,a[0],a[1] if n == 2 else nada_py())
+            if i < 0:
+                if n == 2:
+                    return a[1]
+                return falla_py(m,"clave no encontrada")
+            _ = remove(x.obj.claves,i)
+            return remove(x.obj.v,i)
+        else:
+            return falla_py(m,"revisá el método ."+s+" del diccionario")
+    elif s == "pop" and n <= 1:
+        i := i64(real_py(m,a[0])) if n == 1 else -1
+        if i < 0:
+            i += largo
+        if i < 0 or i >= largo:
+            return falla_py(m,"pop fuera de rango")
+        return remove(x.obj.v,i)
+    elif (s == "remove" or s == "discard" or s == "add" and x.tipo == SetPy) and n == 1:
+        i := busca_py(m,x.obj.v,a[0])
+        if s == "add":
+            if i < 0:
+                append(x.obj.v,a[0])
+        elif i >= 0:
+            _ = remove(x.obj.v,i)
+        elif s == "remove":
+            return falla_py(m,"valor no encontrado")
+    elif s == "extend" and n == 1 and x.tipo == ListaPy:
+        xs := secuencia_py(m,a[0])
+        if reserva_py(m,xs.len):
+            for z in xs:
+                append(x.obj.v,z)
+    elif s == "reverse" and n == 0 and x.tipo == ListaPy:
+        for i in 0..largo/2:
+            v := x.obj.v[i]
+            x.obj.v[i] = x.obj.v[largo-1-i]
+            x.obj.v[largo-1-i] = v
+    elif s == "insert" and n == 2 and x.tipo == ListaPy:
+        i := i64(real_py(m,a[0]))
+        insert(x.obj.v,max(0,min(largo,i+largo if i < 0 else i)),a[1])
+    else:
+        return falla_py(m,"revisá el método ."+s+" y sus argumentos")
+    return nada_py()
+
+priv func formatea_py(m: *Maquina,x: ValorPy,s: &strview) -> &strview:
+    if s == "":
+        return muestra_py(m,x)
+    i := 0
+    relleno: &strview = " "
+    alinea: &strview = "<" if x.tipo == CadPy else ">"
+    if s.len >= 2 and find("<>^",s[1:2]) is i64:
+        relleno = s[:1]
+        i += 1
+    if find("<>^",s[i:i+1]) is i64:
+        alinea = s[i:i+1]
+        i += 1
+    signo: &strview = ""
+    if i < s.len and (s[i] == '+' or s[i] == '-' or s[i] == ' '):
+        if s[i] != '-':
+            signo = s[i:i+1]
+        i += 1
+    if i < s.len and s[i] == '0':
+        relleno = "0"
+    j := i
+    while i < s.len and dig_py(s[i]):
+        i += 1
+    ancho := parse_int(s[j:i]) ifnull 0
+    separador: &strview = ""
+    if i < s.len and (s[i] == ',' or s[i] == '_'):
+        separador = s[i:i+1]
+        i += 1
+    dec := -1
+    if i < s.len and s[i] == '.':
+        i += 1
+        j = i
+        while i < s.len and dig_py(s[i]):
+            i += 1
+        dec = parse_int(s[j:i]) ifnull 99
+    if ancho > 512 or dec > 15:
+        _ = falla_py(m,"formato demasiado grande")
+        return ""
+    modo := s[i:]
+    valor := muestra_py(m,x)
+    if x.tipo == NumPy:
+        z := abs(x.n)
+        if x.n < 0.0:
+            signo = "-"
+        if modo == "%":
+            z *= 100.0
+        if modo == "f" or modo == "%" or modo == "F":
+            valor = ""+fixed(z,i32(6 if dec < 0 else dec))
+        elif modo == "e" or modo == "E" or modo == "g" or modo == "G":
+            ex := i64(floor(log10(z))) if z > 0.0 and z < 1e300 else 0
+            cifras := 6 if dec < 0 else dec
+            general := modo == "g" or modo == "G"
+            cientifico := not general or ex < -4 or ex >= cifras
+            if cientifico:
+                z /= pow(10.0,f64(ex))
+            valor = ""+fixed(z,i32(max(0,min(15,cifras-1-(0 if cientifico else ex))) if general else cifras))
+            if general and find(valor,".") is i64:
+                while ends_with(valor,"0"):
+                    valor = valor[:valor.len-1]
+                if ends_with(valor,"."):
+                    valor = valor[:valor.len-1]
+            if cientifico:
+                valor = valor+("E" if modo == "E" or modo == "G" else "e")+("-" if ex < 0 else "+")+("0" if abs(ex)<10 else "")+abs(ex)
+        elif modo == "x" or modo == "X" or modo == "b" or modo == "o":
+            base := 2 if modo == "b" else 8 if modo == "o" else 16
+            digitos := "0123456789ABCDEF" if modo == "X" else "0123456789abcdef"
+            entero := i64(z)
+            valor = "0" if entero <= 0 else ""
+            while entero > 0:
+                k := entero%base
+                valor = digitos[k:k+1]+valor
+                entero /= base
+        elif modo == "" or modo == "d":
+            valor = muestra_py(m,numero_py(z))
+        else:
+            _ = falla_py(m,"formato desconocido: "+s)
+        if separador != "":
+            k := (find(valor,".") ifnull valor.len)-3
+            while k > 0:
+                valor = valor[:k]+separador+valor[k:]
+                k -= 3
+        if modo == "%":
+            valor = valor+"%"
+    b := arena(m.mem,"")
+    n := max(0,ancho-valor.len-signo.len)
+    izquierda := n if alinea == ">" else n/2 if alinea == "^" else 0
+    if relleno == "0":
+        b += signo
+    for k in 0..izquierda:
+        b += relleno
+    if relleno != "0":
+        b += signo
+    b += valor
+    for k in izquierda..n:
+        b += relleno
+    return b
+
+priv func plantilla_py(m: *Maquina,t: &strview,a: &listview[ValorPy],nombres: &listview[&strview]) -> ValorPy:
+    b := arena(m.mem,"")
+    i := 0
+    pos := 0
+    while i < t.len:
+        if (t[i] == '{' or t[i] == '}') and i+1 < t.len and t[i+1] == t[i]:
+            b += t[i:i+1]
+            i += 2
+        elif t[i] != '{':
+            b += t[i:i+1]
+            i += 1
+        else:
+            i += 1
+            j := i
+            while i < t.len and t[i] != '}':
+                i += 1
+            if i == t.len:
+                return falla_py(m,"falta } en format")
+            campo := split(t[j:i],":")
+            k := pos
+            if campo[0] == "":
+                pos += 1
+            else:
+                indice := find(nombres,campo[0])
+                k = a.len-nombres.len+indice if indice is i64 else parse_int(campo[0]) ifnull -1
+            if k < 0 or k >= a.len:
+                return falla_py(m,"falta un argumento de format")
+            valor := formatea_py(m,a[k],campo[1] if campo.len > 1 else "")
+            if not reserva_py(m,1+valor.len/16):
+                return nada_py()
+            b += valor
+            i += 1
+    return texto_py(m.mem,b)

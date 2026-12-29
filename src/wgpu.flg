@@ -1,0 +1,688 @@
+# ABI de webgpu.h de wgpu-native 29.0.1.1, LP64. Sin enlace estático.
+use os
+use math
+
+where not @windows():
+    priv type WStringView:
+        data: *byte
+        length: u64
+
+    priv type WRequestAdapterOptions:
+        nextInChain: *byte
+        featureLevel: u32
+        powerPreference: u32
+        forceFallbackAdapter: u32
+        backendType: u32
+        compatibleSurface: *byte
+
+    priv type WRequestAdapterCallbackInfo:
+        nextInChain: *byte
+        mode: u32
+        callback: *byte
+        userdata1: *byte
+        userdata2: *byte
+
+    priv type WRequestDeviceCallbackInfo:
+        nextInChain: *byte
+        mode: u32
+        callback: *byte
+        userdata1: *byte
+        userdata2: *byte
+
+    priv type WQueueDescriptor:
+        nextInChain: *byte
+        label: WStringView
+
+    priv type WDeviceLostCallbackInfo:
+        nextInChain: *byte
+        mode: u32
+        callback: *byte
+        userdata1: *byte
+        userdata2: *byte
+
+    priv type WUncapturedErrorCallbackInfo:
+        nextInChain: *byte
+        callback: *byte
+        userdata1: *byte
+        userdata2: *byte
+
+    priv type WDeviceDescriptor:
+        nextInChain: *byte
+        label: WStringView
+        requiredFeatureCount: u64
+        requiredFeatures: *byte
+        requiredLimits: *byte
+        defaultQueue: WQueueDescriptor
+        deviceLostCallbackInfo: WDeviceLostCallbackInfo
+        uncapturedErrorCallbackInfo: WUncapturedErrorCallbackInfo
+
+    priv type WBufferMapCallbackInfo:
+        nextInChain: *byte
+        mode: u32
+        callback: *byte
+        userdata1: *byte
+        userdata2: *byte
+
+    priv type WBufferDescriptor:
+        nextInChain: *byte
+        label: WStringView
+        usage: u64
+        size_: u64
+        mappedAtCreation: u32
+
+    priv type WExtent3D:
+        width: u32
+        height: u32
+        depthOrArrayLayers: u32
+
+    priv type WTextureDescriptor:
+        nextInChain: *byte
+        label: WStringView
+        usage: u64
+        dimension: u32
+        size_: WExtent3D
+        format_: u32
+        mipLevelCount: u32
+        sampleCount: u32
+        viewFormatCount: u64
+        viewFormats: *byte
+
+    priv type WTextureViewDescriptor:
+        nextInChain: *byte
+        label: WStringView
+        format_: u32
+        dimension: u32
+        baseMipLevel: u32
+        mipLevelCount: u32
+        baseArrayLayer: u32
+        arrayLayerCount: u32
+        aspect: u32
+        usage: u64
+
+    priv type WSamplerDescriptor:
+        nextInChain: *byte
+        label: WStringView
+        addressModeU: u32
+        addressModeV: u32
+        addressModeW: u32
+        magFilter: u32
+        minFilter: u32
+        mipmapFilter: u32
+        lodMinClamp: f32
+        lodMaxClamp: f32
+        compare: u32
+        maxAnisotropy: u32
+
+    priv type WChainedStruct:
+        next_: *byte
+        sType: u32
+
+    priv type WShaderSourceWGSL:
+        chain: WChainedStruct
+        code: WStringView
+
+    priv type WShaderModuleDescriptor:
+        nextInChain: *byte
+        label: WStringView
+
+    priv type WVertexState:
+        nextInChain: *byte
+        module_: *byte
+        entryPoint: WStringView
+        constantCount: u64
+        constants: *byte
+        bufferCount: u64
+        buffers: *byte
+
+    priv type WPrimitiveState:
+        nextInChain: *byte
+        topology: u32
+        stripIndexFormat: u32
+        frontFace: u32
+        cullMode: u32
+        unclippedDepth: u32
+
+    priv type WMultisampleState:
+        nextInChain: *byte
+        count: u32
+        mask: u32
+        alphaToCoverageEnabled: u32
+
+    priv type WRenderPipelineDescriptor:
+        nextInChain: *byte
+        label: WStringView
+        layout_: *byte
+        vertex: WVertexState
+        primitive: WPrimitiveState
+        depthStencil: *byte
+        multisample: WMultisampleState
+        fragment: *byte
+
+    priv type WStencilFaceState:
+        compare: u32
+        failOp: u32
+        depthFailOp: u32
+        passOp: u32
+
+    priv type WDepthStencilState:
+        nextInChain: *byte
+        format_: u32
+        depthWriteEnabled: u32
+        depthCompare: u32
+        stencilFront: WStencilFaceState
+        stencilBack: WStencilFaceState
+        stencilReadMask: u32
+        stencilWriteMask: u32
+        depthBias: i32
+        depthBiasSlopeScale: f32
+        depthBiasClamp: f32
+
+    priv type WFragmentState:
+        nextInChain: *byte
+        module_: *byte
+        entryPoint: WStringView
+        constantCount: u64
+        constants: *byte
+        targetCount: u64
+        targets: *byte
+
+    priv type WColorTargetState:
+        nextInChain: *byte
+        format_: u32
+        blend: *byte
+        writeMask: u64
+
+    priv type WBlendComponent:
+        operation: u32
+        srcFactor: u32
+        dstFactor: u32
+
+    priv type WBlendState:
+        color: WBlendComponent
+        alpha: WBlendComponent
+
+    priv type WBindGroupDescriptor:
+        nextInChain: *byte
+        label: WStringView
+        layout_: *byte
+        entryCount: u64
+        entries: *byte
+
+    priv type WBindGroupEntry:
+        nextInChain: *byte
+        binding_: u32
+        buffer_: *byte
+        offset_: u64
+        size_: u64
+        sampler: *byte
+        textureView: *byte
+
+    priv type WRenderPassDescriptor:
+        nextInChain: *byte
+        label: WStringView
+        colorAttachmentCount: u64
+        colorAttachments: *byte
+        depthStencilAttachment: *byte
+        occlusionQuerySet: *byte
+        timestampWrites: *byte
+
+    priv type WColor:
+        r: f64
+        g: f64
+        b: f64
+        a: f64
+
+    priv type WRenderPassColorAttachment:
+        nextInChain: *byte
+        view_: *byte
+        depthSlice: u32
+        resolveTarget: *byte
+        loadOp: u32
+        storeOp: u32
+        clearValue: WColor
+
+    priv type WRenderPassDepthStencilAttachment:
+        nextInChain: *byte
+        view_: *byte
+        depthLoadOp: u32
+        depthStoreOp: u32
+        depthClearValue: f32
+        depthReadOnly: u32
+        stencilLoadOp: u32
+        stencilStoreOp: u32
+        stencilClearValue: u32
+        stencilReadOnly: u32
+
+    priv type WTexelCopyBufferLayout:
+        offset_: u64
+        bytesPerRow: u32
+        rowsPerImage: u32
+
+    priv type WTexelCopyBufferInfo:
+        layout_: WTexelCopyBufferLayout
+        buffer_: *byte
+
+    priv type WOrigin3D:
+        x: u32
+        y: u32
+        z: u32
+
+    priv type WTexelCopyTextureInfo:
+        texture: *byte
+        mipLevel: u32
+        origin: WOrigin3D
+        aspect: u32
+
+    type Envio3:
+        datos: *byte
+        total: i64
+
+    priv type Api3:
+        AdapterHasFeature: extern func(*byte,u32) -> u32
+        DevicePushErrorScope: extern func(*byte,u32)
+        DevicePopErrorScope: extern func(*byte,WBufferMapCallbackInfo) -> u64
+        CreateInstance: extern func(*byte) -> *byte
+        InstanceRequestAdapter: extern func(*byte,*WRequestAdapterOptions,WRequestAdapterCallbackInfo) -> u64
+        AdapterRequestDevice: extern func(*byte,*WDeviceDescriptor,WRequestDeviceCallbackInfo) -> u64
+        DeviceGetQueue: extern func(*byte) -> *byte
+        DeviceCreateTexture: extern func(*byte,*WTextureDescriptor) -> *byte
+        TextureCreateView: extern func(*byte,*WTextureViewDescriptor) -> *byte
+        DeviceCreateBuffer: extern func(*byte,*WBufferDescriptor) -> *byte
+        DeviceCreateSampler: extern func(*byte,*WSamplerDescriptor) -> *byte
+        DeviceCreateShaderModule: extern func(*byte,*WShaderModuleDescriptor) -> *byte
+        DeviceCreateRenderPipeline: extern func(*byte,*WRenderPipelineDescriptor) -> *byte
+        DeviceCreateCommandEncoder: extern func(*byte,*byte) -> *byte
+        DeviceCreateBindGroup: extern func(*byte,*WBindGroupDescriptor) -> *byte
+        RenderPipelineGetBindGroupLayout: extern func(*byte,u32) -> *byte
+        QueueWriteBuffer: extern func(*byte,*byte,u64,*byte,u64)
+        CommandEncoderBeginRenderPass: extern func(*byte,*WRenderPassDescriptor) -> *byte
+        RenderPassEncoderSetPipeline: extern func(*byte,*byte)
+        RenderPassEncoderSetViewport: extern func(*byte,f32,f32,f32,f32,f32,f32)
+        RenderPassEncoderSetBindGroup: extern func(*byte,u32,*byte,u64,*byte)
+        RenderPassEncoderDraw: extern func(*byte,u32,u32,u32,u32)
+        RenderPassEncoderEnd: extern func(*byte)
+        CommandEncoderCopyTextureToBuffer: extern func(*byte,*WTexelCopyTextureInfo,*WTexelCopyBufferInfo,*WExtent3D)
+        CommandEncoderCopyTextureToTexture: extern func(*byte,*WTexelCopyTextureInfo,*WTexelCopyTextureInfo,*WExtent3D)
+        CommandEncoderFinish: extern func(*byte,*byte) -> *byte
+        QueueSubmit: extern func(*byte,u64,**byte)
+        BufferMapAsync: extern func(*byte,u64,u64,u64,WBufferMapCallbackInfo) -> u64
+        DevicePoll: extern func(*byte,u32,*byte) -> u32
+        BufferGetConstMappedRange: extern func(*byte,u64,u64) -> *byte
+        BufferUnmap: extern func(*byte)
+        InstanceRelease: extern func(*byte)
+        AdapterRelease: extern func(*byte)
+        DeviceRelease: extern func(*byte)
+        QueueRelease: extern func(*byte)
+        TextureRelease: extern func(*byte)
+        TextureViewRelease: extern func(*byte)
+        BufferRelease: extern func(*byte)
+        SamplerRelease: extern func(*byte)
+        ShaderModuleRelease: extern func(*byte)
+        RenderPipelineRelease: extern func(*byte)
+        CommandEncoderRelease: extern func(*byte)
+        BindGroupRelease: extern func(*byte)
+        BindGroupLayoutRelease: extern func(*byte)
+        RenderPassEncoderRelease: extern func(*byte)
+        CommandBufferRelease: extern func(*byte)
+
+    priv func carga_api3(l: Library) -> Api3:
+        return Api3{
+            AdapterHasFeature=trust find_symbol(l,"wgpuAdapterHasFeature") as extern func(*byte,u32) -> u32,
+            DevicePushErrorScope=trust find_symbol(l,"wgpuDevicePushErrorScope") as extern func(*byte,u32),
+            DevicePopErrorScope=trust find_symbol(l,"wgpuDevicePopErrorScope") as extern func(*byte,WBufferMapCallbackInfo) -> u64,
+            CreateInstance=trust find_symbol(l,"wgpuCreateInstance") as extern func(*byte) -> *byte,
+            InstanceRequestAdapter=trust find_symbol(l,"wgpuInstanceRequestAdapter") as extern func(*byte,*WRequestAdapterOptions,WRequestAdapterCallbackInfo) -> u64,
+            AdapterRequestDevice=trust find_symbol(l,"wgpuAdapterRequestDevice") as extern func(*byte,*WDeviceDescriptor,WRequestDeviceCallbackInfo) -> u64,
+            DeviceGetQueue=trust find_symbol(l,"wgpuDeviceGetQueue") as extern func(*byte) -> *byte,
+            DeviceCreateTexture=trust find_symbol(l,"wgpuDeviceCreateTexture") as extern func(*byte,*WTextureDescriptor) -> *byte,
+            TextureCreateView=trust find_symbol(l,"wgpuTextureCreateView") as extern func(*byte,*WTextureViewDescriptor) -> *byte,
+            DeviceCreateBuffer=trust find_symbol(l,"wgpuDeviceCreateBuffer") as extern func(*byte,*WBufferDescriptor) -> *byte,
+            DeviceCreateSampler=trust find_symbol(l,"wgpuDeviceCreateSampler") as extern func(*byte,*WSamplerDescriptor) -> *byte,
+            DeviceCreateShaderModule=trust find_symbol(l,"wgpuDeviceCreateShaderModule") as extern func(*byte,*WShaderModuleDescriptor) -> *byte,
+            DeviceCreateRenderPipeline=trust find_symbol(l,"wgpuDeviceCreateRenderPipeline") as extern func(*byte,*WRenderPipelineDescriptor) -> *byte,
+            DeviceCreateCommandEncoder=trust find_symbol(l,"wgpuDeviceCreateCommandEncoder") as extern func(*byte,*byte) -> *byte,
+            DeviceCreateBindGroup=trust find_symbol(l,"wgpuDeviceCreateBindGroup") as extern func(*byte,*WBindGroupDescriptor) -> *byte,
+            RenderPipelineGetBindGroupLayout=trust find_symbol(l,"wgpuRenderPipelineGetBindGroupLayout") as extern func(*byte,u32) -> *byte,
+            QueueWriteBuffer=trust find_symbol(l,"wgpuQueueWriteBuffer") as extern func(*byte,*byte,u64,*byte,u64),
+            CommandEncoderBeginRenderPass=trust find_symbol(l,"wgpuCommandEncoderBeginRenderPass") as extern func(*byte,*WRenderPassDescriptor) -> *byte,
+            RenderPassEncoderSetPipeline=trust find_symbol(l,"wgpuRenderPassEncoderSetPipeline") as extern func(*byte,*byte),
+            RenderPassEncoderSetViewport=trust find_symbol(l,"wgpuRenderPassEncoderSetViewport") as extern func(*byte,f32,f32,f32,f32,f32,f32),
+            RenderPassEncoderSetBindGroup=trust find_symbol(l,"wgpuRenderPassEncoderSetBindGroup") as extern func(*byte,u32,*byte,u64,*byte),
+            RenderPassEncoderDraw=trust find_symbol(l,"wgpuRenderPassEncoderDraw") as extern func(*byte,u32,u32,u32,u32),
+            RenderPassEncoderEnd=trust find_symbol(l,"wgpuRenderPassEncoderEnd") as extern func(*byte),
+            CommandEncoderCopyTextureToBuffer=trust find_symbol(l,"wgpuCommandEncoderCopyTextureToBuffer") as extern func(*byte,*WTexelCopyTextureInfo,*WTexelCopyBufferInfo,*WExtent3D),
+            CommandEncoderCopyTextureToTexture=trust find_symbol(l,"wgpuCommandEncoderCopyTextureToTexture") as extern func(*byte,*WTexelCopyTextureInfo,*WTexelCopyTextureInfo,*WExtent3D),
+            CommandEncoderFinish=trust find_symbol(l,"wgpuCommandEncoderFinish") as extern func(*byte,*byte) -> *byte,
+            QueueSubmit=trust find_symbol(l,"wgpuQueueSubmit") as extern func(*byte,u64,**byte),
+            BufferMapAsync=trust find_symbol(l,"wgpuBufferMapAsync") as extern func(*byte,u64,u64,u64,WBufferMapCallbackInfo) -> u64,
+            DevicePoll=trust find_symbol(l,"wgpuDevicePoll") as extern func(*byte,u32,*byte) -> u32,
+            BufferGetConstMappedRange=trust find_symbol(l,"wgpuBufferGetConstMappedRange") as extern func(*byte,u64,u64) -> *byte,
+            BufferUnmap=trust find_symbol(l,"wgpuBufferUnmap") as extern func(*byte),
+            InstanceRelease=trust find_symbol(l,"wgpuInstanceRelease") as extern func(*byte),
+            AdapterRelease=trust find_symbol(l,"wgpuAdapterRelease") as extern func(*byte),
+            DeviceRelease=trust find_symbol(l,"wgpuDeviceRelease") as extern func(*byte),
+            QueueRelease=trust find_symbol(l,"wgpuQueueRelease") as extern func(*byte),
+            TextureRelease=trust find_symbol(l,"wgpuTextureRelease") as extern func(*byte),
+            TextureViewRelease=trust find_symbol(l,"wgpuTextureViewRelease") as extern func(*byte),
+            BufferRelease=trust find_symbol(l,"wgpuBufferRelease") as extern func(*byte),
+            SamplerRelease=trust find_symbol(l,"wgpuSamplerRelease") as extern func(*byte),
+            ShaderModuleRelease=trust find_symbol(l,"wgpuShaderModuleRelease") as extern func(*byte),
+            RenderPipelineRelease=trust find_symbol(l,"wgpuRenderPipelineRelease") as extern func(*byte),
+            CommandEncoderRelease=trust find_symbol(l,"wgpuCommandEncoderRelease") as extern func(*byte),
+            BindGroupRelease=trust find_symbol(l,"wgpuBindGroupRelease") as extern func(*byte),
+            BindGroupLayoutRelease=trust find_symbol(l,"wgpuBindGroupLayoutRelease") as extern func(*byte),
+            RenderPassEncoderRelease=trust find_symbol(l,"wgpuRenderPassEncoderRelease") as extern func(*byte),
+            CommandBufferRelease=trust find_symbol(l,"wgpuCommandBufferRelease") as extern func(*byte)}
+
+    export func recibe_dispositivo3(estado: u32,p: *byte,msg: WStringView,u: *byte,v: *byte):
+        (u as **byte).* = p
+
+    export func mapa_listo3(estado: u32,msg: WStringView,u: *byte,v: *byte):
+        (u as *u32).* = estado
+
+    type Placa3:
+        api: Api3
+        instancia: *byte
+        adaptador: *byte
+        dev: *byte
+        cola: *byte
+        shader: *byte
+        warp: bool
+        cerrojo: Lock[u32]
+        muestras: u32 = 4
+        w: i64
+        h: i64
+        niveles: i64
+        texturas: array[*byte,9]
+        vistas: array[*byte,9]
+        mips: array[*byte,16]
+        tubos: array[*byte,7]
+        camaras: array[*byte,4]
+        bloques: array[*byte,24]
+        tamanos: array[i64,24]
+        filtro: *byte
+        compara: *byte
+
+    type Copia3:
+        recurso: *byte
+        placa: *Placa3
+        w: i64
+        h: i64
+
+    func abre3(warp: bool = false) -> *Placa3:
+        ruta := program_path()
+        archivo := ruta[:(find_last(ruta,"/") ifnull -1)+1]+"lib/libwgpu_native."
+        where @macos():
+            archivo += "dylib"
+        where @linux():
+            archivo += "so"
+        l := load_library(archivo)
+        if l is LoadError:
+            panic("El 3D necesita wgpu-native v29.0.1.1 en "+archivo)
+        a := carga_api3(l)
+        g := heap(Placa3{api=a,warp=warp})
+        n := 0 as *byte
+        g.instancia = (a.CreateInstance)(n)
+        opciones := WRequestAdapterOptions{featureLevel=2,backendType=6,forceFallbackAdapter=u32(warp)}
+        where @macos():
+            opciones.backendType = 5
+        cb := WRequestAdapterCallbackInfo{mode=3,callback=recibe_dispositivo3 as *byte,userdata1=ptr(g.adaptador) as *byte}
+        _ = (a.InstanceRequestAdapter)(g.instancia,ptr(opciones),cb)
+        if g.adaptador as u64 == 0:
+            panic("No hay dispositivo 3D. En Linux instalá el controlador Vulkan o mesa-vulkan-drivers (lavapipe). En macOS se requiere Metal.")
+        desc := WDeviceDescriptor{}
+        formatos: u32 = 0x30002 # TextureAdapterSpecificFormatFeatures
+        if (a.AdapterHasFeature)(g.adaptador,formatos) != 0:
+            desc.requiredFeatureCount = 1
+            desc.requiredFeatures = ptr(formatos) as *byte
+        cd := WRequestDeviceCallbackInfo{mode=3,callback=recibe_dispositivo3 as *byte,userdata1=ptr(g.dev) as *byte}
+        _ = (a.AdapterRequestDevice)(g.adaptador,ptr(desc),cd)
+        if g.dev as u64 == 0:
+            panic("No se pudo abrir el dispositivo Vulkan o Metal")
+        g.cola = (a.DeviceGetQueue)(g.dev)
+        fuente := @embed("mundo3.wgsl")
+        codigo := WShaderSourceWGSL{chain=WChainedStruct{sType=2},code=cadena_w3(view(fuente))}
+        modulo := WShaderModuleDescriptor{nextInChain=ptr(codigo) as *byte}
+        g.shader = (a.DeviceCreateShaderModule)(g.dev,ptr(modulo))
+        inicia_w3(g)
+        return g
+
+    priv func cadena_w3(s: &strview) -> WStringView:
+        return WStringView{ptr(s.*) as *byte,u64(s.len)}
+
+    export func prueba_muestras3(estado: u32,tipo: u32,msg: WStringView,u: *byte,v: *byte):
+        (u as *u32).* = tipo
+
+    # 0 sombra, 1 opacos, 2 acumulación, 3 frente translúcido,
+    # 4 resplandor, 5 reducción del halo, 6 composición final.
+    priv func inicia_w3(g: *Placa3):
+        a := ptr(g.api)
+        (a.DevicePushErrorScope)(g.dev,1)
+        for formato in [40,21,48]:
+            prueba := textura_w3(g,8,8,u32(formato),8,1,20)
+            (a.TextureRelease)(prueba)
+        error: u32 = 0
+        _ = (a.DevicePopErrorScope)(g.dev,WBufferMapCallbackInfo{mode=3,callback=prueba_muestras3 as *byte,userdata1=ptr(error) as *byte})
+        if error == 1:
+            g.muestras = 8
+        sm := WSamplerDescriptor{addressModeU=1,addressModeV=1,addressModeW=1,magFilter=2,minFilter=2,mipmapFilter=2,lodMaxClamp=32,maxAnisotropy=1}
+        g.filtro = (a.DeviceCreateSampler)(g.dev,ptr(sm))
+        sm.compare = 4
+        g.compara = (a.DeviceCreateSampler)(g.dev,ptr(sm))
+        for i,n in ["","opaco","transparente","primero","resplandor","reduce","termina"]:
+            v := WVertexState{module_=g.shader,entryPoint=cadena_w3("profundidad" if i == 0 else "vertice" if i < 4 else "pantalla")}
+            mezcla := WBlendComponent{operation=1,srcFactor=2,dstFactor=2}
+            suma := WBlendState{color=mezcla,alpha=mezcla}
+            tintas := [WColorTargetState{format_=27 if i == 6 else 40,writeMask=15},WColorTargetState{format_=21,writeMask=15}]
+            if i == 2:
+                tintas[0].blend = ptr(suma) as *byte
+                tintas[1].blend = ptr(suma) as *byte
+            f := WFragmentState{module_=g.shader,entryPoint=cadena_w3(n),targetCount=2 if i == 2 else 1,targets=ptr(tintas[0]) as *byte}
+            cara := WStencilFaceState{compare=8,failOp=1,depthFailOp=1,passOp=1}
+            z := WDepthStencilState{format_=48,depthWriteEnabled=u32(i != 2),depthCompare=2,stencilFront=cara,stencilBack=cara}
+            tubo := WRenderPipelineDescriptor{vertex=v,primitive=WPrimitiveState{topology=4,frontFace=1,cullMode=1},multisample=WMultisampleState{count=g.muestras if i>0 and i<4 else 1,mask=0xffffffff}}
+            if i != 0:
+                tubo.fragment = ptr(f) as *byte
+            if i < 4:
+                tubo.depthStencil = ptr(z) as *byte
+            g.tubos[i] = (a.DeviceCreateRenderPipeline)(g.dev,ptr(tubo))
+
+    priv func textura_w3(g: *Placa3,w: i64,h: i64,formato: u32,muestras: u32,niveles: i64,uso: u64) -> *byte:
+        t := WTextureDescriptor{usage=uso,dimension=2,size_=WExtent3D{u32(w),u32(h),1},format_=formato,mipLevelCount=u32(niveles),sampleCount=muestras}
+        return (g.api.DeviceCreateTexture)(g.dev,ptr(t))
+
+    priv func borra_w3(g: *Placa3):
+        if g.w == 0:
+            return
+        for i in 0..g.niveles:
+            (g.api.TextureViewRelease)(g.mips[i])
+        for i in 0..9:
+            (g.api.TextureViewRelease)(g.vistas[i])
+            (g.api.TextureRelease)(g.texturas[i])
+
+    func cierra3(g: *Placa3):
+        borra_w3(g)
+        a := ptr(g.api)
+        for b in g.bloques:
+            if b as u64 != 0:
+                (a.BufferRelease)(b)
+        for b in g.camaras:
+            if b as u64 != 0:
+                (a.BufferRelease)(b)
+        for t in g.tubos:
+            (a.RenderPipelineRelease)(t)
+        (a.SamplerRelease)(g.filtro)
+        (a.SamplerRelease)(g.compara)
+        (a.ShaderModuleRelease)(g.shader)
+        (a.QueueRelease)(g.cola)
+        (a.DeviceRelease)(g.dev)
+        (a.AdapterRelease)(g.adaptador)
+        (a.InstanceRelease)(g.instancia)
+        free(g)
+
+    priv func dimension_w3(g: *Placa3,w: i64,h: i64):
+        if g.w == w and g.h == h:
+            return
+        borra_w3(g)
+        g.w = w
+        g.h = h
+        g.niveles = 1
+        ancho := (w+3)/4
+        alto := (h+3)/4
+        tam := max(ancho,alto)
+        while tam > 1:
+            g.niveles += 1
+            tam /= 2
+        # atlas, color, profundidad, suma, densidad, frente, copia de Z, halo, salida
+        for i,formato in [48,40,48,40,21,40,48,40,27]:
+            x := 3072 if i == 0 else ancho if i == 7 else w
+            y := 3072 if i == 0 else alto if i == 7 else h
+            uso: u64 = 21 if i == 2 else 18 if i == 6 else 17 if i == 8 else 20
+            g.texturas[i] = textura_w3(g,x,y,u32(formato),g.muestras if i>0 and i<7 else 1,g.niveles if i==7 else 1,uso)
+            g.vistas[i] = (g.api.TextureCreateView)(g.texturas[i],0 as *WTextureViewDescriptor)
+        for i in 0..g.niveles:
+            t := WTextureViewDescriptor{format_=40,dimension=2,baseMipLevel=u32(i),mipLevelCount=1,arrayLayerCount=1,aspect=1}
+            g.mips[i] = (g.api.TextureCreateView)(g.texturas[7],ptr(t))
+
+    priv func bloque_w3(g: *Placa3,n: i64,uso: u64) -> *byte:
+        d := WBufferDescriptor{usage=uso,size_=u64(n)}
+        return (g.api.DeviceCreateBuffer)(g.dev,ptr(d))
+
+    func camara_w3(g: *Placa3,i: i64,p: *byte,n: i64):
+        if g.camaras[i] as u64 == 0:
+            g.camaras[i] = bloque_w3(g,n,72)
+        (g.api.QueueWriteBuffer)(g.cola,g.camaras[i],0,p,u64(n))
+
+    priv func vincula_w3(g: *Placa3,p: *byte,t: i64,j: i64,i: i64):
+        entradas: array[WBindGroupEntry,12]
+        k := 0
+        if t != 5:
+            entradas[k] = WBindGroupEntry{binding_=0,buffer_=g.camaras[j],size_=0xffffffffffffffff}
+            k += 1
+        if t < 4:
+            entradas[k] = WBindGroupEntry{binding_=1,buffer_=g.bloques[i],size_=0xffffffffffffffff}
+            entradas[k+1] = WBindGroupEntry{binding_=2,buffer_=g.bloques[i+9 if i >= 6 else i],size_=0xffffffffffffffff}
+            k += 2
+            if t != 0:
+                entradas[k] = WBindGroupEntry{binding_=3,textureView=g.vistas[0]}
+                entradas[k+1] = WBindGroupEntry{binding_=4,sampler=g.compara}
+                k += 2
+        else:
+            if t != 5:
+                for v in 1..6:
+                    if t == 6 or (v != 2 and v != 5):
+                        entradas[k] = WBindGroupEntry{binding_=u32(4+v),textureView=g.vistas[v]}
+                        k += 1
+            if t != 4:
+                entradas[k] = WBindGroupEntry{binding_=10,textureView=g.vistas[7] if t == 6 else g.mips[i-1]}
+                entradas[k+1] = WBindGroupEntry{binding_=11,sampler=g.filtro}
+                k += 2
+        a := ptr(g.api)
+        forma := (a.RenderPipelineGetBindGroupLayout)(g.tubos[t],0)
+        d := WBindGroupDescriptor{layout_=forma,entryCount=u64(k),entries=ptr(entradas[0]) as *byte}
+        grupo := (a.DeviceCreateBindGroup)(g.dev,ptr(d))
+        (a.RenderPassEncoderSetBindGroup)(p,0,grupo,0,0 as *byte)
+        (a.BindGroupRelease)(grupo)
+        (a.BindGroupLayoutRelease)(forma)
+
+    priv func pasada_w3(g: *Placa3,cmd: *byte,t: i64,lotes: &listview[Envio3],luces: i64,nivel: i64 = 0):
+        a := ptr(g.api)
+        color := WRenderPassColorAttachment{depthSlice=0xffffffff,loadOp=2,storeOp=1}
+        tintas := [color,color]
+        z := WRenderPassDepthStencilAttachment{depthLoadOp=2 if t<2 else 1,depthStoreOp=1,depthClearValue=1}
+        desc := WRenderPassDescriptor{}
+        if t != 0:
+            tintas[0].view_ = g.vistas[1] if t==1 else g.vistas[3] if t==2 else g.vistas[5] if t==3 else g.vistas[8] if t==6 else g.mips[nivel]
+            tintas[1].view_ = g.vistas[4]
+            desc.colorAttachmentCount = 2 if t == 2 else 1
+            desc.colorAttachments = ptr(tintas[0]) as *byte
+        if t < 4:
+            z.view_ = g.vistas[0] if t == 0 else g.vistas[6] if t == 3 else g.vistas[2]
+            desc.depthStencilAttachment = ptr(z) as *byte
+        p := (a.CommandEncoderBeginRenderPass)(cmd,ptr(desc))
+        (a.RenderPassEncoderSetPipeline)(p,g.tubos[t])
+        if t < 4:
+            for j in 0..(luces if t == 0 else 1):
+                if t == 0:
+                    (a.RenderPassEncoderSetViewport)(p,f32(j%2)*1536,f32(j/2)*1536,1536,1536,0,1)
+                for i in 0..15:
+                    if lotes[i].total == 0 or (t >= 2) != (i>=3 and i<6) or (t==0 and i==2):
+                        continue
+                    vincula_w3(g,p,t,j,i)
+                    if i >= 6:
+                        (a.RenderPassEncoderDraw)(p,u32(lotes[i+9].total),u32(lotes[i].total/2),0,3)
+                    else:
+                        factor := 18 if i%3==1 else 6 if i%3==2 else 1
+                        (a.RenderPassEncoderDraw)(p,u32(lotes[i].total*factor),1,0,u32(i%3))
+        else:
+            vincula_w3(g,p,t,0,nivel)
+            (a.RenderPassEncoderDraw)(p,3,1,0,0)
+        (a.RenderPassEncoderEnd)(p)
+        (a.RenderPassEncoderRelease)(p)
+
+    func envia_w3(g: *Placa3,lotes: &listview[Envio3],w: i64,h: i64,s: *Copia3,luces: i64,vidrio: u32,sombras: u32):
+        dimension_w3(g,w,h)
+        a := ptr(g.api)
+        n := 0 as *byte
+        for i,l in lotes:
+            if l.total == 0 or (i>=15 and g.tamanos[i]>0):
+                continue
+            if g.tamanos[i] < l.total:
+                if g.tamanos[i] > 0:
+                    (a.BufferRelease)(g.bloques[i])
+                g.tamanos[i] = l.total
+                g.bloques[i] = bloque_w3(g,48*l.total,136)
+            (a.QueueWriteBuffer)(g.cola,g.bloques[i],0,l.datos,u64(l.total)*48)
+        paso := (w+63)/64*256
+        if s.w != w or s.h != h or s.placa as u64 != g as u64:
+            libera3(s)
+            s.* = Copia3{bloque_w3(g,paso*h,9),g,w,h}
+        cmd := (a.DeviceCreateCommandEncoder)(g.dev,n)
+        tam := WExtent3D{u32(w),u32(h),1}
+        if sombras != 0:
+            pasada_w3(g,cmd,0,lotes,luces)
+        pasada_w3(g,cmd,1,lotes,luces)
+        if vidrio != 0:
+            pasada_w3(g,cmd,2,lotes,luces)
+            if vidrio == 2:
+                de := WTexelCopyTextureInfo{texture=g.texturas[2],aspect=1}
+                a_ := WTexelCopyTextureInfo{texture=g.texturas[6],aspect=1}
+                (a.CommandEncoderCopyTextureToTexture)(cmd,ptr(de),ptr(a_),ptr(tam))
+                pasada_w3(g,cmd,3,lotes,luces)
+        pasada_w3(g,cmd,4,lotes,luces)
+        for i in 1..g.niveles:
+            pasada_w3(g,cmd,5,lotes,luces,i)
+        pasada_w3(g,cmd,6,lotes,luces)
+        src := WTexelCopyTextureInfo{texture=g.texturas[8],aspect=1}
+        dst := WTexelCopyBufferInfo{layout_=WTexelCopyBufferLayout{bytesPerRow=u32(paso),rowsPerImage=u32(h)},buffer_=s.recurso}
+        (a.CommandEncoderCopyTextureToBuffer)(cmd,ptr(src),ptr(dst),ptr(tam))
+        salida := (a.CommandEncoderFinish)(cmd,n)
+        (a.QueueSubmit)(g.cola,1,ptr(salida))
+        (a.CommandBufferRelease)(salida)
+        (a.CommandEncoderRelease)(cmd)
+
+    func recibe3(g: *Placa3,s: *Copia3,destino: *&list[u32]):
+        paso := (s.w+63)/64*256
+        total := u64(paso*s.h)
+        if destino.len > s.w*s.h:
+            clear(destino.*)
+        reserve(destino.*,s.w*s.h)
+        while destino.len < s.w*s.h:
+            append(destino.*,0)
+        a := ptr(g.api)
+        estado: u32 = 0
+        cb := WBufferMapCallbackInfo{mode=3,callback=mapa_listo3 as *byte,userdata1=ptr(estado) as *byte}
+        _ = (a.BufferMapAsync)(s.recurso,1,0,total,cb)
+        _ = (a.DevicePoll)(g.dev,1,0 as *byte)
+        if estado != 1:
+            panic("No se pudo leer el cuadro 3D de wgpu")
+        datos := (a.BufferGetConstMappedRange)(s.recurso,0,total)
+        for j in 0..s.h:
+            _ = memcpy(ptr(destino[j*s.w]) as *byte,datos+j*paso,s.w*4)
+        (a.BufferUnmap)(s.recurso)
+
+    func libera3(s: *Copia3):
+        if s.recurso as u64 != 0:
+            (s.placa.api.BufferRelease)(s.recurso)
+            s.* = Copia3{}
+

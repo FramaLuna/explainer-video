@@ -1,0 +1,188 @@
+# El MP4 en Windows: Media Foundation usa el codificador de la placa y arma el archivo.
+use win32
+use os
+
+where @windows():
+    priv VIDEO: GUID = GUID{0x73646976, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]}
+    priv AUDIO: GUID = GUID{0x73647561, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]}
+    priv H264: GUID = GUID{0x34363248, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]}
+    priv NV12: GUID = GUID{0x3231564e, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]}
+    priv AAC: GUID = GUID{0x00001610, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]}
+    priv PCM: GUID = GUID{0x00000001, 0x0000, 0x0010, [0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71]}
+    priv MAJOR_TYPE: GUID = GUID{0x48eba18e, 0xf8c9, 0x4687, [0xbf, 0x11, 0x0a, 0x74, 0xc9, 0xf9, 0x6a, 0x8f]}
+    priv SUBTYPE: GUID = GUID{0xf7e34c9a, 0x42e8, 0x4714, [0xb7, 0x4b, 0xcb, 0x29, 0xd7, 0x2c, 0x35, 0xe5]}
+    priv FRAME_SIZE: GUID = GUID{0x1652c33d, 0xd6b2, 0x4012, [0xb8, 0x34, 0x72, 0x03, 0x08, 0x49, 0xa3, 0x7d]}
+    priv FRAME_RATE: GUID = GUID{0xc459a2e8, 0x3d2c, 0x4e44, [0xb1, 0x32, 0xfe, 0xe5, 0x15, 0x6c, 0x7b, 0xb0]}
+    priv BIT_RATE: GUID = GUID{0x20332624, 0xfb0d, 0x4d9e, [0xbd, 0x0d, 0xcb, 0xf6, 0x78, 0x6c, 0x10, 0x2e]}
+    priv INTERLACE: GUID = GUID{0xe2724bb8, 0xe676, 0x4806, [0xb4, 0xb2, 0xa8, 0xd6, 0xef, 0xb4, 0x4c, 0xcd]}
+    priv PROFILE: GUID = GUID{0xad76a80b, 0x2d5c, 0x4e0b, [0xb3, 0x75, 0x64, 0xe5, 0x20, 0x13, 0x70, 0x36]}
+    priv MATRIX: GUID = GUID{0x3e23d450, 0x2c75, 0x4d25, [0xa0, 0x0e, 0xb9, 0x16, 0x70, 0xd1, 0x23, 0x27]}
+    priv RANGE: GUID = GUID{0xc21b8ee5, 0xb956, 0x4071, [0x8d, 0xaf, 0x32, 0x5e, 0xdf, 0x5c, 0xab, 0x11]}
+    priv PRIMARIES: GUID = GUID{0xdbfbe4d7, 0x0740, 0x4ee0, [0x81, 0x92, 0x85, 0x0a, 0xb0, 0xe2, 0x19, 0x35]}
+    priv TRANSFER: GUID = GUID{0x5fb0fce9, 0xbe5c, 0x4935, [0xa8, 0x11, 0xec, 0x83, 0x8f, 0x8e, 0xed, 0x93]}
+    priv BITS: GUID = GUID{0xf2deb57f, 0x40fa, 0x4764, [0xaa, 0x33, 0xed, 0x4f, 0x2d, 0x1f, 0xf6, 0x69]}
+    priv SAMPLE_RATE: GUID = GUID{0x5faeeae7, 0x0290, 0x4c31, [0x9e, 0x8a, 0xc5, 0x34, 0xf6, 0x8d, 0x9d, 0xba]}
+    priv CHANNELS: GUID = GUID{0x37e48bf5, 0x645e, 0x4c5b, [0x89, 0xde, 0xad, 0xa9, 0xe2, 0x9b, 0x69, 0x6a]}
+    priv BYTES_PER_SECOND: GUID = GUID{0x1aab75c8, 0xcfef, 0x451c, [0xab, 0x95, 0xac, 0x03, 0x4b, 0x8e, 0x17, 0x31]}
+    priv BLOCK: GUID = GUID{0x322de230, 0x9eeb, 0x43bd, [0xab, 0x7a, 0xff, 0x41, 0x22, 0x51, 0x54, 0x1d]}
+    priv HARDWARE: GUID = GUID{0xa634a91c, 0x822b, 0x41b9, [0xa4, 0x94, 0x4d, 0xe4, 0x64, 0x36, 0x12, 0xb0]}
+    priv SIN_FRENO: GUID = GUID{0x08b845d8, 0x2b74, 0x4afe, [0x9d, 0x53, 0xbe, 0x16, 0xd2, 0xd5, 0xae, 0x4f]}
+    # del codificador
+    priv RATE_CONTROL: GUID = GUID{0x1c0608e9, 0x370c, 0x4710, [0x8a, 0x58, 0xcb, 0x61, 0x81, 0xc4, 0x24, 0x23]}
+    priv QUALITY: GUID = GUID{0xfcbf57a3, 0x7ea5, 0x4b0c, [0x96, 0x44, 0x69, 0xb4, 0x0c, 0x39, 0xc3, 0x91]}
+    priv GOP_SIZE: GUID = GUID{0x95f31b26, 0x95a4, 0x41aa, [0x93, 0x03, 0x24, 0x6a, 0x7f, 0xc6, 0xee, 0xf1]}
+    priv B_PICTURES: GUID = GUID{0x8d390aac, 0xdc5c, 0x4200, [0xb5, 0x7f, 0x81, 0x4d, 0x04, 0xba, 0xba, 0xb2]}
+
+    priv extern "ole32":
+        func CoInitializeEx(reserved: *byte, kind: u32) -> i32
+
+    priv extern "mfplat":
+        func MFStartup(version: u32, flags: u32) -> i32
+        func MFCreateMediaType(into: **byte) -> i32
+        func MFCreateAttributes(into: **byte, size: u32) -> i32
+        func MFCreateSample(into: **byte) -> i32
+        func MFCreateMemoryBuffer(size: u32, into: **byte) -> i32
+
+    priv extern "mfreadwrite":
+        func MFCreateSinkWriterFromURL(url: wstr, stream: *byte, attributes: *byte, into: **byte) -> i32
+
+    priv func metodo(object: *byte, k: i64) -> *byte:
+        return (((object as **byte).* + 8 * k) as **byte).*
+
+    priv func suelta(object: *byte):
+        if object as u64 != 0:
+            _ = (metodo(object, 2) as extern func(*byte) -> u32)(object)
+
+    priv func numero(attributes: *byte, key: GUID, value: u32):
+        _ = (metodo(attributes, 21) as extern func(*byte, *GUID, u32) -> i32)(attributes, ptr(key), value)
+
+    priv func par(attributes: *byte, key: GUID, high: i64, low: i64):
+        _ = (metodo(attributes, 22) as extern func(*byte, *GUID, u64) -> i32)(attributes, ptr(key), (u64(high) << 32) or u64(low))
+
+    priv func clase(attributes: *byte, key: GUID, value: GUID):
+        _ = (metodo(attributes, 24) as extern func(*byte, *GUID, *GUID) -> i32)(attributes, ptr(key), ptr(value))
+
+    priv func formato(mayor: GUID, menor: GUID) -> *byte:
+        f := 0 as *byte
+        _ = MFCreateMediaType(ptr(f))
+        clase(f, MAJOR_TYPE, mayor)
+        clase(f, SUBTYPE, menor)
+        return f
+
+    priv func formato_de_video(menor: GUID, w: i64, h: i64, fps: i64) -> *byte:
+        f := formato(VIDEO, menor)
+        par(f, FRAME_SIZE, w, h)
+        par(f, FRAME_RATE, fps, 1)
+        numero(f, INTERLACE, 2) # progresivo
+        numero(f, MATRIX, 1) # BT.709
+        numero(f, PRIMARIES, 2)
+        numero(f, TRANSFER, 5)
+        numero(f, RANGE, 2) # de 16 a 235
+        return f
+
+    priv func agrega(m: *Mp4, salida: *byte, entrada: *byte, ajustes: *byte, k: *u32) -> i32:
+        codigo := (metodo(m.escritor, 3) as extern func(*byte, *byte, *u32) -> i32)(m.escritor, salida, k) # AddStream
+        if codigo >= 0:
+            codigo = (metodo(m.escritor, 4) as extern func(*byte, u32, *byte, *byte) -> i32)(m.escritor, k.*, entrada, ajustes) # SetInputMediaType
+        suelta(salida)
+        suelta(entrada)
+        return codigo
+
+    func crea_mf(archivo: &strview, w: i64, h: i64, fps: i64, calidad: u32, hz: i64) -> Mp4|ErrorDeVideo:
+        _ = CoInitializeEx(0 as *byte, 0)
+        _ = MFStartup(0x0002_0070, 1)
+        opciones := 0 as *byte
+        _ = MFCreateAttributes(ptr(opciones), 2)
+        numero(opciones, SIN_FRENO, 1) # el freno de Windows es lento: escribe_cuadro espera por su cuenta
+        numero(opciones, HARDWARE, 1)
+        m := Mp4{hz = hz}
+        codigo := MFCreateSinkWriterFromURL(wstr(archivo), 0 as *byte, opciones, ptr(m.escritor))
+        suelta(opciones)
+        if codigo < 0:
+            return ErrorDeVideo{"no se puede crear el archivo", codigo}
+        ajustes := 0 as *byte
+        _ = MFCreateAttributes(ptr(ajustes), 4)
+        numero(ajustes, RATE_CONTROL, 3) # calidad pareja
+        numero(ajustes, QUALITY, calidad)
+        numero(ajustes, GOP_SIZE, u32(fps * 4))
+        numero(ajustes, B_PICTURES, 0)
+        salida := formato_de_video(H264, w, h, fps)
+        numero(salida, BIT_RATE, u32(w * h * 6))
+        numero(salida, PROFILE, 100)
+        codigo = agrega(m, salida, formato_de_video(NV12, w, h, fps), ajustes, ptr(m.video))
+        suelta(ajustes)
+        if codigo < 0:
+            return ErrorDeVideo{"la placa no acepta el video", codigo}
+        if hz > 0:
+            aac := formato(AUDIO, AAC)
+            pcm := formato(AUDIO, PCM)
+            for f in [aac, pcm]:
+                numero(f, BITS, 16)
+                numero(f, SAMPLE_RATE, u32(hz))
+                numero(f, CHANNELS, 1)
+            numero(aac, BYTES_PER_SECOND, 16000)
+            numero(pcm, BYTES_PER_SECOND, u32(hz * 2))
+            numero(pcm, BLOCK, 2)
+            codigo = agrega(m, aac, pcm, 0 as *byte, ptr(m.audio))
+            if codigo < 0:
+                return ErrorDeVideo{"no se puede codificar el sonido", codigo}
+        codigo = (metodo(m.escritor, 5) as extern func(*byte) -> i32)(m.escritor) # BeginWriting
+        if codigo < 0:
+            return ErrorDeVideo{"no se puede empezar", codigo}
+        return m
+
+    type Cuentas: # MF_SINK_WRITER_STATISTICS
+        size: u32
+        tiempos: array[i64, 5]
+        recibidos: u64
+        codificados: u64
+        resto: array[u64, 8]
+
+    EN_COLA = 32 # cuadros que la placa puede tener pendientes
+
+    func pedazo_mf(largo: i64) -> Pedazo:
+        p := Pedazo{largo = largo}
+        _ = MFCreateMemoryBuffer(u32(largo), ptr(p.buffer))
+        _ = (metodo(p.buffer, 3) as extern func(*byte, **byte, *u32, *u32) -> i32)(p.buffer, ptr(p.datos), 0 as *u32, 0 as *u32) # Lock
+        return p
+
+    priv func escribe(m: *Mp4, pista: u32, p: Pedazo, desde: i64, dura: i64) -> i32: # en unidades de 100 ns; se queda con el pedazo
+        _ = (metodo(p.buffer, 4) as extern func(*byte) -> i32)(p.buffer) # Unlock
+        _ = (metodo(p.buffer, 6) as extern func(*byte, u32) -> i32)(p.buffer, u32(p.largo)) # SetCurrentLength
+        muestra := 0 as *byte
+        _ = MFCreateSample(ptr(muestra))
+        _ = (metodo(muestra, 42) as extern func(*byte, *byte) -> i32)(muestra, p.buffer) # AddBuffer
+        _ = (metodo(muestra, 36) as extern func(*byte, i64) -> i32)(muestra, desde) # SetSampleTime
+        _ = (metodo(muestra, 38) as extern func(*byte, i64) -> i32)(muestra, dura) # SetSampleDuration
+        codigo := (metodo(m.escritor, 6) as extern func(*byte, u32, *byte) -> i32)(m.escritor, pista, muestra) # WriteSample
+        suelta(muestra)
+        suelta(p.buffer)
+        return codigo
+
+    func cuadro_mf(m: *Mp4, p: Pedazo, desde: f64, dura: f64) -> ErrorDeVideo?:
+        codigo := escribe(m, m.video, p, i64(desde * 1e7 + 0.5), i64(dura * 1e7 + 0.5))
+        if codigo < 0:
+            return ErrorDeVideo{"no se pudo escribir un cuadro", codigo}
+        c := Cuentas{size = u32(@sizeof(Cuentas))}
+        while true: # sin esto los cuadros se amontonan en la memoria
+            codigo = (metodo(m.escritor, 13) as extern func(*byte, u32, *Cuentas) -> i32)(m.escritor, m.video, ptr(c)) # GetStatistics
+            if codigo < 0 or i64(c.recibidos) - i64(c.codificados) <= EN_COLA:
+                return null
+            sleep(0.0005)
+
+    func sonido_mf(m: *Mp4, muestras: &listview[i16], desde: i64) -> ErrorDeVideo?: # desde: en muestras
+        if muestras.len == 0:
+            return null
+        p := pedazo_mf(muestras.len * 2)
+        _ = memcpy(p.datos, ptr(muestras.*) as *byte, muestras.len * 2)
+        codigo := escribe(m, m.audio, p, desde * 10_000_000 / m.hz, muestras.len * 10_000_000 / m.hz)
+        if codigo < 0:
+            return ErrorDeVideo{"no se pudo escribir el sonido", codigo}
+        return null
+
+    func termina_mf(m: *Mp4) -> ErrorDeVideo?:
+        codigo := (metodo(m.escritor, 11) as extern func(*byte) -> i32)(m.escritor) # Finalize
+        suelta(m.escritor)
+        if codigo < 0:
+            return ErrorDeVideo{"no se pudo cerrar el archivo", codigo}
+        return null

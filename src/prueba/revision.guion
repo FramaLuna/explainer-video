@@ -1,0 +1,15 @@
+# mapa | Intensidad por celda
+
+Cada casilla tiene su propio valor.
+    @ grilla g = 3 2 valores archivo revision.csv "#20a7f7"
+        g.2.3 -> 0.7 durante 4
+        pinta g.1.2 "#ef5b28"
+        g -> archivo revision.csv
+        texto t = "Un mapa" abajo "#B0FFDD"
+
+# luz
+
+El brillo cambia.
+    @ grilla g = 3 2 brillo 0 0.2 1 / 0.7 0.5 0.3
+        g.1.1 -> 1
+        marca g.1.1 "#FA75DB"

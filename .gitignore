@@ -1,0 +1,11 @@
+**/cache/*
+!**/cache/tex/
+**/cache/tex/todas.*
+*.mp4
+*.srt
+/video
+/video.exe
+/lib/
+/voz/
+/salida/
+hoja*.png

@@ -1,0 +1,28 @@
+# secantes | Lo que faltaba probar
+
+Una {sec}secante que se acerca, {area}y un área de verdad, {num}con un número que cuenta.
+    @ grafico g = x -1..4 y -1..9 izquierda
+        curva f = g "x^2", punto p = f 1, punto q = f 2.8 rosa
+    @sec secante s = p q, valor v = "pendiente: " pendiente s derecha
+        q -> 1.05 durante 1.5
+    @area area a = f 0..1, valor w = "área: " area a debajo derecha
+    @num valor n = "cuenta: " numero 0 decimales 0 debajo derecha
+        n -> 25000 durante 1
+
+# fotos | Imágenes y cámara
+
+Una {foto}foto, y un {diagrama}diagrama parado. Nos {cerca}acercamos a un nodo, {lejos}y volvemos.
+    @foto imagen i = foto.png izquierda
+    @diagrama diagrama d = a "Leer" -> b "Pensar" -> c "Escribir"; b -> x "Borrar" -> c vertical derecha
+        atenua i, señala d.b
+    @cerca acerca d.b
+    @lejos aleja, aviva i
+
+# conos | Más sólidos
+
+Un {cono}cono, y una superficie {trans}transparente que {cambia}cambia de forma.
+    @ espacio e = x -2..2 y -2..2 z -1..2
+    @cono cono c = e -1 -1 0 tam 0.8 naranja, bola b = e 1 1 1.5 tam 0.12
+    @trans superficie s = e "0.5*sin(2x)+0.3" azul alfa 0.6
+    @cambia s -> "0.5*cos(2y)+0.3"
+        b -> -1 1 0.5

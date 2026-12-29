@@ -1,0 +1,23 @@
+# entrada | La luz entra por la ventana
+
+Esta es una sala con una ventana y dos bancos. {luz}La luz entra y avanza por el aire, capa por capa. {gira}Donde hay un banco, se corta. {corta}Para ver cómo lo calcula, cortemos la sala al medio y miremos una sola rebanada.
+    @ dibujo s = sala3 pantalla
+    @luz mientras s.avance -> 24 durante 5 lineal
+    @gira mientras s.giro -> -28 durante 6
+    @corta s.corta -> 1 durante 1.5
+
+# barrido | Una columna sale de la anterior
+
+La sala ahora es una cuadrícula. {celda}Cada celda mira a dos vecinas de la columna de atrás, {mitad}y toma la mitad de cada una. Nada más.
+    @ dibujo c = corte avance 0
+        c.avance -> 6 durante 1.6 lineal
+    @celda c.celda -> 1 durante 0.6, acerca c.vecinas durante 1.2
+    @mitad señala c.vecinas
+
+Con esa regla sola, {sigue}la luz cruza toda la sala. {banco}Al llegar al banco se frena, y {sombra}detrás queda la sombra.
+    @ aleja durante 1, c.celda -> 0 durante 0.6
+    @sigue mientras c.avance -> 24 durante 5 lineal
+
+Ese camino baja. {sube}Con otro, que sube, la luz va hacia el techo {viga}y choca con la viga. {todos}Se hacen los ocho por separado, y se juntan: {fin}esa es la luz que llega a cada punto.
+    @sube c.camino -> 1 durante 1.6
+    @todos c.junta -> 1 durante 2

@@ -1,0 +1,10 @@
+# partes | Varias partes a la vez
+
+Una tira con {varias}varias celdas pintadas de una sola vez, y despues {borra}todas limpias otra vez. Y ahora {nueva}una pagina nueva, con una tabla que aparece de a poco.
+    @ tira n = "n" 1 2 3 4 5 6 7 8 9, codigo c = "a = 1" "b = 2" "c = 3" abajo
+    @varias pinta n.1..4 mal, atenua n.6 n.7 n.8
+        marca n.2, foco c 2
+        marca n.5 mal
+    @borra borra n c
+    @nueva limpia, tabla t = nombre hp / ana 1 / bo 2 izquierda, texto x = "abajo de la tabla" izquierda debajo
+        señala t.fila1 t.fila2

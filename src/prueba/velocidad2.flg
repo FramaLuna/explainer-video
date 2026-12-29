@@ -1,0 +1,114 @@
+# Compilar en lugar de main.flg y correr desde la raíz del repositorio.
+use fs
+use os
+use math
+
+func termina_mal(s: &strview) -> never:
+    panic(s)
+
+priv func compara2(a: *Lienzo,b: *Lienzo):
+    for i,c in a.obra:
+        for k in [0,8,16,24]:
+            u := i64((c>>k) and 255)
+            v := i64((b.obra[i]>>k) and 255)
+            if abs(u-v) > 1:
+                panic("pixel "+i+": "+hex(c)+" / "+hex(b.obra[i]))
+
+priv func rectangulos2():
+    a := lienzo(264,48,0xff112233)
+    b := lienzo(a.w,a.h,a.fondo)
+    salida := lleno(a.nv12.len,u8(0))
+    dst := ptr(salida[0]) as *byte
+    for i in 0..200:
+        limpia(a)
+        limpia(b)
+        x := f32(i%19)*0.123-1.0
+        y := f32(i%13)*0.243-1.0
+        w := f32(i%7)*43.2+0.37
+        h := f32(i%4)*16.6+0.19
+        v := [Punto{x,y},Punto{x+w,y},Punto{x+w,y+h},Punto{x,y+h},Punto{x,y}]
+        clear(a.lados)
+        clear(b.lados)
+        for j in 0..4:
+            append(a.lados,Lado{v[j],v[j+1]})
+            append(b.lados,Lado{v[j],v[j+1]})
+        # Un lado nulo evita el atajo y conserva la misma cobertura.
+        append(b.lados,Lado{v[0],v[0]})
+        alfa := f32(i%9)/8
+        assert pinta(a,DATO,alfa) == pinta(b,DATO,alfa)
+        compara2(a,b)
+        for j in 0..b.obra.len:
+            b.obra[j] = a.obra[j]
+        a.falta = Caja{0,0,a.w,a.h}
+        a_nv12(a)
+        for j in 0..b.h/2:
+            b.falta = Caja{0,j*2,b.w,j*2+2}
+            a_nv12(b)
+        assert a.nv12 == b.nv12
+        a.falta = Caja{0,0,a.w,a.h}
+        saca(a,dst,a.w,dst+a.w*a.h,a.w)
+        assert salida == b.nv12
+        a.obra[5] = TINTA
+        b.obra[5] = TINTA
+        a.falta = Caja{5,0,6,1}
+        b.falta = Caja{0,0,b.w,b.h}
+        a_nv12(b)
+        saca(a,dst,a.w,dst+a.w*a.h,a.w)
+        assert salida == b.nv12
+
+priv func decimales2():
+    programa := "salida/decimal2.py"
+    assert write_file(programa,"def dibuja(v=0):\n    formula(960,540,f\"x = {v:.2f} V\",tam=80)\n") is null
+    comun: Arena
+    a: Arena
+    defer free(comun)
+    defer free(a)
+    e := Escena{}
+    p := pluma2(pintor(540,FONDO))
+    q := pluma2(pintor(540,FONDO))
+    prog,err := carga_dibujo(comun,programa)
+    assert err == ""
+    valores := [0.0,1.23,45.67,98.10,-340.81]
+    for v in valores:
+        clear(a)
+        limpia(p.pintor.lienzo)
+        limpia(q.pintor.lienzo)
+        d := cuadro_dibujo(prog,a,p,ptr(e),0,[],[numero_py(v)][:])
+        if d.error != "":
+            panic(d.error)
+        formula := "x = "+fixed(v,2)+" V"
+        # La referencia literal se compone directamente con LaTeX.
+        literal := "salida/literal2.py"
+        assert write_file(literal,"def dibuja():\n    formula(960,540,\""+formula+"  \",tam=80)\n") is null
+        ref,mal := carga_dibujo(comun,literal)
+        assert mal == ""
+        r := cuadro_dibujo(ref,a,q,ptr(e),0)
+        assert r.error == ""
+        compara2(p.pintor.lienzo,q.pintor.lienzo)
+        assert not vacia(d.caja)
+    print("Decimales, rectángulos y NV12 correctos")
+
+priv func contornos2():
+    a: Arena
+    defer free(a)
+    e := Escena{}
+    p := pluma2(pintor(540,FONDO))
+    l := p.pintor.lienzo
+    archivo := "salida/contornos2.py"
+    assert write_file("salida/bom2.json","\xef\xbb\xbf[100,100]") is null
+    assert write_file(archivo,"def dibuja():\n    x,y = lee_json('bom2.json')\n    rect(x,y,200,200,borde='tinta',ancho=6)\n    camino([(400,100),(600,100),(500,300)],cerrado=True,color='verde',ancho=5)\n    camino([(700,100),(900,100),(800,300)],cerrado=True,color='verde',relleno=True)\n") is null
+    prog,err := carga_dibujo(a,archivo)
+    assert err == ""
+    r := cuadro_dibujo(prog,a,p,ptr(e),0)
+    assert r.error == ""
+    assert l.obra[440*l.w+100] == l.fondo
+    assert l.obra[440*l.w+50] == TINTA
+    assert l.obra[440*l.w+250] == l.fondo
+    assert l.obra[490*l.w+250] == CACHE
+    assert l.obra[440*l.w+400] == CACHE
+
+func main():
+    _ = make_dir("salida")
+    contornos2()
+    rectangulos2()
+    decimales2()

@@ -1,0 +1,89 @@
+# Compilar como compila.sh, agregando maquina, trazos y dibujo en lugar de main.
+use image
+use fs
+use os
+use letras
+
+func termina_mal(s: &strview) -> never:
+    eprint(s)
+    exit(1)
+
+func main():
+    if args().len < 4:
+        termina_mal("uso: dibujo archivo.py salida.png tiempo [nombre valor ...]")
+    comun: Arena
+    defer free(comun)
+    p, error := carga_dibujo(comun,args()[1],"biblioteca")
+    if error != "":
+        termina_mal(error)
+    e := Escena{}
+    for nombre in ["SourceSansPro-Regular.ttf","CascadiaMono.ttf","SourceSansPro-SemiBold.ttf"]:
+        datos := read_file("C:/Windows/Fonts/"+nombre)
+        if datos is FsError:
+            datos = read_file((env("LOCALAPPDATA") ifnull "")+"/Microsoft/Windows/Fonts/"+nombre)
+        if datos is FsError:
+            termina_mal(nombre)
+        f := decode_font(datos)
+        if f is FontError:
+            termina_mal(nombre)
+        append(e.fuentes,f)
+    nombres: &list[&strview] = arena(comun,[])
+    valores: &list[ValorPy] = arena(comun,[])
+    i := 4
+    while i+1 < args().len:
+        append(nombres,args()[i])
+        s := args()[i+1]
+        v := parse_float(s)
+        if find(s,",") is i64:
+            l := lista_py(comun)
+            for t in split(s,","):
+                append(l.obj.v,numero_py(parse_float(t) ifnull 0.0))
+            append(valores,l)
+        else:
+            append(valores,numero_py(v) if v is f64 else texto_py(comun,s))
+        i += 2
+    tiempo := parse_float(args()[3]) ifnull 0.0
+    a: Arena
+    defer free(a)
+    rev := revisa_dibujo(p,a,e,tiempo,nombres,valores)
+    if rev.error != "":
+        termina_mal(rev.error)
+    print("revisión ",rev.textos," grupos ",rev.grupos)
+    if args()[2] == "banco":
+        pint := pintor(1080,FONDO)
+        pluma := pluma2(pint)
+        for j,n in [3,30,30,30]:
+            t := clock()
+            revisar := j == 2
+            for k in 0..n:
+                clear(a)
+                if not revisar:
+                    limpia(pint.lienzo)
+                r := revisa_dibujo(p,a,e,tiempo,nombres,valores) if revisar else cuadro_dibujo(p,a,pluma,e,tiempo,nombres,valores)
+                if r.error != "" or vacia(r.caja):
+                    termina_mal("cuadro vacío " + r.error)
+            print("revisión " if revisar else "pintura ",fixed(1000.0*(clock()-t)/f64(n),3)," ms/cuadro")
+        return
+    pint := pintor(540,FONDO)
+    pl := pluma2(pint)
+    l := pint.lienzo
+    limpia(l)
+    res := cuadro_dibujo(p,a,pl,e,tiempo,nombres,valores)
+    if res.error != "":
+        termina_mal(res.error)
+    if res.textos.len != rev.textos.len or res.grupos.len != rev.grupos.len or vacia(res.caja):
+        termina_mal("revisión distinta de pintura")
+    for grupo in rev.grupos:
+        nombre := grupo.key
+        c := grupo.value
+        q := res.grupos[nombre] ifnull Caja{}
+        if vacia(q) or abs(q.x0*2-c.x0) > 4 or abs(q.y0*2-c.y0) > 4 or abs(q.x1*2-c.x1) > 4 or abs(q.y1*2-c.y1) > 4:
+            eprint("aviso: distinto alcance estimado en ",nombre)
+    print("pintura ",res.caja," grupos ",res.grupos)
+    pix := lleno(l.w*l.h*4,u8(255))
+    for j,c in l.obra:
+        pix[j*4] = u8((c>>16) and 255)
+        pix[j*4+1] = u8((c>>8) and 255)
+        pix[j*4+2] = u8(c and 255)
+    if write_file(args()[2],encode_png(Image{i32(l.w),i32(l.h),pix})) is FsError:
+        termina_mal("no se pudo guardar el PNG")
