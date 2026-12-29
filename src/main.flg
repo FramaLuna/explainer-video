@@ -285,7 +285,7 @@ func main():
     t0 := clock()
     lang.arguments = cli_args()
     lang.speech = lang.ui
-    if lang.arguments.len < 2 or lang.arguments[1] == "-help" or lang.arguments[1] == "--help":
+    if lang.arguments.len < 2 or lang.arguments[1] == "-help" or lang.arguments[1] == "--help" or lang.arguments[1] == "-h":
         print(tr(HELP,HELP_ES))
         if lang.arguments.len < 2:
             exit(2)
