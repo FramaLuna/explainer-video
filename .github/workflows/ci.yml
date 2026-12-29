@@ -50,8 +50,18 @@ jobs:
       # Vulkan por software para el 3D, y LaTeX solo en uno: los demás usan las fórmulas ya compiladas
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg libvulkan1 mesa-vulkan-drivers unzip ${{ matrix.sistema == 'linux-x86_64' && 'texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-extra-utils dvisvgm cm-super-minimal' || '' }} > /dev/null
-      - if: runner.os == 'macOS'
+      - if: matrix.sistema == 'macos-arm64'
         run: brew install --quiet ffmpeg
+      # Homebrew ya no trae ffmpeg compilado para Intel, y armarlo lleva más de media hora
+      - if: matrix.sistema == 'macos-x86_64'
+        run: |
+          mkdir -p "$RUNNER_TEMP/ffmpeg" && cd "$RUNNER_TEMP/ffmpeg"
+          for x in "ffmpeg ebdddc936f61e14049a2d4b549a412b8a40deeff6540e58a9f2a2da9e6b18894" "ffprobe fa3add0ce901f7241abe0dfc0155d958fc834aca3f8ce61f87cc712ae669c1e0"; do
+            set -- $x
+            curl -fsSL --retry 3 -o $1 https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/$1-darwin-x64
+            echo "$2  $1" | shasum -a 256 -c && chmod +x $1
+          done
+          echo "$PWD" >> "$GITHUB_PATH"
 
       - name: El compilador de Flag
         run: |

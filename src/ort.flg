@@ -7,6 +7,7 @@ type Motor:
     env: *byte
     opciones: *byte
     memoria: *byte
+    en_placa: bool
 
 type Modelo:
     motor: *Motor
@@ -36,23 +37,37 @@ func abre_motor(carpeta: &strview) -> *Motor|LoadError:
     m := heap(Motor{})
     m.api = (base.api)(23)
     bien(m, (funcion(m, 3) as extern func(i32, cstr, **byte) -> *byte)(3, "voz", ptr(m.env)))
-    bien(m, (funcion(m, 10) as extern func(**byte) -> *byte)(ptr(m.opciones)))
-    bien(m, (funcion(m, 17) as extern func(*byte) -> *byte)(m.opciones)) # DirectML no admite el patron de memoria
-    if @windows():
-        bien(m, (funcion(m, 24) as extern func(*byte, i32) -> *byte)(m.opciones, 1))
+    prepara(m)
     dml := find_symbol(l, "OrtSessionOptionsAppendExecutionProvider_DML")
-    if dml != null:
-        bien(m, (dml as extern func(*byte, i32) -> *byte)(m.opciones, 0))
+    if dml != null and env("VIDEO_VOZ_SIN_PLACA") is null:
+        bien(m, (funcion(m, 17) as extern func(*byte) -> *byte)(m.opciones)) # DirectML no admite el patron de memoria
+        bien(m, (funcion(m, 24) as extern func(*byte, i32) -> *byte)(m.opciones, 1)) # un hilo alcanza: trabaja la placa
+        fallo := (dml as extern func(*byte, i32) -> *byte)(m.opciones, 0)
+        m.en_placa = fallo as u64 == 0
+        if not m.en_placa: # no hay una placa que sirva
+            (funcion(m, 93) as extern func(*byte))(fallo)
+            prepara(m)
     bien(m, (funcion(m, 69) as extern func(i32, i32, **byte) -> *byte)(1, 0, ptr(m.memoria)))
     return m
 
+priv func prepara(m: *Motor): # opciones nuevas, sin la placa
+    bien(m, (funcion(m, 10) as extern func(**byte) -> *byte)(ptr(m.opciones)))
+
 func abre_modelo(m: *Motor, archivo: &strview) -> Modelo:
     o := Modelo{m, 0 as *byte}
-    if @windows():
-        bien(m, (funcion(m, 7) as extern func(*byte, wstr, *byte, **byte) -> *byte)(m.env, wstr(archivo), m.opciones, ptr(o.sesion)))
-    else:
-        bien(m, (funcion(m, 7) as extern func(*byte, cstr, *byte, **byte) -> *byte)(m.env, cstr(archivo), m.opciones, ptr(o.sesion)))
+    fallo := abre_sesion(m, archivo, ptr(o.sesion))
+    if fallo as u64 != 0 and m.en_placa: # la placa no pudo con el modelo: sigue el procesador
+        (funcion(m, 93) as extern func(*byte))(fallo)
+        m.en_placa = false
+        prepara(m)
+        fallo = abre_sesion(m, archivo, ptr(o.sesion))
+    bien(m, fallo)
     return o
+
+priv func abre_sesion(m: *Motor, archivo: &strview, sesion: **byte) -> *byte:
+    if @windows():
+        return (funcion(m, 7) as extern func(*byte, wstr, *byte, **byte) -> *byte)(m.env, wstr(archivo), m.opciones, sesion)
+    return (funcion(m, 7) as extern func(*byte, cstr, *byte, **byte) -> *byte)(m.env, cstr(archivo), m.opciones, sesion)
 
 priv func tensor_de(m: *Motor, datos: *byte, largo: i64, forma: &listview[i64], tipo: i32) -> *byte:
     v := 0 as *byte

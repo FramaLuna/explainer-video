@@ -22,6 +22,8 @@ La primera vez baja la voz (400 MB). Lo demás que puede hacer falta:
 | Fórmulas (opcional) | [MiKTeX](https://miktex.org/download) | `brew install --cask mactex-no-gui` | `sudo apt install texlive-latex-extra dvisvgm` |
 | Dibujos 3D | nada | nada | un controlador de Vulkan; sin placa, `sudo apt install mesa-vulkan-drivers` |
 
+La voz usa la placa de video en Windows si es compatible con DirectX 12; si no, el procesador, igual que en Mac y Linux. En un Mac con Intel, `brew` tarda mucho en armar `ffmpeg`: conviene [uno ya compilado](https://evermeet.cx/ffmpeg/).
+
 En Mac el programa no está firmado. Si el sistema no lo deja abrir: `xattr -dr com.apple.quarantine ~/.claude/skills/video-explicativo`.
 
 ## Cómo se ve un video por dentro
