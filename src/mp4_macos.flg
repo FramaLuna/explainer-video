@@ -241,8 +241,10 @@ where @macos():
     func apple_sound(m: *Mp4, samples: &listview[i16], start: i64) -> ErrorDeVideo?:
         pool := av_get(av_class("NSAutoreleasePool"), "new")
         defer av_call(pool, "drain")
-        m.apple.audio_failed = true
         failure := tr("Cannot write audio", "No se pudo escribir el sonido")
+        if m.apple.audio_failed:
+            return ErrorDeVideo{failure, 0}
+        m.apple.audio_failed = true
         block: *byte = (0 as *byte)
         n := samples.len * 2
         code := CMBlockBufferCreateWithMemoryBlock((0 as *byte), (0 as *byte), n, kCFAllocatorDefault.*, (0 as *byte), 0, n, 1, ptr(block))
