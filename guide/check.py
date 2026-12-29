@@ -81,7 +81,9 @@ def read(lang):
     # The getting-started example in the README should run exactly as tested here.
     readme = ROOT / ("README.md" if lang == "en" else "README.es.md")
     demo = FENCE.findall(readme.read_text(encoding="utf8"))
-    assert demo[:2] == [blocks[2], blocks[1]], f"{readme.name} no longer matches the guide"
+    # The installation prompt also uses a text fence. Match the script beside its drawing.
+    drawing = next(i for i, (kind, _) in enumerate(demo) if kind == "python")
+    assert demo[drawing - 1:drawing + 1] == [blocks[2], blocks[1]], f"{readme.name} no longer matches the guide"
     plain = FENCE.sub("", doc)
     headings = re.findall(r"^(#+) (.+)", plain, re.M)
     assert re.findall(r"^(\d)\. ", plain, re.M) == list("12345")
