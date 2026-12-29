@@ -2,6 +2,7 @@
 # variables por ranura. Solo la preparacion puede escribir en la arena comun.
 use math
 use fs
+use os
 
 type enum ClasePy = SinPy|NadaPy|NumPy|BoolPy|CadPy|ListaPy|TuplaPy|DicPy|FuncPy|ColorPy|SetPy|TipoPy|InstanciaPy|MetodoPy
 
@@ -47,6 +48,7 @@ priv type RutinaPy:
     nativa: NativaPy
     contexto: bool
     externa: bool
+    signature: &strview = ""
     prefijo: &strview = ""
 
 priv type MarcoPy:
@@ -60,6 +62,7 @@ type ProgramaPy:
     nombres: &list[&strview]
     valores: &list[ValorPy]
     modulos: &list[&strview]
+    library_name: &strview = ""
     biblioteca: &strview
     usa_tiempo: bool
     entrada: ValorPy
@@ -137,8 +140,11 @@ priv func rutina(p: *ProgramaPy, nombre: &strview, archivo: &strview) -> *Rutina
 func programa_py(a: *Arena, biblioteca: &strview = "") -> *ProgramaPy:
     p := arena(a, ProgramaPy{mem = a, funciones = arena(a, []), nombres = arena(a, []), valores = arena(a, []), modulos = arena(a, []), biblioteca = arena(a,biblioteca)})
     _ = rutina(p, "<preparación>", "")
-    k := ranura(p, "tiempo")
+    # Slot zero is the clock. A declared time or tiempo gets a regular slot.
+    k := ranura(p, "$clock")
     p.valores[k] = numero_py(0.0)
+    k = ranura(p,"language")
+    p.valores[k] = texto_py(a,lang.speech)
     return p
 
 # Firma separada por espacios. Los valores por defecto son los últimos.
@@ -559,6 +565,10 @@ priv func funcion_py(l: *LeePy, nombre: &strview, lambda_py: bool, clase: bool =
     r.padre = padre
     r.prefijo = padre.prefijo
     r.clase = clase
+    if padre.id == 0 or padre.nombre == "<módulo>":
+        module := library_module_py(r.archivo)
+        if module != "":
+            r.signature = module if canonical("drawing",nombre) == "draw" else arena(l.m.mem,module+"."+member_py(module,nombre))
     if clase:
         if acepta_py(l,"("):
             exige_py(l,")")
@@ -994,9 +1004,13 @@ priv func enlaza_py(p: *ProgramaPy, r: *RutinaPy):
         if padre.id == 0:
             q.b = -1
             nombre := r.prefijo + q.s
-            q.a = ranura(p, nombre if find(p.nombres, nombre) is i64 else q.s)
-            if q.a == 0:
+            if find(p.nombres,nombre) is i64:
+                q.a = ranura(p,nombre)
+            elif canonical("drawing",q.s) == "time" and find(p.nombres,q.s) is null:
+                q.a = 0
                 p.usa_tiempo = true
+            else:
+                q.a = ranura(p,q.s)
 
 priv func desconocido_py(m: *Maquina, s: &strview) -> ValorPy:
     pista := ""
@@ -1290,6 +1304,8 @@ func llama_py(m: *Maquina, f: ValorPy, args: &listview[ValorPy], nombres: &listv
     for i, nombre in nombres:
         k := find(r.locales[:r.parametros], nombre)
         if k is null:
+            k = find(r.locales[:r.parametros],keyword_py(r,nombre))
+        if k is null:
             return falla_py(m, r.nombre + " no acepta el argumento '" + nombre + "'")
         if datos[k].tipo != SinPy:
             return falla_py(m, "argumento repetido: " + nombre)
@@ -1522,17 +1538,78 @@ func prepara_py(p: *ProgramaPy, archivo: &strview) -> &strview:
     m := Maquina{p = p, mem = p.mem, prepara = true, archivo = archivo}
     r := p.funciones[0]
     r.archivo = arena(p.mem, archivo)
+    init_lang()
+    # Aliases occupy independent slots so assignments shadow only that spelling.
+    for pair in lang.names:
+        if pair.key.0 == "drawing" and pair.key.1 != pair.value:
+            slot := find(p.nombres,pair.value)
+            if slot is i64:
+                alias := ranura(p,pair.key.1)
+                p.valores[alias] = p.valores[slot]
+    p.library_name = library_module_py(r.archivo)
     compila_archivo(m, r)
     if m.error == "":
         for f in p.funciones:
             if not f.externa:
                 enlaza_py(p, f)
         _ = ejecuta_py(m, r, arena(p.mem, MarcoPy{datos = arena(p.mem, [])}))
-    k := ranura(p, "dibuja")
-    p.entrada = p.valores[k]
+    for i,name in p.nombres:
+        if canonical("drawing",name) == "draw" and p.valores[i].tipo == FuncPy:
+            p.entrada = p.valores[i]
+            if name == "draw":
+                break
     if p.entrada.tipo != FuncPy:
         _ = falla_py(m, "falta definir def dibuja(...):")
     return m.error
+
+# Only library modules export translated members. Local files retain their
+# own names even when a file or function shares a name with the library.
+priv func library_module_py(path: &strview) -> &strview:
+    folder := file_dir(path)
+    if folder.len == 0 or not ends_with(path,".py"):
+        return ""
+    base := folder[:-1]
+    if canonical("files",file_name(base)) != "library":
+        return ""
+    return canonical("library",file_name(path)[:-3])
+
+priv func member_py(module: &strview, name: &strview) -> &strview:
+    if module == "":
+        return name
+    prefix := module+"."
+    for pair in lang.translations:
+        if pair.key.1 == "library" and starts_with(pair.key.2,prefix):
+            dot := find(pair.value,".")
+            if dot is i64 and pair.value[dot+1:] == name:
+                return pair.key.2[module.len+1:]
+    return name
+
+func group_py(p: *ProgramaPy, name: &strview) -> &strview:
+    i := name.len
+    while i > 0 and dig_py(name[i-1]):
+        i -= 1
+    prefix := member_py(p.library_name,name[:i])
+    return name if prefix == name[:i] else prefix+name[i:]
+
+priv func keyword_py(r: *RutinaPy, name: &strview) -> &strview:
+    if r.externa:
+        return canonical("style",canonical(r.nombre,name))
+    if canonical("drawing",r.nombre) == "draw":
+        key := canonical("drawing",name)
+        if key == "enter" or key == "exit":
+            for param in r.locales[:r.parametros]:
+                if canonical("drawing",param) == key:
+                    return param
+    if r.signature != "":
+        key := canonical(r.signature,name)
+        for param in r.locales[:r.parametros]:
+            if canonical(r.signature,param) == key:
+                return param
+    return name
+
+func parameter_py(p: *ProgramaPy, name: &strview) -> &strview:
+    r := p.funciones[p.entrada.obj.id]
+    return name if find(r.locales[:r.parametros],name) is i64 else keyword_py(r,name)
 
 func parametros_py(p: *ProgramaPy) -> &listview[&strview]:
     r := p.funciones[p.entrada.obj.id]
@@ -1543,22 +1620,22 @@ func basicas_py(p: *ProgramaPy):
     for s in ["pi", "e", "tau"]:
         k := ranura(p, s)
         p.valores[k] = numero_py(3.141592653589793 if s == "pi" else 2.718281828459045 if s == "e" else 6.283185307179586)
-    for s in words("sin cos tan asin acos atan exp sqrt log2 log10 floor ceil abs radians degrees tanh str int float bool len sum keys values items seed choice lee copy"):
+    for s in words("sin cos tan asin acos atan exp sqrt log2 log10 floor ceil abs radians degrees tanh str int float bool len sum keys values items seed choice copy"):
         nativa_py(p, s + " x", basica_py)
-    for s in ["atan2 y x", "pow x y", "hypot x y", "append lista valor", "uniform a b", "randint a b"]:
+    for s in ["atan2 y x", "pow x y", "hypot x y", "append list value", "read file", "uniform a b", "randint a b"]:
         nativa_py(p, s, basica_py)
     z := nada_py()
-    for s in ["min x y", "max x y", "log x base", "round x ndigits", "enumerate x start", "zip x y z", "get d clave defecto"]:
+    for s in ["min x y", "max x y", "log x base", "round x ndigits", "enumerate x start", "zip x y z", "get d key default"]:
         nativa_py(p, s, basica_py, false, z)
     for s in words("set list tuple dict"):
         nativa_py(p,s+" x",otras_py,false,z)
     for s in ["any x","all x","divmod x y","reversed x"]:
         nativa_py(p,s,otras_py)
     nativa_py(p,"sorted x key reverse",otras_py,false,z,z)
-    nativa_py(p, "range inicio fin paso", basica_py, false, z, numero_py(1.0))
-    nativa_py(p, "azar semilla", basica_py, false, z)
+    nativa_py(p, "range start stop step", basica_py, false, z, numero_py(1.0))
+    nativa_py(p, "rand seed", basica_py, false, z)
     nativa_py(p, "random", basica_py)
-    nativa_py(p, "ruido x y z", basica_py, false, numero_py(0.0), numero_py(0.0))
+    nativa_py(p, "noise x y z", basica_py, false, numero_py(0.0), numero_py(0.0))
 
 priv func azar_py(m: *Maquina) -> f64:
     m.semilla = m.semilla * 1664525 + 1013904223
@@ -1619,12 +1696,12 @@ priv func lee_csv(m: *Maquina, nombre: &strview) -> ValorPy:
     return tabla
 
 priv func basica_py(m: *Maquina, s: &strview, a: &listview[ValorPy], sale: bool) -> ValorPy:
-    if s == "random" or s == "azar":
+    if s == "random" or s == "rand":
         if a.len != 0 and a[0].tipo != NadaPy:
             m.semilla = u32(i64(real_py(m,a[0])))
         return numero_py(azar_py(m))
     v := a[0]
-    if s == "lee":
+    if s == "read":
         return lee_csv(m, cadena_py(m,v))
     if s == "str":
         return texto_py(m.mem, muestra_py(m,v))
@@ -1714,7 +1791,7 @@ priv func basica_py(m: *Maquina, s: &strview, a: &listview[ValorPy], sale: bool)
         return nada_py()
     if s == "uniform" or s == "randint":
         return numero_py(x+(y-x)*azar_py(m) if s == "uniform" else floor(x+(y-x+1.0)*azar_py(m)))
-    if s == "ruido":
+    if s == "noise":
         return numero_py(ruido_py(x,y,real_py(m,a[2])))
     if s == "round":
         k := pow(10.0,y)

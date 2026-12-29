@@ -40,11 +40,11 @@ func nativas_dibujo(p: *ProgramaPy):
     basicas_py(p)
     nativas2_py(p)
     nativas3_py(p)
-    nativa_py(p,"grupo nombre",contexto_py,true)
-    for firma in ["rgb r g b","mezcla a b t","rampa t colores","suave t","tramo t a b","entre a b t","vaiven t","resorte t","rebota t"]:
+    nativa_py(p,"group name",contexto_py,true)
+    for firma in ["rgb r g b","mix a b t","ramp t colors","smooth t","phase t a b","lerp a b t","sway t","spring t","bounce t"]:
         nativa_py(p,firma,anima_py)
-    nativa_py(p,"vista x0 x1 y0 y1",figura_py)
-    nativa_py(p,"mundo distancia minimo",figura_py,false,nada_py())
+    nativa_py(p,"view x0 x1 y0 y1",figura_py)
+    nativa_py(p,"px distance minimum",figura_py,false,nada_py())
 
 func carga_dibujo(a: *Arena, archivo: &strview, biblioteca: &strview = "") -> (*ProgramaPy, &strview):
     p := programa_py(a,biblioteca)
@@ -131,10 +131,12 @@ func color_py(m: *Maquina, x: ValorPy) -> u32:
         return u32(x.n)
     if x.tipo == NadaPy:
         return 0
-    s := cadena_py(m,x)
-    if s == "noche":
+    s := canonical("colors",cadena_py(m,x))
+    if s == "night":
         return FONDO
     c := color_llamado(s)
+    if c is null:
+        c = color_llamado(translated("es","colors",s))
     if c is u32:
         return c
     _ = falla_py(m,"color desconocido '" + s + "'; usá naranja, verde, azul o #rrggbb")
@@ -153,9 +155,9 @@ priv func entre_py(m: *Maquina, a: ValorPy, b: ValorPy, t: f64, nivel: i64 = 0) 
     return numero_py(real_py(m,a)*(1.0-t)+real_py(m,b)*t)
 
 priv func anima_py(m: *Maquina, s: &strview, a: &listview[ValorPy], sale: bool) -> ValorPy:
-    if s == "entre":
+    if s == "lerp":
         return entre_py(m,a[0],a[1],real_py(m,a[2]))
-    if s == "mezcla":
+    if s == "mix":
         return ValorPy{ColorPy,f64(mezcla_de(color_py(m,a[0]),color_py(m,a[1]),dato_py(m,a[2])))}
     if s == "rgb":
         c: u32 = 255
@@ -164,24 +166,24 @@ priv func anima_py(m: *Maquina, s: &strview, a: &listview[ValorPy], sale: bool) 
         return ValorPy{ColorPy,f64(c)}
     x := real_py(m,a[0])
     t := clamp(x,0.0,1.0)
-    if s == "rampa":
+    if s == "ramp":
         if not es_lista_py(a[1]) or a[1].obj.v.len == 0:
             return falla_py(m,"rampa necesita una lista de colores")
         v := a[1].obj.v
         u := t*f64(v.len-1)
         i := i64(u)
         return ValorPy{ColorPy,f64(mezcla_de(color_py(m,v[i]),color_py(m,v[min(i+1,v.len-1)]),f32(u-f64(i))))}
-    if s == "tramo":
+    if s == "phase":
         inicio := real_py(m,a[1])
         fin := real_py(m,a[2])
         if inicio == fin:
             return numero_py(1.0 if x >= fin else 0.0)
         return numero_py(suave(clamp((x-inicio)/(fin-inicio),0.0,1.0)))
-    if s == "vaiven":
+    if s == "sway":
         return numero_py(0.5-0.5*cos(6.283185307179586*x))
-    if s == "resorte":
+    if s == "spring":
         return numero_py(1.0-exp(-6.0*t)*cos(12.0*t) if t < 1.0 else 1.0)
-    if s == "rebota":
+    if s == "bounce":
         return numero_py(1.0-abs(cos(10.995574287564276*t))*(1.0-t))
     return numero_py(suave(t))
 
@@ -191,10 +193,10 @@ priv func figura_py(m: *Maquina, nombre: &strview, a: &listview[ValorPy], sale: 
         return falla_py(m,"poné " + nombre + " dentro de dibuja")
     d := m.datos as *CuadroPy
     p := d.pluma
-    if nombre == "vista":
+    if nombre == "view":
         vista_py(m,d,dato_py(m,a[0]),dato_py(m,a[1]),dato_py(m,a[2]),dato_py(m,a[3]))
         return nada_py()
-    if nombre == "mundo":
+    if nombre == "px":
         px := f64(dato_py(m,a[0])*hypot(p.m.a,p.m.b)/p.pintor.k)
         return numero_py(px if a[1].tipo == NadaPy else max(px,real_py(m,a[1])))
     return nada_py()

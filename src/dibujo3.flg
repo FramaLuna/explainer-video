@@ -162,25 +162,25 @@ func nativas3_py(p: *ProgramaPy):
     z := numero_py(0)
     u := numero_py(1)
     n := nada_py()
-    nativa_py(p,"camara giro altura lejos mira abertura fondo niebla",figura3_py,false,numero_py(30),numero_py(25),numero_py(10),n,numero_py(35),n,z)
-    nativa_py(p,"proyecta3 x y z",figura3_py)
-    nativa_py(p,"lampara3 x y z color potencia",figura3_py,false,texto_py(p.mem,"tinta"),numero_py(4))
-    nativa_py(p,"mueve3 x y z",transformacion3_py,true,z)
-    nativa_py(p,"gira3 grados eje",transformacion3_py,true,texto_py(p.mem,"z"))
-    nativa_py(p,"escala3 kx ky kz",transformacion3_py,true,n,n)
-    nativa_py(p,"corta3 eje valor color",transformacion3_py,true,texto_py(p.mem,"naranja"))
-    nativa_py(p,"piso3 z tam color",figura3_py,false,z,numero_py(10),texto_py(p.mem,"#47546a"))
-    nativa_py(p,"ejes3 largo paso numeros color",figura3_py,false,numero_py(3),u,u,texto_py(p.mem,"tenue"))
-    estilo := " color alfa alambre emite pulido ancho brillo material trazo"
+    nativa_py(p,"camera turn height distance target fov background fog",figura3_py,false,numero_py(30),numero_py(25),numero_py(10),n,numero_py(35),n,z)
+    nativa_py(p,"project3 x y z",figura3_py)
+    nativa_py(p,"light3 x y z color power",figura3_py,false,texto_py(p.mem,"ink"),numero_py(4))
+    nativa_py(p,"move3 x y z",transformacion3_py,true,z)
+    nativa_py(p,"rotate3 degrees axis",transformacion3_py,true,texto_py(p.mem,"z"))
+    nativa_py(p,"scale3 kx ky kz",transformacion3_py,true,n,n)
+    nativa_py(p,"cut3 axis value color",transformacion3_py,true,texto_py(p.mem,"orange"))
+    nativa_py(p,"floor3 z size color",figura3_py,false,z,numero_py(10),texto_py(p.mem,"#47546a"))
+    nativa_py(p,"axes3 length step numbers color",figura3_py,false,numero_py(3),u,u,texto_py(p.mem,"dim"))
+    estilo := " color alpha wireframe emit gloss width glow material trace"
     pulido := numero_py(0.28)
-    for s in ["caja3 x y z a b c","esfera3 x y z r","cono3 x y z r h","cilindro3 x y z r h","toro3 x y z R r","plano3 x y z a b","tubo3 puntos r","linea3 x0 y0 z0 x1 y1 z1","flecha3 x0 y0 z0 x1 y1 z1","modelo3 archivo"]:
-        nativa_py(p,s+estilo,figura3_py,false,n,u,z,z,pulido,numero_py(6 if starts_with(s,"flecha") else 3),z,n,u)
-    nativa_py(p,"malla3 vertices caras colores por_cara"+estilo,figura3_py,false,n,z,n,u,z,z,pulido,numero_py(3),z,n,u)
-    nativa_py(p,"cubos3 lista lado"+estilo,figura3_py,false,u,n,u,z,z,pulido,numero_py(3),z,n,u)
-    nativa_py(p,"superficie3 f x0 x1 y0 y1 colores n"+estilo+" rejilla",figura3_py,false,n,numero_py(48),n,u,z,z,pulido,numero_py(2),z,n,u,z)
-    nativa_py(p,"curva3 f a b"+estilo+" n",figura3_py,false,n,u,z,z,pulido,numero_py(4),z,n,u,numero_py(160))
-    nativa_py(p,"vector3 x y z desde"+estilo,figura3_py,false,n,n,u,z,z,pulido,numero_py(6),z,n,u)
-    nativa_py(p,"texto3 x y z s tam fuente"+estilo,figura3_py,false,numero_py(36),texto_py(p.mem,"sans"),texto_py(p.mem,"tinta"),u,z,z,pulido,numero_py(3),z,n,u)
+    for s in ["box3 x y z a b c","sphere3 x y z r","cone3 x y z r h","cylinder3 x y z r h","torus3 x y z R r","plane3 x y z a b","tube3 points r","line3 x0 y0 z0 x1 y1 z1","arrow3 x0 y0 z0 x1 y1 z1","model3 file"]:
+        nativa_py(p,s+estilo,figura3_py,false,n,u,z,z,pulido,numero_py(6 if starts_with(s,"arrow") else 3),z,n,u)
+    nativa_py(p,"mesh3 vertices faces colors per_face"+estilo,figura3_py,false,n,z,n,u,z,z,pulido,numero_py(3),z,n,u)
+    nativa_py(p,"cubes3 cubes side"+estilo,figura3_py,false,u,n,u,z,z,pulido,numero_py(3),z,n,u)
+    nativa_py(p,"surface3 f x0 x1 y0 y1 colors n"+estilo+" grid",figura3_py,false,n,numero_py(48),n,u,z,z,pulido,numero_py(2),z,n,u,z)
+    nativa_py(p,"curve3 f a b"+estilo+" n",figura3_py,false,n,u,z,z,pulido,numero_py(4),z,n,u,numero_py(160))
+    nativa_py(p,"vector3 x y z origin"+estilo,figura3_py,false,n,n,u,z,z,pulido,numero_py(6),z,n,u)
+    nativa_py(p,"text3 x y z s size font"+estilo,figura3_py,false,numero_py(36),texto_py(p.mem,"sans"),texto_py(p.mem,"ink"),u,z,z,pulido,numero_py(3),z,n,u)
 
 
 priv func n3(m: *Maquina,v: ValorPy) -> f32:
@@ -204,7 +204,7 @@ priv func transformacion3_py(m: *Maquina,s: &strview,a: &listview[ValorPy],sale:
         return falla_py(m,"usá "+s+" dentro de dibuja")
     c := capa3(m,m.datos as *CuadroPy)
     q := c.mundo
-    if s == "corta3":
+    if s == "cut3":
         if sale:
             q.corte = trust pop(c.cortes)
         else:
@@ -219,7 +219,7 @@ priv func transformacion3_py(m: *Maquina,s: &strview,a: &listview[ValorPy],sale:
         return nada_py()
     append(c.pila,q.matriz)
     x := n3(m,a[0])
-    if s == "gira3":
+    if s == "rotate3":
         eje := P3{}
         if a[1].tipo == CadPy:
             e := a[1].obj.s
@@ -229,7 +229,7 @@ priv func transformacion3_py(m: *Maquina,s: &strview,a: &listview[ValorPy],sale:
         else:
             eje = punto3_py(m,a[1])
         q.matriz = gira3(q.matriz,x,eje)
-    elif s == "mueve3":
+    elif s == "move3":
         q.matriz = mueve3(q.matriz,xyz3(m,a))
     else:
         q.matriz = escala3(q.matriz,P3{x,x if a[1].tipo == NadaPy else n3(m,a[1]),x if a[2].tipo == NadaPy else n3(m,a[2])})
@@ -241,19 +241,19 @@ priv func figura3_py(m: *Maquina,s: &strview,a: &listview[ValorPy],sale: bool) -
     d := m.datos as *CuadroPy
     c := capa3(m,d)
     q := c.mundo
-    if s == "camara":
-        fondo := "" if a[5].tipo == NadaPy else cadena_py(m,a[5])
-        if fondo != "" and fondo != "cielo" and fondo != "estudio":
+    if s == "camera":
+        fondo := "" if a[5].tipo == NadaPy else canonical("choices",cadena_py(m,a[5]))
+        if fondo != "" and fondo != "sky" and fondo != "studio":
             return falla_py(m,"fondo debe ser 'cielo' o 'estudio'")
-        q.fondo = 1 if fondo == "cielo" else 2 if fondo == "estudio" else 0
+        q.fondo = 1 if fondo == "sky" else 2 if fondo == "studio" else 0
         q.niebla = max(0.0,n3(m,a[6]))
         c.pendiente = c.pendiente or q.fondo != 0
         q.camara = Camara3{n3(m,a[0]),n3(m,a[1]),n3(m,a[2]),P3{} if a[3].tipo == NadaPy else punto3_py(m,a[3]),n3(m,a[4])}
         return nada_py()
-    if s == "lampara3":
+    if s == "light3":
         lampara3(q,xyz3(m,a),color_py(m,a[3]),n3(m,a[4]))
         return nada_py()
-    if s == "proyecta3":
+    if s == "project3":
         z := c.zona
         x,y,_ := proyecta3(q,xyz3(m,a),max(1,z.x1-z.x0),max(1,z.y1-z.y0))
         t := d.pluma.m
@@ -277,33 +277,33 @@ priv func figura3_py(m: *Maquina,s: &strview,a: &listview[ValorPy],sale: bool) -
         q.luces = luces
         q.cuantas = n
         c.pintada = false
-    if s == "ejes3":
+    if s == "axes3":
         ejes3_py(m,d,q,a)
         return nada_py()
-    if s == "piso3":
+    if s == "floor3":
         q.aspecto = Aspecto3{color=color_py(m,a[2]),alfa=d.alfa,pulido=0.07}
         tam := n3(m,a[1])
         z := n3(m,a[0])
         plano3(q,P3{0,0,z},tam,tam)
         marca3_py(m,d,q.menor,q.mayor,TextoPy{texto="",archivo=""},0)
         return nada_py()
-    extra := 1 if s == "superficie3" or s == "curva3" else 0
+    extra := 1 if s == "surface3" or s == "curve3" else 0
     b := a[a.len-9-extra:]
     trazo := clamp(n3(m,b[8]),0.0,1.0)
     color: u32 = 0xff3b82f6
-    if b[0].tipo != NadaPy and not (s == "superficie3" and (es_lista_py(b[0]) or b[0].tipo == FuncPy)):
+    if b[0].tipo != NadaPy and not (s == "surface3" and (es_lista_py(b[0]) or b[0].tipo == FuncPy)):
         color = color_py(m,b[0])
     q.aspecto = Aspecto3{color,clamp(n3(m,b[1])*d.alfa,0.0,1.0),max(n3(m,b[3]),n3(m,b[6])*0.1),n3(m,b[4]),n3(m,b[2]) != 0,n3(m,b[5]),0}
     if b[7].tipo != NadaPy:
-        material3_py(m,q,cadena_py(m,b[7]),b[0].tipo == NadaPy)
+        material3_py(m,q,canonical("choices",cadena_py(m,b[7])),b[0].tipo == NadaPy)
     if m.error != "":
         return nada_py()
-    if s == "texto3":
+    if s == "text3":
         p := transforma3(q.matriz,xyz3(m,a))
-        fuente := cadena_py(m,a[5])
-        if fuente != "sans" and fuente != "mono" and fuente != "negrita":
+        fuente := canonical("choices",cadena_py(m,a[5]))
+        if fuente != "sans" and fuente != "mono" and fuente != "bold":
             return falla_py(m,"fuente debe ser 'sans', 'mono' o 'negrita'")
-        f := 1 if fuente == "mono" else 2 if fuente == "negrita" else 0
+        f := 1 if fuente == "mono" else 2 if fuente == "bold" else 0
         tam := n3(m,a[4])
         if f >= d.escena.fuentes.len or tam <= 0:
             return falla_py(m,"texto3 necesita fuente y tamaño positivo")
@@ -315,45 +315,45 @@ priv func figura3_py(m: *Maquina,s: &strview,a: &listview[ValorPy],sale: bool) -
     hi := q.mayor
     q.menor = P3{1e30,1e30,1e30}
     q.mayor = P3{-1e30,-1e30,-1e30}
-    if s == "esfera3" or s == "toro3":
+    if s == "sphere3" or s == "torus3":
         if not reserva_py(m,1024):
             return nada_py()
-    if s == "curva3":
+    if s == "curve3":
         curva3_py(m,q,a,trazo)
     elif s == "vector3":
         origen := P3{} if a[3].tipo == NadaPy else punto3_py(m,a[3])
         flecha3(q,origen,interpolar3(origen,xyz3(m,a),trazo),q.aspecto.ancho)
-    elif s == "modelo3":
+    elif s == "model3":
         if not modelo3(q,ruta_py(m,cadena_py(m,a[0]))):
             return falla_py(m,"no se pudo leer el modelo .obj; revisá la ruta, los vértices y las caras")
-    elif s == "superficie3":
+    elif s == "surface3":
         superficie3_py(m,q,a,b[0])
-    elif s == "cubos3" or s == "malla3" or s == "tubo3":
+    elif s == "cubes3" or s == "mesh3" or s == "tube3":
         lista3_py(m,q,s,a)
     else:
         p := xyz3(m,a)
         r := n3(m,a[3])
-        if s == "caja3":
+        if s == "box3":
             caja3(q,p,xyz3(m,a[3:]))
-        elif s == "esfera3":
+        elif s == "sphere3":
             esfera3(q,p,r)
-        elif s == "plano3":
+        elif s == "plane3":
             plano3(q,p,r,n3(m,a[4]))
-        elif s == "toro3":
+        elif s == "torus3":
             toro3(q,p,r,n3(m,a[4]))
-        elif s == "linea3":
+        elif s == "line3":
             linea3(q,p,interpolar3(p,xyz3(m,a[3:]),trazo),q.aspecto.ancho)
-        elif s == "flecha3":
+        elif s == "arrow3":
             flecha3(q,p,interpolar3(p,xyz3(m,a[3:]),trazo),q.aspecto.ancho)
         else:
             h := n3(m,a[4])*0.5
             inicio := P3{p.x,p.y,p.z-h}
             fin := P3{p.x,p.y,p.z+h}
-            if s == "cono3":
+            if s == "cone3":
                 cono3(q,inicio,fin,r)
             else:
                 cilindro3(q,inicio,fin,r)
-    if q.corte.eje != 0 and s != "cubos3":
+    if q.corte.eje != 0 and s != "cubes3":
         seccion3(q,inicio_opaco,false)
         seccion3(q,cristal,true)
     if q.menor.x <= q.mayor.x:
@@ -369,7 +369,7 @@ priv func lista3_py(m: *Maquina,q: *Mundo3,s: &strview,a: &listview[ValorPy]):
     v := a[0].obj.v
     if not reserva_py(m,v.len):
         return
-    if s == "cubos3":
+    if s == "cubes3":
         lado := n3(m,a[1])
         lote: &list[Cubito3] = arena(m.mem,[])
         reserve(lote,v.len)
@@ -388,7 +388,7 @@ priv func lista3_py(m: *Maquina,q: *Mundo3,s: &strview,a: &listview[ValorPy]):
     pts: &list[P3] = arena(m.mem,[])
     for p in v:
         append(pts,punto3_py(m,p))
-    if s == "tubo3":
+    if s == "tube3":
         if pts.len < 2 or not reserva_py(m,pts.len*28):
             _ = falla_py(m,"tubo3 necesita al menos dos puntos")
             return
@@ -475,7 +475,7 @@ priv func interpolar3(a: P3,b: P3,t: f32) -> P3:
     return P3{a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t}
 
 priv func material3_py(m: *Maquina,q: *Mundo3,s: &strview,propio: bool):
-    for i,nombre in ["metal","vidrio","mate","plastico","madera","agua"]:
+    for i,nombre in ["metal","glass","matte","plastic","wood","water"]:
         if s == nombre:
             q.aspecto.material = f32(i+1)
             if propio:
