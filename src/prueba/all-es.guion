@@ -1,0 +1,78 @@
+idioma: es
+voz: M3
+# labels
+A.
+    @ texto clear = "X" arriba grande, lista l = "A" "B" izquierda chico
+        sigue l
+        clear -> "Y"
+        señala clear
+        marca l naranja
+        atenua clear
+        aviva clear
+        borra l
+        saca l
+        limpia, codigo c = "x = 1" "y = 2" izquierda, error z = "oops" abajo
+        foco c 2
+        subraya "y" rosa
+        espera 1
+
+# symbols
+A.
+    @ formula f = "x^2" izquierda, imagen i = foto.png derecha
+        acerca f
+        aleja
+        limpia, tabla t = id n / A 1 / B 2 izquierda de-a-uno, barras b = "A" 1 "B" 2 unidad "ms" carrera derecha
+        sigue t
+        pinta t.fila1 azul
+        señala t.1.n
+
+# nodes
+A.
+    @ diagrama d = a "A" -> b "B" vertical izquierda, red r = 2 3 2 derecha
+        pulso d a b
+        pulso r
+        pinta r.capa2 verde
+        limpia, cadena c = 0 0 1 2 3
+        camina c 4 acortando
+        salta c
+
+# numbers
+A.
+    @ tira a = 3 1 2 arriba, tira b = x3 abajo
+        ordena a
+        visita a 2 1 3 violeta
+        vuela a.1 b.1
+        suma a.2 a.3 en b.2 5
+        recorre a 1..3 de 2
+        limpia, grilla g = 3 2 valores 1 2 3 4 5 6
+        recorre g filas
+        recorre g bloques 2
+
+# plot
+A.
+    @ grafico izquierda = x -2..2 y -1..5 izquierda
+        curva f = izquierda "x^2", puntos dots = izquierda 0 0 / 1 1
+        punto p = f 1, punto q = f 2
+        tangente t = p, secante s = p q
+        area a = f 0..1 partes 4
+        valor v = "X" pendiente s decimales 0 derecha
+        limpia, eje e = 0..10 cada 2
+        franja u = e 1..4, rango v = e 5..9 "R"
+
+# solids
+A.
+    @ espacio e = sin-ejes
+        superficie s = e "x^2+y^2" alfa 0.5
+        bola b = s 1 1 tam 0.1, camino t = s 1 1 pasos 3 ritmo 0.1
+        curva3 c = e "cos(t)" "sin(t)" "t/4" 0..6
+        vector v = e 1 1 1 desde 0 0 0
+        cubo k = e 1 0 0, esfera h = e 0 1 0, toro u = e -1 0 0, cono w = e 0 -1 0
+        gira e 50
+        mira e 30 25
+
+# group
+A.
+    @ dibujo d = orbita avance 0 pantalla
+        mientras d.avance -> 90 durante 2 lineal
+        sigue d.planeta
+        aleja

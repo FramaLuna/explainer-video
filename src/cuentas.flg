@@ -13,7 +13,7 @@ type Cuenta = &list[Paso]
 type error ErrorDeCuenta:
     que: &strview
 
-FUNCIONES: array[&strview, 17] = ["sin", "cos", "tan", "exp", "ln", "log", "sqrt", "abs", "min", "max", "atan", "tanh", "floor", "sen", "raiz", "sigmoide", "relu"]
+FUNCIONES: array[&strview, 17] = ["sin", "cos", "tan", "exp", "ln", "log", "sqrt", "abs", "min", "max", "atan", "tanh", "floor", "sen", "raiz", "sigmoid", "relu"]
 
 priv type Lector:
     texto: &strview
@@ -25,7 +25,7 @@ func cuenta(texto: &strview) -> Cuenta|ErrorDeCuenta: # variables: x o t, y, z
     try suma(l)
     saltea(l)
     if l.k < texto.len:
-        return ErrorDeCuenta{"no entiendo '" + texto[l.k:] + "' en la cuenta '" + texto + "'"}
+        return ErrorDeCuenta{tr("Cannot parse '","no entiendo '") + texto[l.k:] + tr("' in expression '","' en la cuenta '") + texto + "'"}
     return l.pasos
 
 priv func saltea(l: *Lector):
@@ -92,7 +92,7 @@ priv func atomo(l: *Lector) -> ErrorDeCuenta?:
     if toca(l, '('):
         try suma(l)
         if not toca(l, ')'):
-            return ErrorDeCuenta{"falta cerrar un parentesis en '" + l.texto + "'"}
+            return ErrorDeCuenta{tr("Missing closing parenthesis in '","falta cerrar un parentesis en '") + l.texto + "'"}
         return null
     desde := l.k
     while l.k < l.texto.len and (l.texto[l.k] >= '0' and l.texto[l.k] <= '9' or l.texto[l.k] == '.'):
@@ -103,17 +103,17 @@ priv func atomo(l: *Lector) -> ErrorDeCuenta?:
     while l.k < l.texto.len and l.texto[l.k] >= 'a' and l.texto[l.k] <= 'z':
         l.k += 1
     palabra := l.texto[desde:l.k]
-    f := find(ptr(FUNCIONES), palabra)
+    f := find(ptr(FUNCIONES), canonical("math",palabra))
     if f is i64:
         if not toca(l, '('):
-            return ErrorDeCuenta{"despues de " + palabra + " va un parentesis, en '" + l.texto + "'"}
+            return ErrorDeCuenta{tr("Expected a parenthesis after ","despues de ") + palabra + tr(" in '"," va un parentesis, en '") + l.texto + "'"}
         try suma(l)
         if toca(l, ','):
             try suma(l)
         elif palabra == "min" or palabra == "max":
-            return ErrorDeCuenta{palabra + " lleva dos valores, en '" + l.texto + "'"}
+            return ErrorDeCuenta{palabra + tr(" takes two values in '"," lleva dos valores, en '") + l.texto + "'"}
         if not toca(l, ')'):
-            return ErrorDeCuenta{"falta cerrar un parentesis en '" + l.texto + "'"}
+            return ErrorDeCuenta{tr("Missing closing parenthesis in '","falta cerrar un parentesis en '") + l.texto + "'"}
         append(l.pasos, Paso{Llamar, f, 0.0})
         return null
     if palabra == "pi":
@@ -123,11 +123,11 @@ priv func atomo(l: *Lector) -> ErrorDeCuenta?:
         append(l.pasos, Paso{Poner, 0, 2.718281828459045})
         return null
     if palabra.len == 0:
-        return ErrorDeCuenta{"falta algo en '" + l.texto + "'"}
+        return ErrorDeCuenta{tr("Missing operand in '","falta algo en '") + l.texto + "'"}
     for c in palabra as &bytesview: # xy es x por y
         k := 0 if c == 'x' or c == 't' or c == 'u' else 1 if c == 'y' or c == 'v' else 2 if c == 'z' else -1
         if k < 0:
-            return ErrorDeCuenta{"no conozco '" + palabra + "' en '" + l.texto + "'"}
+            return ErrorDeCuenta{tr("Unknown '","no conozco '") + palabra + tr("' in '","' en '") + l.texto + "'"}
         append(l.pasos, Paso{Variable, k, 0.0})
     for k in 1..palabra.len:
         append(l.pasos, Paso{Por, 0, 0.0})

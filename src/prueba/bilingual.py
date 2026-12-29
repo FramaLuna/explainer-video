@@ -1,0 +1,59 @@
+"""Run from the repository root with python src/prueba/bilingual.py ./video."""
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+HERE = Path(__file__).resolve().parent
+VIDEO = Path(sys.argv[1]).resolve()
+
+
+def cases(folder, language, filename, stem):
+    code = folder / ("code" if language == "en" else "codigo")
+    code.mkdir(exist_ok=True)
+    script = folder / (stem + ".guion")
+    for line in (HERE / filename).read_text(encoding="utf8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        actions, status, pattern = line.rsplit(" | ", 2)
+        if actions.startswith("def"):
+            source, actions = actions.split(" ==> ")
+            (code / (stem + ".py")).write_text(source.replace("\\n", "\n"), encoding="utf8")
+            verb = "drawing" if language == "en" else "dibujo"
+            actions = f"{verb} d = {stem} ;; {actions}"
+        script.write_text("# test\nA.\n    @ " + actions.replace(" ;; ", "\n        ") + "\n", encoding="utf8")
+        result = subprocess.run([VIDEO, script, "-check", "-lang", language],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf8", timeout=15)
+        if result.returncode != int(status) or not re.search(pattern, result.stdout):
+            raise AssertionError((line, result.returncode, result.stdout))
+
+
+def pixels(folder):
+    images = []
+    for lang in ("en", "es"):
+        sheet = folder / lang
+        subprocess.run([VIDEO, HERE / ("all-" + lang + ".guion"), "-sheets", sheet, "-threads", "1"],
+                       check=True, timeout=45, stdout=subprocess.DEVNULL)
+        images.append([p.read_bytes() for p in sorted(sheet.glob("*.png"))])
+    assert images[0] and images[0] == images[1], "The preview sheets differ"
+
+
+def still_frame(folder):
+    script = folder / "still.guion"
+    script.write_text('# still\nA.\n    @ text t = "A"\n        wait 3\n', encoding="utf8")
+    video = folder / "still.mp4"
+    subprocess.run([VIDEO, script, video, "-no-voice", "-height", "180", "-fps", "1", "-threads", "1"],
+                   check=True, timeout=20, stdout=subprocess.DEVNULL)
+    assert video.stat().st_size > 0
+
+
+with tempfile.TemporaryDirectory() as temp:
+    folder = Path(temp)
+    cases(folder, "es", "casos.txt", "caso")
+    cases(folder, "en", "cases.txt", "case")
+    print("Both sets of diagnostics passed")
+    if "--cases" not in sys.argv:
+        still_frame(folder)
+        pixels(folder)
+        print("English and Spanish sheets match byte for byte")

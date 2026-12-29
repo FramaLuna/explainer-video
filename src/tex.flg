@@ -31,7 +31,7 @@ type error ErrorDeTex:
 shared context trazados: # los comparten todas las escenas; se llena antes de dibujar
     todos: &list[Trazado] = heap([])
 
-priv ANTES_TEX = "\\documentclass{article}\n\\usepackage{amsmath,amssymb,xcolor}\n\\usepackage[active,tightpage]{preview}\n\\newcommand{\\dato}[1]{\\textcolor[HTML]{F88A00}{#1}}\n\\newcommand{\\cache}[1]{\\textcolor[HTML]{14B8A6}{#1}}\n\\newcommand{\\mal}[1]{\\textcolor[HTML]{FF7B9F}{#1}}\n\\newcommand{\\memoria}[1]{\\textcolor[HTML]{7FA9F5}{#1}}\n\\newcommand{\\hilo}[1]{\\textcolor[HTML]{D0B3FF}{#1}}\n\\newcommand{\\tenue}[1]{\\textcolor[HTML]{A39C94}{#1}}\n\\begin{document}\n"
+priv ANTES_TEX = "\\documentclass{article}\n\\usepackage{amsmath,amssymb,xcolor}\n\\usepackage[active,tightpage]{preview}\n\\newcommand{\\dato}[1]{\\textcolor[HTML]{F88A00}{#1}}\n\\newcommand{\\cache}[1]{\\textcolor[HTML]{14B8A6}{#1}}\n\\newcommand{\\mal}[1]{\\textcolor[HTML]{FF7B9F}{#1}}\n\\newcommand{\\memoria}[1]{\\textcolor[HTML]{7FA9F5}{#1}}\n\\newcommand{\\hilo}[1]{\\textcolor[HTML]{D0B3FF}{#1}}\n\\newcommand{\\tenue}[1]{\\textcolor[HTML]{A39C94}{#1}}\n\\let\\data\\dato\\let\\bad\\mal\\let\\memory\\memoria\\let\\thread\\hilo\\begin{document}\n"
 
 func huella_de(s: &bytesview) -> u64:
     h: u64 = 14695981039346656037
@@ -53,14 +53,14 @@ func compone(formulas: &listview[&strview], carpeta: &strview) -> ErrorDeTex?: #
     _ = make_dir(carpeta)
     fuente := heap(ANTES_TEX)
     for f in faltan:
-        fuente += "\\begin{preview}$\\displaystyle " + f + "$\\end{preview}\n"
+        fuente += "\\begin{preview}$\\displaystyle " + replace(f,"\\dim{","\\tenue{") + "$\\end{preview}\n"
     fuente += "\\end{document}\n"
     _ = write_file(carpeta + "/todas.tex", fuente)
     salio := run_with_output(ptr(["latex", "-interaction=nonstopmode", "-halt-on-error", "todas.tex"]), carpeta)
     if salio is FsError:
-        return ErrorDeTex{"", "no encuentro latex; hace falta MiKTeX o TeX Live"}
+        return ErrorDeTex{"", tr("Could not find latex; install MiKTeX or TeX Live","no encuentro latex; hace falta MiKTeX o TeX Live")}
     if salio.0 != 0:
-        que := "LaTeX no la entiende"
+        que := tr("LaTeX could not parse this formula","LaTeX no la entiende")
         cual := 0
         for linea in split(salio.1, "\n"):
             if starts_with(linea, "! "):
@@ -70,7 +70,7 @@ func compone(formulas: &listview[&strview], carpeta: &strview) -> ErrorDeTex?: #
         return ErrorDeTex{faltan[clamp(cual, 0, faltan.len - 1)], que}
     otro := run_with_output(ptr(["dvisvgm", "--no-fonts", "--exact-bbox", "-v0", "-p1-", "-o", "p%p.svg", "todas.dvi"]), carpeta)
     if otro is FsError or otro.0 != 0:
-        return ErrorDeTex{"", "dvisvgm no pudo sacar los contornos"}
+        return ErrorDeTex{"", tr("dvisvgm could not extract the outlines","dvisvgm no pudo sacar los contornos")}
     cifras := ("" + faltan.len).len
     for k, f in faltan:
         n := "" + (k + 1)

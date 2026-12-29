@@ -1,0 +1,57 @@
+# flagc test *.flg prueba/dictionary.flg -- bilingual
+# Independently walk every alias and parameter of the published dictionary.
+priv func check_word(section: &strview, english: &strview, spanish: &strview, primary: bool):
+    assert canonical(section,english) == english
+    if section == "verbs" and spanish == "sigue":
+        assert canonical(section,spanish) == "next"
+        assert english == "next" or english == "follow"
+    else:
+        assert canonical(section,spanish) == english
+    if primary:
+        assert translated("es",section,english) == spanish
+
+func test_bilingual_dictionary():
+    section := ""
+    for line in split(view(@embed("../../lang/es.txt")),"\n"):
+        row := trim(line)
+        if starts_with(row,"["):
+            section = row[1:-1]
+        if row == "" or starts_with(row,"#") or starts_with(row,"["):
+            continue
+        pair := split(row," = ")
+        assert pair.len == 2
+        if not contains(pair[0],"("):
+            for j,alias in split(pair[1],","):
+                check_word(section,pair[0],trim(alias),j == 0)
+            continue
+        left := words(replace(replace(replace(pair[0],"("," "),")"," "),","," "))
+        for j,alias in split(pair[1],"),"):
+            right := words(replace(replace(replace(alias,"("," "),")"," "),","," "))
+            assert left.len == right.len
+            check_word(section,left[0],right[0],j == 0)
+            for i in 1..left.len:
+                check_word(left[0],left[i],right[i],j == 0)
+
+func test_bilingual_voice():
+    l: Lexico = heap({})
+    lang.speech = "en"
+    assert hablado("2024",l) == "twenty twenty four"
+    assert hablado("1905",l) == "nineteen oh five"
+    assert hablado("2001",l) == "two thousand one"
+    assert hablado("12.05%,",l) == "twelve point zero five percent,"
+    assert hablado("$1,250.50.",l) == "one thousand two hundred fifty dollars and fifty cents."
+    assert hablado("€1.01",l) == "one euro and one cent"
+    assert hablado("21st",l) == "twenty first"
+    assert hablado("32nd",l) == "thirty second"
+    assert hablado("13th",l) == "thirteenth"
+    assert en_castellano(12345.25,2) == "12,345.25"
+    a := oraciones("A.",l)[0].clave
+    lang.voice = "F2"
+    assert a != oraciones("A.",l)[0].clave
+    lang.voice = "M3"
+    lang.speech = "pt"
+    assert hablado("1,25",l) == "1,25"
+    lang.speech = "es"
+    assert a != oraciones("A.",l)[0].clave
+    assert en_castellano(12345.25,2) == "12.345,25"
+    assert hablado("2.048",l) == "dos mil cuarenta y ocho"

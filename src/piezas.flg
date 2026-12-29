@@ -10,32 +10,35 @@ priv func texto_dato(p: *Pieza, k: i64) -> &strview:
     return p.datos[k].texto if k < p.datos.len else ""
 
 priv func mal_escrito(p: *Pieza, como: &strview) -> ErrorDeGuion:
-    return ErrorDeGuion{p.renglon, "se escribe: " + como}
+    return ErrorDeGuion{p.renglon, tr("Use: ","se escribe: ") + como}
 
 func contenido(g: *Cuadro, p: *Pieza) -> (&list[&strview], &list[&strview])|ErrorDeGuion: # los renglones de un panel y las columnas que nombra
     if p.datos.len == 0:
-        return mal_escrito(p, p.clase + " nombre = archivo#parte, o los renglones entre comillas")
+        return mal_escrito(p, local_word("pieces",p.clase) + tr(" name = file#part, or lines in quotes"," nombre = archivo#parte, o los renglones entre comillas"))
     if p.datos[0].citado:
         propios: &list[&strview] = heap([])
         for d in p.datos:
             if not d.citado:
-                return sobra(p.renglon, d.texto, "renglones entre comillas")
+                return sobra(p.renglon, d.texto, tr("lines in quotes","renglones entre comillas"))
             append(propios, d.texto)
         return propios, heap([])
     if p.datos.len > 1:
-        return sobra(p.renglon, p.datos[1].texto, "un archivo o renglones entre comillas")
-    es_codigo := p.clase == "codigo"
+        return sobra(p.renglon, p.datos[1].texto, tr("a file or lines in quotes","un archivo o renglones entre comillas"))
+    es_codigo := p.clase == "code"
     pedido := p.datos[0].texto
     corte := find(pedido, "#" if es_codigo else ":") ifnull pedido.len
     archivo := pedido[:corte]
-    datos := read_file(g.carpeta + "/codigo/" + archivo)
+    path := g.carpeta+"code/"+archivo
+    if not path_exists(path):
+        path = g.carpeta+"codigo/"+archivo
+    datos := read_file(path)
     if datos is FsError:
-        return ErrorDeGuion{p.renglon, "no se puede leer codigo/" + archivo}
+        return ErrorDeGuion{p.renglon, tr("Could not read code/","no se puede leer codigo/") + archivo}
     texto := heap(replace(view(datos), "\r", ""))
     if es_codigo:
         renglones := lee_parte(texto, pedido[min(corte + 1, pedido.len):])
         if renglones.len == 0:
-            return ErrorDeGuion{p.renglon, archivo + " no tiene la parte '" + pedido[min(corte + 1, pedido.len):] + "'"}
+            return ErrorDeGuion{p.renglon, archivo + tr(" has no part named '"," no tiene la parte '") + pedido[min(corte + 1, pedido.len):] + "'"}
         return renglones, columnas_de(texto)
     hasta := parse_int(pedido[min(corte + 1, pedido.len):]) ifnull 1000
     renglones: &list[&strview] = heap([])
@@ -58,25 +61,25 @@ priv func filas_de(p: *Pieza) -> &list[&list[&strview]]: # separadas por /
 priv func opciones_validas(d: &listview[Trozo], j: i64, opciones: &strview, r: i64) -> ErrorDeGuion?:
     k := j
     while k < d.len:
-        clave := d[k].texto
+        clave := canonical("words",d[k].texto)
         if d[k].citado or not contains(words(opciones), clave):
-            return sobra(r, clave, opciones)
+            return sobra(r, d[k].texto, local_options(opciones))
         for i in j..k:
-            if d[i].texto == clave:
-                return ErrorDeGuion{r, "se repite '" + clave + "'; usa una sola vez cada opcion: " + opciones}
+            if canonical("words",d[i].texto) == clave:
+                return ErrorDeGuion{r, tr("Repeated '","se repite '") + local_word("words",clave) + tr("'; use each option once: ","'; usa una sola vez cada opcion: ") + local_options(opciones)}
         k += 1
-        for n in 0..(3 if clave == "desde" else 1):
+        for n in 0..(3 if clave == "from" else 1):
             if k == d.len:
-                return ErrorDeGuion{r, "falta el valor de " + clave + "; opciones: " + opciones}
+                return ErrorDeGuion{r, tr("Missing value for ","falta el valor de ") + local_word("words",clave) + tr("; options: ","; opciones: ") + local_options(opciones)}
             a: f64
             b: f64
             if contains(words("x y z"), clave):
                 if not rango_de(d[k].texto, ptr(a), ptr(b)) or b <= a:
-                    return sobra(r, d[k].texto, "un rango creciente como -3..3")
+                    return sobra(r, d[k].texto, tr("an increasing range such as -3..3","un rango creciente como -3..3"))
             else:
-                v := parse_float(d[k].texto) ifnull return sobra(r, d[k].texto, "un numero despues de " + clave)
-                if (clave == "cada" or clave == "de" or clave == "tam") and v <= 0.0:
-                    return sobra(r, d[k].texto, "un numero positivo")
+                v := parse_float(d[k].texto) ifnull return sobra(r, d[k].texto, tr("a number after ","un numero despues de ") + local_word("words",clave))
+                if (clave == "every" or clave == "of" or clave == "size") and v <= 0.0:
+                    return sobra(r, d[k].texto, tr("a positive number","un numero positivo"))
             k += 1
     return null
 
@@ -86,26 +89,26 @@ priv func valida_datos(p: *Pieza) -> ErrorDeGuion?:
     n := d.len
     cuantos := n
     opciones: &strview = ""
-    uso: &strview = p.clase + " sin mas datos"
+    uso: &strview = local_word("pieces",p.clase) + tr(" with no additional data"," sin mas datos")
     switch p.clase:
-    case "texto", "lista":
+    case "text", "list":
         if n == 0:
-            return mal_escrito(p, p.clase + " nombre = texto entre comillas")
+            return mal_escrito(p, local_word("pieces",p.clase) + tr(" name = quoted text"," nombre = texto entre comillas"))
         for x in d:
             if not x.citado:
-                return sobra(r, x.texto, "texto entre comillas, arriba izquierda centro derecha abajo debajo chico grande enorme o color")
-    case "formula", "imagen":
+                return sobra(r, x.texto, tr("quoted text, top left center right bottom below small big huge or color","texto entre comillas, arriba izquierda centro derecha abajo debajo chico grande enorme o color"))
+    case "formula", "image":
         cuantos = 1
-        uso = "una formula entre comillas o un archivo de imagen; arriba izquierda centro derecha abajo debajo"
-    case "grafico", "espacio":
-        return opciones_validas(d, 0, "x y" if p.clase == "grafico" else "x y z", r)
-    case "eje":
-        opciones = "cada"
+        uso = tr("a quoted formula or an image file; top left center right bottom below","una formula entre comillas o un archivo de imagen; arriba izquierda centro derecha abajo debajo")
+    case "chart", "space":
+        return opciones_validas(d, 0, "x y" if p.clase == "chart" else "x y z", r)
+    case "axis":
+        opciones = "every"
         cuantos = 1
-    case "franja", "rango":
-        cuantos = 3 if p.clase == "rango" and n >= 3 and d[2].citado else 2
-        uso = "eje 0..100 y para rango un rotulo entre comillas"
-    case "curva":
+    case "band", "range":
+        cuantos = 3 if p.clase == "range" and n >= 3 and d[2].citado else 2
+        uso = tr("axis 0..100 and a quoted label for range","eje 0..100 y para rango un rotulo entre comillas")
+    case "curve":
         cuantos = 2
         a: f64
         b: f64
@@ -113,41 +116,41 @@ priv func valida_datos(p: *Pieza) -> ErrorDeGuion?:
             cuantos += 1
         if n > cuantos and d[cuantos].citado:
             cuantos += 1
-        uso = "grafico funcion [0..1] [rotulo entre comillas]"
-    case "punto", "camino", "bola", "vector", "cubo", "esfera", "toro", "cono":
-        cuantos = 2 if p.clase == "punto" else 3 if p.clase == "camino" or p.clase == "bola" and (n == 3 or texto_dato(p, 3) == "tam") else 4
+        uso = tr("chart function [0..1] [quoted label]","grafico funcion [0..1] [rotulo entre comillas]")
+    case "point", "trail", "ball", "vector", "cube", "sphere", "torus", "cone":
+        cuantos = 2 if p.clase == "point" else 3 if p.clase == "trail" or p.clase == "ball" and (n == 3 or canonical("words",texto_dato(p, 3)) == "size") else 4
         for j in 1..min(cuantos, n):
             if parse_float(d[j].texto) is null:
-                return sobra(r, d[j].texto, "coordenadas numericas")
-        uso = "curva y coordenada x"
-        if p.clase != "punto":
-            opciones = "pasos ritmo" if p.clase == "camino" else "desde" if p.clase == "vector" else "tam" if p.clase == "bola" else "tam alfa"
-    case "puntos":
+                return sobra(r, d[j].texto, tr("numeric coordinates","coordenadas numericas"))
+        uso = tr("curve and x coordinate","curva y coordenada x")
+        if p.clase != "point":
+            opciones = "steps pace" if p.clase == "trail" else "from" if p.clase == "vector" else "size" if p.clase == "ball" else "size alpha"
+    case "points":
         for j in 1..n:
             if d[j].texto != "/" and parse_float(d[j].texto) is null:
-                return sobra(r, d[j].texto, "pares de numeros separados por /")
-    case "tangente", "secante", "curva3":
-        cuantos = 1 if p.clase == "tangente" else 2 if p.clase == "secante" else 5
-    case "superficie", "area":
+                return sobra(r, d[j].texto, tr("pairs of numbers separated by /","pares de numeros separados por /"))
+    case "tangent", "secant", "curve3":
+        cuantos = 1 if p.clase == "tangent" else 2 if p.clase == "secant" else 5
+    case "surface", "area":
         cuantos = 2
-        opciones = "alfa" if p.clase == "superficie" else "partes"
-    case "valor":
+        opciones = "alpha" if p.clase == "surface" else "parts"
+    case "value":
         j := 1 if n > 0 and d[0].citado else 0
         cuantos = j + (1 if parse_float(texto_dato(p, j)) is f64 else 2)
-        opciones = "decimales"
-    case "barras":
+        opciones = "decimals"
+    case "bars":
         for j, x in d:
-            if x.texto == "unidad" and not x.citado:
+            if canonical("words",x.texto) == "unit" and not x.citado:
                 cuantos = j + 2
-                uso = "una sola unidad al final"
+                uso = tr("one unit at the end","una sola unidad al final")
                 break
-    case "tabla", "diagrama", "red", "cadena":
+    case "table", "diagram", "network", "chain":
         if n == 0:
-            return mal_escrito(p, p.clase + " nombre = datos")
+            return mal_escrito(p, local_word("pieces",p.clase) + tr(" name = data"," nombre = datos"))
     case:
         pass
     if n < cuantos:
-        return ErrorDeGuion{r, "faltan datos para " + p.clase + "; se esperan " + cuantos + " antes de las opciones"}
+        return ErrorDeGuion{r, tr("Missing data for ","faltan datos para ") + local_word("pieces",p.clase) + tr("; expected ","; se esperan ") + cuantos + tr(" before the options"," antes de las opciones")}
     if opciones.len > 0:
         return opciones_validas(d, cuantos, opciones, r)
     if n > cuantos:
@@ -156,9 +159,9 @@ priv func valida_datos(p: *Pieza) -> ErrorDeGuion?:
 
 func mide(g: *Cuadro, i: i64) -> ErrorDeGuion?:
     p := ptr(g.piezas[i])
-    if p.clase == "dibujo":
+    if p.clase == "drawing":
         if p.datos.len == 0:
-            return mal_escrito(p,"dibujo s = sala avance 0")
+            return mal_escrito(p,tr("drawing s = room progress 0","dibujo s = sala avance 0"))
         p.ancha = true
         p.alta = true
         p.w = 600*p.tam
@@ -167,7 +170,7 @@ func mide(g: *Cuadro, i: i64) -> ErrorDeGuion?:
     try valida_datos(p)
     al_costado := p.zona == IZQUIERDA or p.zona == DERECHA
     switch p.clase:
-    case "texto":
+    case "text":
         tam := 40.0 * p.tam
         for d in p.datos:
             for l in renglones_de(g, d.texto, tam, SANS, 800.0 if al_costado else 1600.0):
@@ -175,8 +178,8 @@ func mide(g: *Cuadro, i: i64) -> ErrorDeGuion?:
                 p.w = max(p.w, ancho_de(g, l, tam, SANS))
         p.h = f32(i32(p.renglones.len)) * 1.35 * tam
         if p.renglones.len == 0:
-            return mal_escrito(p, "texto nombre = \"lo que dice\"")
-    case "lista":
+            return mal_escrito(p, tr("text name = \"what to say\"","texto nombre = \"lo que dice\""))
+    case "list":
         tam := 36.0 * p.tam
         for d in p.datos:
             lineas := renglones_de(g, d.texto, tam, SANS, 740.0 if al_costado else 1450.0)
@@ -186,75 +189,75 @@ func mide(g: *Cuadro, i: i64) -> ErrorDeGuion?:
             p.h += f32(i32(lineas.len)) * 1.3 * tam + 0.6 * tam
     case "formula":
         if p.datos.len == 0 or not p.datos[0].citado:
-            return mal_escrito(p, "formula nombre = \"x^2 + 1\"")
+            return mal_escrito(p, tr("formula name = \"x^2 + 1\"","formula nombre = \"x^2 + 1\""))
         f := formula_de(p.datos[0].texto, g.carpeta + "cache/tex")
         p.w = (f.caja.x1 - f.caja.x0) * CUERPO * p.tam
         p.h = (f.caja.y1 - f.caja.y0) * CUERPO * p.tam
-    case "codigo", "error":
+    case "code", "error":
         renglones, _ := try contenido(g, p)
         p.renglones = renglones
-        tam := segun(p.clase == "codigo", 34.0, 28.0) * p.tam
+        tam := segun(p.clase == "code", 34.0, 28.0) * p.tam
         for l in renglones:
             p.w = max(p.w, ancho_de(g, l, tam, MONO) + 76.0)
         p.h = f32(i32(renglones.len)) * 1.5 * tam + 76.0 - 0.6 * tam
-    case "tabla":
+    case "table":
         filas := filas_de(p)
         for f in filas:
             if f.len != filas[0].len:
-                return ErrorDeGuion{p.renglon, "las filas de la tabla tienen que tener " + filas[0].len + " valores, como los titulos, y hay una con " + f.len + " (se separan con / )"}
+                return ErrorDeGuion{p.renglon, tr("Table rows must have ","las filas de la tabla tienen que tener ") + filas[0].len + tr(" values to match the headings; one has "," valores, como los titulos, y hay una con ") + f.len + tr(" (separate rows with / )"," (se separan con / )")}
         for c in 0..filas[0].len:
             ancho: f32 = 70.0
             for f in filas:
                 ancho = max(ancho, ancho_de(g, f[c], 30.0 * p.tam, MONO) + 48.0)
             p.w += ancho
         p.h = f32(i32(filas.len)) * 60.0 * p.tam
-    case "barras":
+    case "bars":
         n := 0
         for d in p.datos:
             n += 1 if parse_float(d.texto) != null else 0
         if n == 0:
-            return mal_escrito(p, "barras nombre = \"una\" 12 \"otra\" 30 unidad \"ms\"")
+            return mal_escrito(p, tr("bars name = \"one\" 12 \"another\" 30 unit \"ms\"","barras nombre = \"una\" 12 \"otra\" 30 unidad \"ms\""))
         p.w = 900.0
         p.ancha = true
         p.h = f32(i32(n)) * 82.0 * p.tam
-    case "diagrama":
+    case "diagram":
         d := try diagrama_de(g, p)
         p.w = d.w
         p.h = d.h
-    case "red":
+    case "network":
         p.w = 700.0
         p.h = 380.0
         p.ancha = true
         p.alta = true
-    case "grafico", "espacio":
+    case "chart", "space":
         p.w = 700.0
         p.h = 420.0
         p.ancha = true
         p.alta = true
-    case "eje":
+    case "axis":
         p.w = 1674.0
         p.h = 346.0
-    case "imagen":
+    case "image":
         p.w = 700.0
         p.h = 380.0
         p.ancha = true
         p.alta = true
-    case "tira": # tira hp = "hp" 100 35 70, o "celdas" x24
+    case "strip": # tira hp = "hp" 100 35 70, o "celdas" x24
         ancho, n := medida_de_tira(g, p)
         if n == 0:
-            return mal_escrito(p, "tira t = \"nombre\" 1 2 3, o x24 para celdas vacias")
+            return mal_escrito(p, tr("strip t = \"name\" 1 2 3, or x24 for empty cells","tira t = \"nombre\" 1 2 3, o x24 para celdas vacias"))
         p.w = rotulo_de_tira(g, p) + ancho * f32(i32(n))
         p.h = 62.0 * p.tam
-    case "cadena": # cadena c = 0 0 1 2 3: el padre de cada nodo
+    case "chain": # cadena c = 0 0 1 2 3: el padre de cada nodo
         p.w = 900.0
         p.ancha = true
         p.h = 380.0 * p.tam
-    case "grilla":
+    case "grid":
         p.w = 700.0
         p.h = 380.0
         p.ancha = true
         p.alta = true
-    case "valor":
+    case "value":
         p.w = ancho_de(g, texto_dato(p, 0) if p.datos.len > 0 and p.datos[0].citado else "", 44.0 * p.tam, SANS) + 170.0 * p.tam
         p.h = 56.0 * p.tam
     case:
@@ -316,12 +319,12 @@ priv func diagrama_de(g: *Cuadro, p: *Pieza) -> Diagrama|ErrorDeGuion:
         texto := t.texto
         if t.citado:
             if ultimo < 0 or flecha_:
-                return mal_escrito(p, "diagrama d = a \"Uno\" -> b \"Dos\"; a -> c \"Tres\"")
+                return mal_escrito(p, tr("diagram d = a \"One\" -> b \"Two\"; a -> c \"Three\"","diagrama d = a \"Uno\" -> b \"Dos\"; a -> c \"Tres\""))
             d.nodos[ultimo].texto = texto
             continue
         if texto == "->":
             if flecha_ or ultimo < 0:
-                return mal_escrito(p, "diagrama d = origen -> destino")
+                return mal_escrito(p, tr("diagram d = source -> target","diagrama d = origen -> destino"))
             flecha_ = true
             continue
         corta := ends_with(texto, ";")
@@ -342,7 +345,7 @@ priv func diagrama_de(g: *Cuadro, p: *Pieza) -> Diagrama|ErrorDeGuion:
         if corta:
             ultimo = -1
     if flecha_ or d.nodos.len == 0:
-        return mal_escrito(p, "diagrama d = origen -> destino")
+        return mal_escrito(p, tr("diagram d = source -> target","diagrama d = origen -> destino"))
     for vuelta in 0..d.nodos.len: # cada uno despues de todos los que llegan a el
         for u in d.uniones:
             if d.nodos[u.a].capa <= d.nodos[u.de].capa and d.nodos[u.de].capa + 1 < d.nodos.len:
@@ -469,7 +472,7 @@ priv func rotulo_de_eje(g: *Cuadro, paso_: f64, desde: f64, hasta: f64) -> &list
 
 priv func opciones_de(p: *Pieza, nombre: &strview, a: *f64, b: *f64) -> bool: # x -3..3
     for k in 0..p.datos.len - 1:
-        if p.datos[k].texto == nombre and rango_de(p.datos[k + 1].texto, a, b):
+        if canonical("words",p.datos[k].texto) == nombre and rango_de(p.datos[k + 1].texto, a, b):
             return true
     return false
 
@@ -487,7 +490,7 @@ priv func punta(g: *Cuadro, eje: i64, valor: f64, del_final: bool) -> f32: # el 
     lado: f32 = 47.0 * k if del_final else -47.0 * k
     medio := ancho_de(g, numero_en_texto(f32(valor)), 30.0 * k, MONO) / 2.0 + 8.0
     for q in g.piezas:
-        if q.clase == "rango" and q.datos.len > 1 and q.datos[0].texto == g.piezas[eje].nombre:
+        if q.clase == "range" and q.datos.len > 1 and q.datos[0].texto == g.piezas[eje].nombre:
             u: f64
             v: f64
             if rango_de(q.datos[1].texto, ptr(u), ptr(v)):
@@ -514,7 +517,7 @@ priv func dimensiones_foto(g: *Cuadro, p: *Pieza, archivo: &strview) -> (i32, i3
                     return w, h
     datos := read_file(ruta)
     if datos is FsError:
-        return ErrorDeGuion{p.renglon, "no se puede leer la imagen " + ruta}
+        return ErrorDeGuion{p.renglon, tr("Could not read image ","no se puede leer la imagen ") + ruta}
     foto := decode_png(datos) if png else decode_jpg(datos)
     if foto is ImageError:
         return ErrorDeGuion{p.renglon, archivo + ": " + foto.reason}
@@ -525,24 +528,24 @@ priv func dimensiones_foto(g: *Cuadro, p: *Pieza, archivo: &strview) -> (i32, i3
 priv func datos_grilla(g: *Cuadro, datos: &listview[Trozo], n: i64, renglon: i64) -> &list[f64]|ErrorDeGuion:
     valores: &list[f64] = heap([])
     if datos.len == 0:
-        return ErrorDeGuion{renglon, "faltan " + n + " numeros o archivo datos.csv"}
-    if datos[0].texto == "archivo" or ends_with(lower(datos[0].texto), ".csv"):
-        j := 1 if datos[0].texto == "archivo" else 0
+        return ErrorDeGuion{renglon, tr("Missing ","faltan ") + n + tr(" numbers or file data.csv"," numeros o archivo datos.csv")}
+    if canonical("words",datos[0].texto) == "file" or ends_with(lower(datos[0].texto), ".csv"):
+        j := 1 if canonical("words",datos[0].texto) == "file" else 0
         if datos.len != j + 1:
-            return ErrorDeGuion{renglon, "usa archivo datos.csv sin otros argumentos"}
+            return ErrorDeGuion{renglon, tr("Use file data.csv without other arguments","usa archivo datos.csv sin otros argumentos")}
         ruta := g.carpeta + datos[j].texto
         archivo := read_file(ruta)
         if archivo is FsError:
-            return ErrorDeGuion{renglon, "no se puede leer " + ruta}
+            return ErrorDeGuion{renglon, tr("Could not read ","no se puede leer ") + ruta}
         for k, linea in split(view(archivo), "\n"):
             for token in words(replace(replace(linea, ",", " "), ";", " ")):
-                append(valores, parse_float(token) ifnull return ErrorDeGuion{renglon, ruta + ":" + (k + 1) + ": se esperaba un numero, dice " + token})
+                append(valores, parse_float(token) ifnull return ErrorDeGuion{renglon, ruta + ":" + (k + 1) + tr(": expected a number, got ",": se esperaba un numero, dice ") + token})
     else:
         for d in datos:
             if d.texto != "/":
-                append(valores, parse_float(d.texto) ifnull return sobra(renglon, d.texto, "numeros separados por espacios o archivo datos.csv"))
+                append(valores, parse_float(d.texto) ifnull return sobra(renglon, d.texto, tr("space-separated numbers or file data.csv","numeros separados por espacios o archivo datos.csv")))
     if valores.len != n:
-        return ErrorDeGuion{renglon, "la grilla necesita " + n + " valores por filas; hay " + valores.len}
+        return ErrorDeGuion{renglon, tr("Grid requires ","la grilla necesita ") + n + tr(" values in row order; got "," valores por filas; hay ") + valores.len}
     return valores
 
 priv func luz_celda(g: *Cuadro, celda: &listview[i64], v: f64, dura: f64):
@@ -563,14 +566,14 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
             if g.piezas[q].en_pantalla and g.piezas[q].zona == p.zona and g.piezas[q].vez != p.vez:
                 quita(g, q, 0.4)
     p.en_pantalla = true
-    if p.clase == "dibujo":
+    if p.clase == "drawing":
         return crea_dibujo(g,p)
-    if not p.apilada and (p.clase == "texto" or p.clase == "imagen"):
+    if not p.apilada and (p.clase == "text" or p.clase == "image"):
         append(g.laminas, {g.t, p.zona, p.renglon})
     k := p.k
     medio := p.x + p.w / 2.0
     switch p.clase:
-    case "texto":
+    case "text":
         tam := 40.0 * p.tam * k
         prendido := false
         for j, l in p.renglones:
@@ -579,7 +582,7 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
             anima(g, f, ALFA, 1.0, 0.0, 0.2 * f64(j))
             anima(g, f, PARTE, 1.0, tiempo(g, 0.9), 0.2 * f64(j), true)
         return tiempo(g, 0.9) + 0.2 * f64(p.renglones.len - 1)
-    case "lista":
+    case "list":
         tam := 36.0 * p.tam * k
         y := p.y
         nuevas: *&list[i64] = paso(p)
@@ -618,21 +621,21 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
             anima(g, s.0, ALFA, 1.0, 0.0, espera)
             anima(g, s.0, PARTE, 1.0, 0.5, espera, true)
         return dura
-    case "codigo", "error":
+    case "code", "error":
         renglones, columnas := try contenido(g, p)
-        tam := segun(p.clase == "codigo", 34.0, 28.0) * p.tam * k
+        tam := segun(p.clase == "code", 34.0, 28.0) * p.tam * k
         _ = pone(g, Rectangulo, p.x, p.y, p.x + p.w, p.y + p.h, PANEL, 1.6, BORDE, 13.5)
         for j, l in renglones:
             f := escribe(g, l, p.x + 38.0 * k, p.y + 38.0 * k + 0.7 * tam + f32(i32(j)) * 1.5 * tam, tam, TINTA, MONO)
             append(parte(p, "" + (j + 1)), f)
-            if p.clase == "codigo":
+            if p.clase == "code":
                 pinta_codigo(g, f, l, columnas)
             elif starts_with(l, "error:"):
                 for x in e.figuras[f].desde..e.figuras[f].desde + 6:
                     e.letras[x].color = MAL_CLARO
         muestra(g, p.figuras, tiempo(g, 0.4))
         return tiempo(g, 0.4)
-    case "tabla":
+    case "table":
         filas := filas_de(p)
         alto := 60.0 * p.tam * k
         tam := 30.0 * p.tam * k
@@ -654,18 +657,18 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
                 caja := pone(g, Rectangulo, x, y, x + ancho, y + alto, p.color if p.color != 0 else TENUE, 1.6, BORDE if p.color == 0 else p.color)
                 e.figuras[caja].caja.x0 = 0.10
                 append(p.pasos[j], caja)
-                for nombre in ["" + j + "." + filas[0][c], "fila" + j, filas[0][c]]:
+                for nombre in ["" + j + "." + filas[0][c], "row" + j, filas[0][c]]:
                     append(parte(p, nombre), caja)
                     append(parte(p, nombre), texto)
             x += ancho
         return muestra_pasos(g, p, 0.12)
-    case "barras":
+    case "bars":
         unidad := ""
         nombres: &list[&strview] = heap([])
         valores: &list[f64] = heap([])
         for j, d in p.datos:
             v := parse_float(d.texto)
-            if d.texto == "unidad" and not d.citado:
+            if canonical("words",d.texto) == "unit" and not d.citado:
                 unidad = heap(" " + texto_dato(p, j + 1))
                 break
             if v is f64 and not d.citado:
@@ -673,7 +676,7 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
             else:
                 append(nombres, d.texto)
         if nombres.len != valores.len:
-            return ErrorDeGuion{p.renglon, "en las barras va un nombre y un numero, de a pares"}
+            return ErrorDeGuion{p.renglon, tr("Bars require pairs of names and numbers","en las barras va un nombre y un numero, de a pares")}
         tam := 30.0 * p.tam * k
         izquierda: f32 = 0.0
         mayor := 1e-9
@@ -718,7 +721,7 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
         if p.carrera:
             return tiempo(g, 5.0) + 0.3
         return tiempo(g, 0.9) + (0.0 if p.de_a_uno else 0.15 * f64(nombres.len - 1))
-    case "diagrama":
+    case "diagram":
         d := try diagrama_de(g, p)
         for n in d.nodos:
             n.x = p.x + n.x * k
@@ -752,7 +755,7 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
                 append(s, f)
                 append(parte(p, n.id), f)
         return muestra_pasos(g, p, 0.22)
-    case "tira":
+    case "strip":
         cada, n := medida_de_tira(g, p)
         cada *= k
         tam := 28.0 * p.tam * k
@@ -776,16 +779,16 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
                     anima(g, f, ALFA, 1.0, 0.3, 0.4 * f64(c) / f64(n))
                 x += cada
         return tiempo(g, 0.7)
-    case "cadena":
+    case "chain":
         n := p.datos.len
         cada := min(p.w / f32(i32(n)), 200.0 * k)
         r := min(cada * 0.27, 40.0 * k)
         y := p.y + p.h - r - 4.0
         x0 := medio - cada * f32(i32(n - 1)) / 2.0
         for j in 0..n: # las flechas, abajo de los nodos
-            padre := parse_int(p.datos[j].texto) ifnull return mal_escrito(p, "cadena c = 0 0 1 2 3, el padre de cada nodo")
+            padre := parse_int(p.datos[j].texto) ifnull return mal_escrito(p, tr("chain c = 0 0 1 2 3, the parent of each node","cadena c = 0 0 1 2 3, el padre de cada nodo"))
             if padre < 0 or padre >= n:
-                return ErrorDeGuion{p.renglon, "el padre " + padre + " no existe: hay nodos de 0 a " + (n - 1)}
+                return ErrorDeGuion{p.renglon, tr("Invalid parent ","el padre ") + padre + tr("; nodes range from 0 to "," no existe: hay nodos de 0 a ") + (n - 1)}
             f := pone(g, Arco, x0 + cada * f32(i32(j)), y - r - 4.0, x0 + cada * f32(i32(padre)), y - r - 4.0, TENUE, 4.0)
             append(p.simbolos, {f, padre})
             if padre != j:
@@ -801,21 +804,21 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
                 append(parte(p, "" + j), f)
                 anima(g, f, ALFA, 1.0, 0.3, 0.05 * f64(j))
         return tiempo(g, 0.9 + 0.06 * f64(n))
-    case "grilla": # grilla g = 24 8 "celdas" "pasos"
-        columnas := parse_int(texto_dato(p, 0)) ifnull return mal_escrito(p, "grilla g = 24 8 \"celdas\" \"pasos\"")
-        filas := parse_int(texto_dato(p, 1)) ifnull return mal_escrito(p, "grilla g = 24 8 \"celdas\" \"pasos\"")
+    case "grid": # grilla g = 24 8 "celdas" "steps"
+        columnas := parse_int(texto_dato(p, 0)) ifnull return mal_escrito(p, tr("grid g = 24 8 \"cells\" \"steps\"","grilla g = 24 8 \"celdas\" \"pasos\""))
+        filas := parse_int(texto_dato(p, 1)) ifnull return mal_escrito(p, tr("grid g = 24 8 \"cells\" \"steps\"","grilla g = 24 8 \"celdas\" \"pasos\""))
         if columnas < 1 or filas < 1 or columnas > 500 or filas > 500:
-            return mal_escrito(p, "grilla g = columnas filas (de 1 a 500)")
+            return mal_escrito(p, tr("grid g = columns rows (1 to 500)","grilla g = columnas filas (de 1 a 500)"))
         j := 2
         while j < min(4, p.datos.len) and p.datos[j].citado:
             j += 1
-        modo := texto_dato(p, j)
-        numeros := modo == "valores"
+        modo := canonical("words",texto_dato(p, j))
+        numeros := modo == "values"
         datos: &list[f64] = heap([])
         if j < p.datos.len:
-            if modo != "brillo" and modo != "archivo" and not numeros:
-                return sobra(p.renglon, modo, "valores brillo archivo")
-            datos = try datos_grilla(g, p.datos[j + (0 if modo == "archivo" else 1):], columnas * filas, p.renglon)
+            if modo != "brightness" and modo != "file" and not numeros:
+                return sobra(p.renglon, modo, tr("values brightness file","valores brillo archivo"))
+            datos = try datos_grilla(g, p.datos[j + (0 if modo == "file" else 1):], columnas * filas, p.renglon)
         izq: f32 = 170.0 if j > 3 else 0.0
         techo: f32 = 50.0 if j > 2 else 0.0
         cada := min(min((p.w - izq * 2.0) / f32(i32(columnas)), (p.h - techo) / f32(i32(filas))), 210.0 * p.tam)
@@ -846,11 +849,11 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
                 append(p.partes, Parte{heap("" + (f + 1) + "." + (c + 1)), celda})
                 anima(g, caja, ALFA, 1.0, 0.3, 0.3 * f64(f) / f64(filas))
         return tiempo(g, 0.6)
-    case "red":
+    case "network":
         capas: &list[i64] = heap([])
         mayor := 1
         for d in p.datos:
-            append(capas, parse_int(d.texto) ifnull return mal_escrito(p, "red nombre = 3 4 2"))
+            append(capas, parse_int(d.texto) ifnull return mal_escrito(p, tr("network name = 3 4 2","red nombre = 3 4 2")))
             mayor = max(mayor, capas[capas.len - 1])
         r := min(min(48.0 * p.tam, p.h / (f32(i32(mayor)) * 2.7)), p.w / (f32(i32(capas.len)) * 3.0))
         dx := min((p.w - 2.0 * r) / f32(i32(max(capas.len - 1, 1))), 420.0 * p.tam)
@@ -863,18 +866,18 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
                     ya := p.y + p.h / 2.0 + (f32(i32(a)) - f32(i32(capas[j] - 1)) / 2.0) * dy
                     yb := p.y + p.h / 2.0 + (f32(i32(b)) - f32(i32(capas[j + 1] - 1)) / 2.0) * dy
                     f := pone(g, Linea, x0 + dx * f32(i32(j)), ya, x0 + dx * f32(i32(j + 1)), yb, TENUE, 2.0)
-                    append(parte(p, "entre" + (j + 1)), f)
+                    append(parte(p, "between" + (j + 1)), f)
                     empieza_en(g, f, PARTE, 0.0)
                     anima(g, f, ALFA, 0.45, 0.0, 0.3 + 0.2 * f64(j))
                     anima(g, f, PARTE, 1.0, 0.6, 0.3 + 0.2 * f64(j))
         for j in 0..capas.len:
             for a in 0..capas[j]:
                 f := pone(g, Circulo, x0 + dx * f32(i32(j)), p.y + p.h / 2.0 + (f32(i32(a)) - f32(i32(capas[j] - 1)) / 2.0) * dy, 0.0, r, mezcla_de(FONDO, color, 0.3), 3.0, color)
-                append(parte(p, "capa" + (j + 1)), f)
+                append(parte(p, "layer" + (j + 1)), f)
                 append(parte(p, "" + (j + 1) + "." + (a + 1)), f)
                 anima(g, f, ALFA, 1.0, 0.4, 0.2 * f64(j) + 0.03 * f64(a))
         return 0.9 + 0.2 * f64(capas.len - 1)
-    case "grafico":
+    case "chart":
         a: f64 = -5.0
         b: f64 = 5.0
         c: f64 = -3.0
@@ -882,7 +885,7 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
         _ = opciones_de(p, "x", ptr(a), ptr(b))
         _ = opciones_de(p, "y", ptr(c), ptr(d))
         if b <= a or d <= c:
-            return mal_escrito(p, "grafico g = x -3..3 y -1..9")
+            return mal_escrito(p, tr("chart g = x -3..3 y -1..9","grafico g = x -3..3 y -1..9"))
         q := Plano{p.x + 50.0, p.y + 16.0, p.x + p.w - 30.0, p.y + p.h - 40.0, a, b, c, d, 0.0, 0.0}
         append(e.planos, q)
         p.plano = e.planos.len - 1
@@ -903,7 +906,7 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
         otro := pone(g, Linea, xe, q.y1, xe, q.y0, TENUE, 3.2)
         muestra(g, ptr([p.base, otro]), tiempo(g, 0.8))
         return tiempo(g, 0.8)
-    case "espacio":
+    case "space":
         q := Plano{p.x, p.y, p.x + p.w, p.y + p.h, -3.0, 3.0, -3.0, 3.0, 0.0, 4.0}
         _ = opciones_de(p, "x", ptr(q.a), ptr(q.b))
         _ = opciones_de(p, "y", ptr(q.c), ptr(q.d))
@@ -915,7 +918,7 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
         e.figuras[p.base].clase = 1 if p.alterna else 0
         anima(g, p.base, ALFA, 1.0, tiempo(g, 0.6))
         return tiempo(g, 0.6)
-    case "imagen":
+    case "image":
         archivo := texto_dato(p, 0)
         ancho, alto := try dimensiones_foto(g, p, archivo)
         f := min(p.w / f32(ancho), p.h / f32(alto))
@@ -925,9 +928,9 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
         e.figuras[p.base].clase = e.fotos.len - 1
         anima(g, p.base, ALFA, 1.0, tiempo(g, 0.6))
         return tiempo(g, 0.6)
-    case "valor": # valor v = "pendiente: " pendiente p decimales 2
+    case "value": # valor v = "pendiente: " pendiente p decimales 2
         j := 1 if p.datos.len > 0 and p.datos[0].citado else 0
-        que := texto_dato(p, j)
+        que := canonical("words",texto_dato(p, j))
         tam := 44.0 * p.tam * k
         p.base = pone(g, Valor, p.x, p.y + 0.95 * tam, 0.0, f32(SANS), p.color if p.color != 0 else TINTA)
         e.figuras[p.base].radio = tam
@@ -935,22 +938,22 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
         e.figuras[p.base].nota = p.datos[0].texto if j == 1 else ""
         e.figuras[p.base].caja = Medida{0.0, -0.7 * tam, p.w, 0.0}
         for m in j..p.datos.len - 1:
-            if p.datos[m].texto == "decimales":
+            if canonical("words",p.datos[m].texto) == "decimals":
                 e.figuras[p.base].raya = f32(parse_float(p.datos[m + 1].texto) ifnull 2.0)
-        clase := 1 if que == "pendiente" else 2 if que == "x" else 3 if que == "y" else 4 if que == "area" else 5 if que == "z" else 0
+        clase := 1 if que == "slope" else 2 if que == "x" else 3 if que == "y" else 4 if que == "area" else 5 if que == "z" else 0
         if clase == 0:
-            empieza_en(g, p.base, X1, f32(parse_float(texto_dato(p, j + 1 if que == "numero" else j)) ifnull return mal_escrito(p, "valor v = \"pendiente: \" pendiente p, o x, y, area, z, o numero 12")))
+            empieza_en(g, p.base, X1, f32(parse_float(texto_dato(p, j + 1 if que == "number" else j)) ifnull return mal_escrito(p, tr("value v = \"slope: \" slope p, or x, y, area, z, or number 12","valor v = \"pendiente: \" pendiente p, o x, y, area, z, o numero 12"))))
         else:
             otra := try busca(g, texto_dato(p, j + 1), p.renglon)
             e.figuras[p.base].ref[0] = g.piezas[otra].base
         e.figuras[p.base].clase = clase
         anima(g, p.base, ALFA, 1.0, tiempo(g, 0.4))
         return tiempo(g, 0.4)
-    case "eje": # eje vida = 0..100 cada 20
+    case "axis": # eje vida = 0..100 cada 20
         if not rango_de(texto_dato(p, 0), ptr(p.a), ptr(p.b)):
-            return mal_escrito(p, "eje nombre = 0..100 cada 20")
+            return mal_escrito(p, tr("axis name = 0..100 every 20","eje nombre = 0..100 cada 20"))
         if p.b <= p.a:
-            return mal_escrito(p, "eje nombre = 0..100 con extremos crecientes")
+            return mal_escrito(p, tr("axis name = 0..100 with increasing endpoints","eje nombre = 0..100 con extremos crecientes"))
         cada := parse_float(texto_dato(p, 2)) ifnull paso_lindo((p.b - p.a) / 6.0)
         y := y_del_eje(g, i)
         p.base = pone(g, Linea, p.x, y, p.x + p.w, y, TENUE, 3.4)
@@ -961,15 +964,15 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
             anima(g, pone(g, Linea, x, y - 12.0 * k, x, y + 12.0 * k, TENUE, 3.4), ALFA, 1.0, 0.4, espera)
             anima(g, escribe(g, numero_en_texto(f32(v)), x, y + 58.0 * k, 26.0 * k, TENUE, MONO, 0.5), ALFA, 1.0, 0.4, espera)
         return tiempo(g, 0.9)
-    case "franja", "rango": # franja f = vida 0..100 color      rango r = vida 0..100 "texto"
+    case "band", "range": # franja f = vida 0..100 color      rango r = vida 0..100 "text"
         p.adentro = try busca(g, texto_dato(p, 0), p.renglon)
-        if g.piezas[p.adentro].clase != "eje" or not rango_de(texto_dato(p, 1), ptr(p.a), ptr(p.b)):
-            return mal_escrito(p, p.clase + " nombre = eje 0..100")
+        if g.piezas[p.adentro].clase != "axis" or not rango_de(texto_dato(p, 1), ptr(p.a), ptr(p.b)):
+            return mal_escrito(p, local_word("pieces",p.clase) + tr(" name = axis 0..100"," nombre = eje 0..100"))
         z := g.piezas[p.adentro].k
         y := y_del_eje(g, p.adentro)
         x0 := x_en(g, p.adentro, p.a)
         x1 := x_en(g, p.adentro, p.b)
-        if p.clase == "rango":
+        if p.clase == "range":
             color := p.color if p.color != 0 else CACHE
             for x in [x0, x1]:
                 _ = pone(g, Linea, x, y + 13.0 * z, x, y - 196.0 * z, color, 4.0, raya = 6.75)
@@ -982,7 +985,7 @@ func crea(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # devuelve cuanto tarda en ap
             return 0.7
         pegada := false # comparte un extremo con otra: marca un pedazo de ella
         for j, otra in g.piezas:
-            if j != i and otra.clase == "franja" and otra.en_pantalla and otra.adentro == p.adentro and (otra.a == p.a or otra.b == p.b):
+            if j != i and otra.clase == "band" and otra.en_pantalla and otra.adentro == p.adentro and (otra.a == p.a or otra.b == p.b):
                 pegada = true
         p.base = pone(g, Rectangulo, x0, y - 114.0 * z, x1 if pegada else x0, y - 30.0 * z, p.color if p.color != 0 else DATO)
         if pegada:
@@ -1030,7 +1033,7 @@ priv func numero_dato(p: *Pieza, k: i64, si_no: f64) -> f64:
 
 priv func opcion_de(p: *Pieza, nombre: &strview, si_no: f64) -> f64: # pasos 30
     for k in 0..p.datos.len - 1:
-        if p.datos[k].texto == nombre and not p.datos[k].citado:
+        if canonical("words",p.datos[k].texto) == nombre and not p.datos[k].citado:
             return parse_float(p.datos[k + 1].texto) ifnull si_no
     return si_no
 
@@ -1042,19 +1045,19 @@ priv func crea_adentro(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # lo que vive en
     p.plano = madre.plano
     color := p.color if p.color != 0 else DATO
     if p.plano < 0:
-        return ErrorDeGuion{p.renglon, "'" + p.clase + "' va en un grafico o en un espacio, y '" + madre.nombre + "' es " + madre.clase}
+        return ErrorDeGuion{p.renglon, "'" + local_word("pieces",p.clase) + tr("' requires a chart or space, and '","' va en un grafico o en un espacio, y '") + madre.nombre + tr("' is ","' es ") + local_word("pieces",madre.clase)}
     q := e.planos[p.plano]
-    en_grafico := contains(" curva punto puntos tangente secante area ", " " + p.clase + " ")
+    en_grafico := contains(" curve point points tangent secant area ", " " + p.clase + " ")
     raiz := p.adentro # el grafico o el espacio de arriba de todo
     while g.piezas[raiz].adentro >= 0:
         raiz = g.piezas[raiz].adentro
-    if (g.piezas[raiz].clase == "grafico") != en_grafico:
-        return ErrorDeGuion{p.renglon, "'" + p.clase + "' va en un " + ("grafico" if en_grafico else "espacio")}
+    if (g.piezas[raiz].clase == "chart") != en_grafico:
+        return ErrorDeGuion{p.renglon, "'" + local_word("pieces",p.clase) + tr("' requires a ","' va en un ") + ("chart" if en_grafico else "space")}
     dura := tiempo(g, 1.0)
     switch p.clase:
-    case "curva": # curva f = g "x^2" ["rotulo"]
+    case "curve": # curva f = g "x^2" ["rotulo"]
         if p.datos.len < 2:
-            return mal_escrito(p, "curva f = grafico \"x^2\"")
+            return mal_escrito(p, tr("curve f = chart \"x^2\"","curva f = grafico \"x^2\""))
         c := try cuenta_de(g, p.datos[1].texto, p.renglon)
         p.base = pone(g, Funcion, f32(q.a), 0.0, f32(q.b), 0.0, color, 6.0)
         if p.datos.len > 2 and rango_de(p.datos[2].texto, ptr(p.a), ptr(p.b)):
@@ -1072,35 +1075,35 @@ priv func crea_adentro(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # lo que vive en
             f := escribe(g, p.datos[p.datos.len - 1].texto, en_x(q, x) - 16.0, en_y(q, v) - 18.0, 32.0, color, SANS, 1.0)
             anima(g, f, ALFA, 1.0, 0.4, dura * 0.8)
         muestra(g, ptr([p.base]), dura)
-    case "punto": # punto p = f 1
+    case "point": # punto p = f 1
         p.base = pone(g, PuntoEn, f32(numero_dato(p, 1, 0.0)), 0.0, 0.0, 11.0, p.color if p.color != 0 else TINTA)
         e.figuras[p.base].ref[0] = madre.base
         anima(g, p.base, ALFA, 1.0, 0.3)
         dura = 0.3
-    case "puntos": # puntos d = g 1 1.2 / 2 1.9 / 3 3.2
+    case "points": # puntos d = g 1 1.2 / 2 1.9 / 3 3.2
         numeros: &list[f64] = heap([])
         for d in p.datos[1:]:
             v := parse_float(d.texto)
             if v is f64:
                 append(numeros, v)
         if numeros.len < 2 or numeros.len % 2 != 0:
-            return mal_escrito(p, "puntos d = grafico 1 1.2 / 2 1.9 / 3 3.2")
+            return mal_escrito(p, tr("points d = chart 1 1.2 / 2 1.9 / 3 3.2","puntos d = grafico 1 1.2 / 2 1.9 / 3 3.2"))
         for j in 0..numeros.len / 2:
             f := pone(g, Circulo, en_x(q, numeros[2 * j]), en_y(q, numeros[2 * j + 1]), 0.0, 9.0, p.color if p.color != 0 else TINTA)
             append(parte(p, "" + (j + 1)), f)
             anima(g, f, ALFA, 1.0, 0.25, 0.06 * f64(j))
             p.base = f
         dura = 0.25 + 0.06 * f64(numeros.len / 2 - 1)
-    case "tangente", "secante": # tangente t = p      secante s = p q
-        p.base = pone(g, Tangente if p.clase == "tangente" else Secante, 0.0, 0.0, 260.0, 0.0, p.color if p.color != 0 else CACHE, 5.0)
+    case "tangent", "secant": # tangente t = p      secante s = p q
+        p.base = pone(g, Tangente if p.clase == "tangent" else Secante, 0.0, 0.0, 260.0, 0.0, p.color if p.color != 0 else CACHE, 5.0)
         e.figuras[p.base].ref[0] = madre.base
-        if p.clase == "secante":
+        if p.clase == "secant":
             e.figuras[p.base].ref[1] = g.piezas[try busca(g, texto_dato(p, 1), p.renglon)].base
         muestra(g, ptr([p.base]), dura)
     case "area": # area a = f 0..2 [partes 8]
         if not rango_de(texto_dato(p, 1), ptr(p.a), ptr(p.b)):
-            return mal_escrito(p, "area a = curva 0..2, o con rectangulos: partes 8")
-        p.base = pone(g, Area, f32(p.a), f32(opcion_de(p, "partes", 0.0)), f32(p.a), 0.0, p.color if p.color != 0 else MEMORIA)
+            return mal_escrito(p, tr("area a = curve 0..2, or use rectangles: parts 8","area a = curva 0..2, o con rectangulos: partes 8"))
+        p.base = pone(g, Area, f32(p.a), f32(opcion_de(p, "parts", 0.0)), f32(p.a), 0.0, p.color if p.color != 0 else MEMORIA)
         e.figuras[p.base].ref[0] = madre.base
         if e.figuras[p.base].fin[Y0] > 0.5: # los rectangulos aparecen de a poco, sin cambiar de tamaño
             empieza_en(g, p.base, X1, f32(p.b))
@@ -1114,18 +1117,18 @@ priv func crea_adentro(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # lo que vive en
         c.ref[0] = g.piezas[raiz].base
         c.plano = p.plano
         switch p.clase:
-        case "superficie": # superficie s = e "x^2 + y^2"
+        case "surface": # superficie s = e "x^2 + y^2"
             c.clase = SUPERFICIE
             c.color = p.color
             c.cuentas[0] = try cuenta_de(g, texto_dato(p, 1), p.renglon)
             empieza_en(g, p.base, PARTE, 0.0)
-            anima(g, p.base, ALFA, f32(opcion_de(p, "alfa", 1.0)), 0.3)
+            anima(g, p.base, ALFA, f32(opcion_de(p, "alpha", 1.0)), 0.3)
             dura = tiempo(g, 1.4)
             anima(g, p.base, PARTE, 1.0, dura)
-        case "curva3": # curva3 c = e "cos(t)" "sin(t)" "t/4" 0..12
+        case "curve3": # curva3 c = e "cos(t)" "sin(t)" "t/4" 0..12
             c.clase = CURVA
             if p.datos.len < 5 or not rango_de(p.datos[4].texto, ptr(p.a), ptr(p.b)):
-                return mal_escrito(p, "curva3 c = espacio \"cos(t)\" \"sin(t)\" \"t/4\" 0..12")
+                return mal_escrito(p, tr("curve3 c = space \"cos(t)\" \"sin(t)\" \"t/4\" 0..12","curva3 c = espacio \"cos(t)\" \"sin(t)\" \"t/4\" 0..12"))
             c.caja = Medida{f32(p.a), f32(p.b), 0.0, 0.0}
             for j in 0..3:
                 e.figuras[p.base].cuentas[j] = try cuenta_de(g, p.datos[j + 1].texto, p.renglon)
@@ -1133,42 +1136,42 @@ priv func crea_adentro(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # lo que vive en
             anima(g, p.base, ALFA, 1.0, 0.0)
             dura = tiempo(g, 2.0)
             anima(g, p.base, PARTE, 1.0, dura, 0.0, true)
-        case "camino": # camino c = superficie 2 2 pasos 30 ritmo 0.1
-            if madre.clase != "superficie":
-                return mal_escrito(p, "camino c = superficie 2 2 pasos 30 ritmo 0.1")
+        case "trail": # camino c = superficie 2 2 pasos 30 ritmo 0.1
+            if madre.clase != "surface":
+                return mal_escrito(p, tr("trail c = surface 2 2 steps 30 pace 0.1","camino c = superficie 2 2 pasos 30 ritmo 0.1"))
             c.clase = CAMINO
             c.ref[1] = madre.base
-            c.caja = Medida{f32(numero_dato(p, 1, 0.0)), f32(numero_dato(p, 2, 0.0)), f32(opcion_de(p, "pasos", 30.0)), f32(opcion_de(p, "ritmo", 0.1))}
+            c.caja = Medida{f32(numero_dato(p, 1, 0.0)), f32(numero_dato(p, 2, 0.0)), f32(opcion_de(p, "steps", 30.0)), f32(opcion_de(p, "pace", 0.1))}
             empieza_en(g, p.base, PARTE, 0.0)
             anima(g, p.base, ALFA, 1.0, 0.0)
             dura = tiempo(g, 2.5)
             anima(g, p.base, PARTE, 1.0, dura)
             for j in 0..i: # si hay una bola sobre esa superficie en el mismo lugar, baja con el
                 otra := ptr(g.piezas[j])
-                if otra.clase == "bola" and otra.en_pantalla and otra.adentro == p.adentro:
+                if otra.clase == "ball" and otra.en_pantalla and otra.adentro == p.adentro:
                     s := e.figuras[otra.base].fin
                     if abs(s[X0] - c.caja.x0) < 0.01 and abs(s[Y0] - c.caja.y0) < 0.01:
                         e.figuras[otra.base].ref[2] = p.base
                         empieza_en(g, otra.base, PARTE, 0.0)
                         anima(g, otra.base, PARTE, 1.0, dura)
-        case "bola":
+        case "ball":
             c.clase = BOLA
             c.color = p.color if p.color != 0 else TINTA
             c.inicio[X0] = f32(numero_dato(p, 1, 0.0))
             c.inicio[Y0] = f32(numero_dato(p, 2, 0.0))
             c.inicio[X1] = f32(numero_dato(p, 3, 0.0))
-            c.inicio[Y1] = f32(opcion_de(p, "tam", 0.075))
+            c.inicio[Y1] = f32(opcion_de(p, "size", 0.075))
             c.fin = c.inicio
-            if madre.clase == "superficie":
+            if madre.clase == "surface":
                 c.ref[1] = madre.base
-            elif madre.clase == "camino":
+            elif madre.clase == "trail":
                 c.ref[2] = madre.base
             dura = tiempo(g, 0.4)
             anima(g, p.base, ALFA, 1.0, dura)
         case "vector": # vector v = e 1 1 2 [desde 0 0 0]
             c.clase = VECTOR
             for j in 0..p.datos.len:
-                if p.datos[j].texto == "desde":
+                if canonical("words",p.datos[j].texto) == "from":
                     c.caja = Medida{f32(numero_dato(p, j + 1, 0.0)), f32(numero_dato(p, j + 2, 0.0)), f32(numero_dato(p, j + 3, 0.0)), 0.0}
             c.inicio[X0] = f32(numero_dato(p, 1, 0.0))
             c.inicio[Y0] = f32(numero_dato(p, 2, 0.0))
@@ -1179,14 +1182,14 @@ priv func crea_adentro(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # lo que vive en
             dura = tiempo(g, 0.8)
             anima(g, p.base, PARTE, 1.0, dura)
         case: # cubo c = e 0 0 1 tam 1
-            c.clase = CUBO if p.clase == "cubo" else TORO if p.clase == "toro" else CONO if p.clase == "cono" else BOLA
+            c.clase = CUBO if p.clase == "cube" else TORO if p.clase == "torus" else CONO if p.clase == "cone" else BOLA
             c.inicio[X0] = f32(numero_dato(p, 1, 0.0))
             c.inicio[Y0] = f32(numero_dato(p, 2, 0.0))
             c.inicio[X1] = f32(numero_dato(p, 3, 0.0))
-            c.inicio[Y1] = f32(opcion_de(p, "tam", 1.0)) * (f32(2.0 / max(q.b - q.a, q.d - q.c)) if c.clase == BOLA else 1.0)
+            c.inicio[Y1] = f32(opcion_de(p, "size", 1.0)) * (f32(2.0 / max(q.b - q.a, q.d - q.c)) if c.clase == BOLA else 1.0)
             c.inicio[ESCALA] = 0.01
             c.fin = c.inicio
-            anima(g, p.base, ALFA, f32(opcion_de(p, "alfa", 1.0)), 0.2)
+            anima(g, p.base, ALFA, f32(opcion_de(p, "alpha", 1.0)), 0.2)
             dura = tiempo(g, 0.8)
             anima(g, p.base, ESCALA, 1.0, dura)
     e.figuras[p.base].plano = p.plano
@@ -1195,67 +1198,67 @@ priv func crea_adentro(g: *Cuadro, i: i64) -> f64|ErrorDeGuion: # lo que vive en
 # --- pedir cosas ---
 
 priv func valida_verbo(g: *Cuadro, t: &listview[Trozo], r: i64) -> ErrorDeGuion?:
-    v := t[0].texto
+    v := canonical("verbs",t[0].texto)
     n := t.len
     limite := n
-    uso: &strview = v + " nombre"
+    uso: &strview = local_word("verbs",v) + tr(" name"," nombre")
     switch v:
-    case "aleja":
+    case "unzoom":
         limite = 1
-        uso = "aleja durante segundos"
-    case "acerca", "salta":
+        uso = tr("unzoom for seconds","aleja durante segundos")
+    case "zoom", "jump":
         limite = 2
-    case "espera":
+    case "wait":
         limite = 2
-        uso = "espera segundos"
+        uso = tr("wait seconds","espera segundos")
         if n > 1 and (parse_float(t[1].texto) ifnull -1.0) < 0.0:
             return sobra(r, t[1].texto, uso)
-    case "foco", "gira":
+    case "focus", "rotate":
         limite = 3
-        uso = v + " nombre numero"
-    case "mira":
+        uso = local_word("verbs",v) + tr(" name number"," nombre numero")
+    case "look":
         limite = 5
-        uso = "mira espacio giro altura [zoom]"
+        uso = tr("look space turn height [zoom]","mira espacio giro altura [zoom]")
         for j in 2..n:
             if parse_float(t[j].texto) is null:
                 return sobra(r, t[j].texto, uso)
-    case "camina":
-        limite = 4 if n >= 4 and t[3].texto == "acortando" else 3
-        uso = "camina cadena nodo acortando"
-    case "pulso":
+    case "walk":
+        limite = 4 if n >= 4 and canonical("words",t[3].texto) == "shortening" else 3
+        uso = tr("walk chain node shortening","camina cadena nodo acortando")
+    case "pulse":
         if n >= 2:
             p := ptr(g.piezas[try busca(g, t[1].texto, r)])
-            if p.clase == "red":
+            if p.clase == "network":
                 limite = 2
-                uso = "pulso red"
-            elif p.clase != "diagrama" or n < 4:
-                return ErrorDeGuion{r, "usa pulso red o pulso diagrama origen destino"}
-    case "vuela", "subraya", "suma":
-        limite = 3 if v == "vuela" else 2
-        if v == "suma":
+                uso = tr("pulse network","pulso red")
+            elif p.clase != "diagram" or n < 4:
+                return ErrorDeGuion{r, tr("Use pulse network or pulse diagram source target","usa pulso red o pulso diagrama origen destino")}
+    case "fly", "underline", "sum":
+        limite = 3 if v == "fly" else 2
+        if v == "sum":
             limite = n
             for j, d in t:
-                if d.texto == "en":
+                if canonical("words",d.texto) == "into":
                     limite = j + 3
                     break
-        uso = "color: dato naranja cache verde mal rosa memoria azul hilo violeta tinta tenue #rrggbb"
+        uso = tr("color: data orange cache green bad pink memory blue thread violet ink dim #rrggbb","color: dato naranja cache verde mal rosa memoria azul hilo violeta tinta tenue #rrggbb")
         if n > limite and color_llamado(t[limite].texto) is u32:
             limite += 1
-    case "recorre":
+    case "sweep":
         if n < 3:
-            return ErrorDeGuion{r, "usa recorre tira 1..3 o recorre grilla filas"}
-        grilla := g.piezas[try busca(g, t[1].texto, r)].clase == "grilla"
-        j := 4 if grilla and t[2].texto == "bloques" else 3
+            return ErrorDeGuion{r, tr("Use sweep strip 1..3 or sweep grid rows","usa recorre tira 1..3 o recorre grilla filas")}
+        grilla := g.piezas[try busca(g, t[1].texto, r)].clase == "grid"
+        j := 4 if grilla and canonical("words",t[2].texto) == "blocks" else 3
         color := false
         grupos := false
         while j < n:
             if not color and color_llamado(t[j].texto) is u32:
                 color = true
-            elif not grilla and not grupos and t[j].texto == "de" and j + 1 < n and (parse_int(t[j + 1].texto) ifnull 0) > 0:
+            elif not grilla and not grupos and canonical("words",t[j].texto) == "of" and j + 1 < n and (parse_int(t[j + 1].texto) ifnull 0) > 0:
                 grupos = true
                 j += 1
             else:
-                return sobra(r, t[j].texto, "filas o bloques 6 y color" if grilla else "un color y de 8")
+                return sobra(r, t[j].texto, tr("rows or blocks 6 and color","filas o bloques 6 y color") if grilla else tr("a color and of 8","un color y de 8"))
             j += 1
     case:
         pass
@@ -1264,19 +1267,19 @@ priv func valida_verbo(g: *Cuadro, t: &listview[Trozo], r: i64) -> ErrorDeGuion?
     return null
 
 func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
-    verbo := t[0].texto
+    verbo := canonical("verbs",canonical("pieces",t[0].texto))
     if t.len > 1 and t[1].texto == "->" and not t[1].citado:
         return cambia_a(g, t, renglon)
     if crea_algo(verbo):
         k := g.proxima
         g.proxima += 1
         if k >= g.piezas.len:
-            return ErrorDeGuion{renglon, "'" + verbo + "' quedo sin lugar en la pagina; ponelo en su propio renglon"}
+            return ErrorDeGuion{renglon, "'" + verbo + tr("' has no space on the page; put it on a separate line","' quedo sin lugar en la pagina; ponelo en su propio renglon")}
         return crea(g, k)
     try valida_verbo(g, t, renglon)
     g.actual = -1
-    if t.len > 2 and contains(" saca sigue señala marca pinta atenua aviva borra ", " " + verbo + " "): # pinta a b.2 c mal: a todos
-        color := verbo == "pinta" or verbo == "marca" and color_llamado(t[t.len - 1].texto) is u32
+    if t.len > 2 and contains(" remove next follow flash mark paint fade brighten clean ", " " + verbo + " "): # pinta a b.2 c mal: a todos
+        color := verbo == "paint" or verbo == "mark" and color_llamado(t[t.len - 1].texto) is u32
         hasta := t.len - (1 if color else 0)
         if hasta > 2:
             dura := 0.0
@@ -1287,29 +1290,29 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
                 dura = max(dura, try hace(g, uno, renglon))
             return dura
     quien := t[1].texto if t.len > 1 else ""
-    if find(quien,".") is i64 and contains(words("señala marca acerca sigue atenua aviva"),verbo):
+    if find(quien,".") is i64 and contains(words("flash mark zoom next follow fade brighten"),verbo):
         k := try busca(g,quien,renglon)
-        if g.piezas[k].clase == "dibujo":
+        if g.piezas[k].clase == "drawing" and t[0].texto != "next":
             return accion_grupo(g,k,t)
     switch verbo:
-    case "espera":
+    case "wait":
         return tiempo(g, parse_float(quien) ifnull 1.0)
-    case "saca":
+    case "remove":
         if find(quien, ".") is i64:
             for f in try figuras_de(g, quien, renglon):
                 anima(g, f, ALFA, 0.0, tiempo(g, 0.3))
         else:
             quita(g, try busca(g, quien, renglon), tiempo(g, 0.3))
         return tiempo(g, 0.3)
-    case "sigue": # el proximo paso de una lista, una tabla, un diagrama o unas barras
+    case "next": # el proximo paso de una lista, una tabla, un diagrama o unas barras
         k := try busca(g, quien, renglon)
         p := ptr(g.piezas[k])
         if find(quien, ".") is i64:
-            return sobra(renglon, quien, "sigue " + p.nombre)
+            return sobra(renglon, quien, tr("next ","sigue ") + p.nombre)
         if p.mostrados >= p.pasos.len:
-            return ErrorDeGuion{renglon, "'" + quien + "' ya mostro todo: tiene " + p.pasos.len + " partes"}
+            return ErrorDeGuion{renglon, "'" + quien + tr("' has already shown all ","' ya mostro todo: tiene ") + p.pasos.len + tr(" parts"," partes")}
         g.actual = k
-        if p.clase == "barras":
+        if p.clase == "bars":
             valor := 0.0
             n := 0
             for d in p.datos:
@@ -1324,7 +1327,7 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
         muestra(g, p.pasos[p.mostrados], tiempo(g, 0.5))
         p.mostrados += 1
         return tiempo(g, 0.5)
-    case "señala":
+    case "flash":
         figuras := try figuras_de(g, quien, renglon)
         k := try busca(g, quien, renglon)
         g.actual = k
@@ -1338,18 +1341,18 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
         anima(g, marco, ALFA, 1.0, 0.25)
         anima(g, marco, ALFA, 0.0, 0.35, tiempo(g, 1.0) - 0.35)
         return tiempo(g, 1.0)
-    case "marca": # lo mismo, pero queda
+    case "mark": # lo mismo, pero queda
         figuras := try figuras_de(g, quien, renglon)
         k := try busca(g, quien, renglon)
         g.actual = k
-        if g.piezas[k].clase == "rango":
+        if g.piezas[k].clase == "range":
             for f in figuras:
                 if g.escena.figuras[f].forma is Linea:
                     anima(g, f, ANCHO, g.escena.figuras[f].fin[ANCHO] * 1.7, 0.5)
             return 0.5
-        color := color_llamado(t[2].texto if t.len > 2 else "dato") ifnull DATO
+        color := color_llamado(t[2].texto if t.len > 2 else "data") ifnull DATO
         m := caja_de_figuras(g, figuras)
-        if g.piezas[k].punta_a >= 0 and g.piezas[k].clase != "franja": # la marca se muda
+        if g.piezas[k].punta_a >= 0 and g.piezas[k].clase != "band": # la marca se muda
             f := g.piezas[k].punta_a
             anima(g, f, ALFA, 1.0, 0.2)
             if t.len > 2:
@@ -1358,21 +1361,21 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
                 anima(g, f, z.0, z.1, tiempo(g, 0.4))
             return tiempo(g, 0.4)
         marco := pone(g, Rectangulo, m.x0 - 8.0, m.y0 - 8.0, m.x1 + 8.0, m.y1 + 8.0, 0, 4.0, color, 8.0)
-        if g.piezas[k].clase != "franja":
+        if g.piezas[k].clase != "band":
             g.piezas[k].punta_a = marco
         anima(g, marco, ALFA, 1.0, tiempo(g, 0.4))
         return tiempo(g, 0.4)
-    case "foco": # foco codigo 2..3
+    case "focus": # foco codigo 2..3
         k := try busca(g, quien, renglon)
         p := ptr(g.piezas[k])
         a: f64
         b: f64
         rango := t[2].texto if t.len > 2 else ""
         if not rango_de(rango, ptr(a), ptr(b)):
-            a = parse_float(rango) ifnull return ErrorDeGuion{renglon, "se escribe: foco codigo 2, o foco codigo 2..3"}
+            a = parse_float(rango) ifnull return ErrorDeGuion{renglon, tr("Use: focus code 2, or focus code 2..3","se escribe: foco codigo 2, o foco codigo 2..3")}
             b = a
-        if p.clase != "codigo" or a < 1.0 or b > f64(p.renglones.len) or b < a:
-            return ErrorDeGuion{renglon, "'" + quien + "' tiene " + p.renglones.len + " renglones"}
+        if p.clase != "code" or a < 1.0 or b > f64(p.renglones.len) or b < a:
+            return ErrorDeGuion{renglon, "'" + quien + tr("' has ","' tiene ") + p.renglones.len + tr(" lines"," renglones")}
         tam := 34.0 * p.tam * p.k
         y0 := p.y + 38.0 * p.k + (f32(a) - 1.0) * 1.5 * tam - 0.4 * tam
         y1 := p.y + 38.0 * p.k + (f32(b) - 1.0) * 1.5 * tam + 1.1 * tam
@@ -1389,54 +1392,54 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
             anima(g, p.punta_a, Y0, y0, tiempo(g, 0.4))
             anima(g, p.punta_a, Y1, y1, tiempo(g, 0.4))
         return tiempo(g, 0.4)
-    case "pinta": # pinta tabla.2.hp mal
+    case "paint": # pinta tabla.2.hp mal
         figuras := try figuras_de(g, quien, renglon)
-        color := color_llamado(t[2].texto if t.len > 2 else "") ifnull return sobra(renglon, t[2].texto if t.len > 2 else "", "dato naranja cache verde mal rosa memoria azul hilo violeta tinta tenue #rrggbb")
+        color := color_llamado(t[2].texto if t.len > 2 else "") ifnull return sobra(renglon, t[2].texto if t.len > 2 else "", tr("data orange cache green bad pink memory blue thread violet ink dim #rrggbb","dato naranja cache verde mal rosa memoria azul hilo violeta tinta tenue #rrggbb"))
         for f in figuras:
             q := g.escena.figuras[f]
             if q.color == PANEL or q.forma is Foto|Espacio or q.forma is Cuerpo or q.forma is Valor and q.raya < 0.0:
                 continue
             pinta_de(g, f, color, tiempo(g, 0.4))
-            if q.forma is Rectangulo and q.pieza >= 0 and g.piezas[q.pieza].clase == "grilla":
+            if q.forma is Rectangulo and q.pieza >= 0 and g.piezas[q.pieza].clase == "grid":
                 anima(g, f, MEZCLA, max(q.fin[MEZCLA], 0.45), tiempo(g, 0.4))
             elif q.forma is Rectangulo and q.caja.x0 > 0.0:
                 anima(g, f, MEZCLA, 0.12 if q.fin[MEZCLA] < 0.2 else 0.85, tiempo(g, 0.4)) # sobre algo ya pintado, tiene que resaltar
         return tiempo(g, 0.4)
-    case "atenua", "aviva":
+    case "fade", "brighten":
         figuras := try figuras_de(g, quien, renglon)
         for f in figuras:
             if g.escena.figuras[f].fin[ALFA] > 0.01:
-                anima(g, f, ALFA, g.escena.figuras[f].fin[ALFA] * 0.25 if verbo == "atenua" else min(g.escena.figuras[f].fin[ALFA] * 4.0, 1.0), tiempo(g, 0.4))
+                anima(g, f, ALFA, g.escena.figuras[f].fin[ALFA] * 0.25 if verbo == "fade" else min(g.escena.figuras[f].fin[ALFA] * 4.0, 1.0), tiempo(g, 0.4))
         return tiempo(g, 0.4)
-    case "subraya": # un texto de lo ultimo que se escribio
+    case "underline": # un texto de lo ultimo que se escribio
         for k in reverse 0..g.piezas.len:
             p := ptr(g.piezas[k])
-            if not p.en_pantalla or p.clase != "codigo" and p.clase != "error" and p.clase != "texto":
+            if not p.en_pantalla or p.clase != "code" and p.clase != "error" and p.clase != "text":
                 continue
-            fuente := SANS if p.clase == "texto" else MONO
-            tam := segun(p.clase == "texto", 40.0, segun(p.clase == "codigo", 34.0, 28.0)) * p.tam * p.k
+            fuente := SANS if p.clase == "text" else MONO
+            tam := segun(p.clase == "text", 40.0, segun(p.clase == "code", 34.0, 28.0)) * p.tam * p.k
             for j, l in p.renglones:
                 en := find(l, quien)
                 if en is i64:
-                    f := p.figuras[j + (0 if p.clase == "texto" else 1)]
+                    f := p.figuras[j + (0 if p.clase == "text" else 1)]
                     s := g.escena.figuras[f].fin
                     x := s[X0] + g.escena.figuras[f].caja.x0
                     y := s[Y0] + 0.45 * tam
                     g.actual = k
-                    linea_ := pone(g, Linea, x + ancho_de(g, l[:en], tam, fuente), y, x + ancho_de(g, l[:en + quien.len], tam, fuente), y, color_llamado(t[2].texto if t.len > 2 else "mal") ifnull MAL, 6.0)
+                    linea_ := pone(g, Linea, x + ancho_de(g, l[:en], tam, fuente), y, x + ancho_de(g, l[:en + quien.len], tam, fuente), y, color_llamado(t[2].texto if t.len > 2 else "bad") ifnull MAL, 6.0)
                     muestra(g, ptr([linea_]), tiempo(g, 0.5))
                     return tiempo(g, 0.5)
-        return ErrorDeGuion{renglon, "nada en la pantalla dice '" + quien + "'"}
-    case "pulso": # pulso red      pulso diagrama a b c
+        return ErrorDeGuion{renglon, tr("No visible text contains '","nada en la pantalla dice '") + quien + "'"}
+    case "pulse": # pulso red      pulso diagrama a b c
         k := try busca(g, quien, renglon)
         p := ptr(g.piezas[k])
         g.actual = k
-        if p.clase == "red":
+        if p.clase == "network":
             t0 := 0.0
             for j in 1..100:
                 hay := false
                 for q in p.partes:
-                    if q.nombre == "entre" + j:
+                    if q.nombre == "between" + j:
                         hay = true
                         lineas := q.figuras
                         for f in lineas:
@@ -1451,7 +1454,7 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
                     break
                 t0 += 0.6
                 for q in p.partes:
-                    if q.nombre == "capa" + (j + 1):
+                    if q.nombre == "layer" + (j + 1):
                         for f in q.figuras:
                             color := g.escena.figuras[f].color
                             pinta_de(g, f, DATO, 0.12, t0 - 0.1)
@@ -1475,46 +1478,46 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
                         t0 += 0.6 / f64(tramos.len)
                     break
             if not hay:
-                return ErrorDeGuion{renglon, "en '" + quien + "' no hay una flecha " + nombre}
+                return ErrorDeGuion{renglon, tr("In '","en '") + quien + tr("' there is no arrow ","' no hay una flecha ") + nombre}
         return t0
-    case "recorre": # recorre tira 1..12 dato durante 2      recorre grilla filas      recorre grilla bloques 6
+    case "sweep": # recorre tira 1..12 dato durante 2      recorre grilla filas      recorre grilla bloques 6
         k := try busca(g, quien, renglon)
         p := ptr(g.piezas[k])
         g.actual = k
-        modo := t[2].texto if t.len > 2 else ""
+        modo := canonical("words",t[2].texto) if t.len > 2 else ""
         color := 0 as u32
         for x in t[2:]:
             color = color_llamado(x.texto) ifnull color
         dura := tiempo(g, 2.0)
-        if p.clase == "grilla":
+        if p.clase == "grid":
             columnas := i64(p.a)
             filas := i64(p.b)
             turnos: array[u32, 5] = [DATO, CACHE, HILO, MEMORIA, MAL]
             ancho := parse_int(t[3].texto if t.len > 3 else "") ifnull 0
-            if modo != "filas" and (modo != "bloques" or ancho < 1):
-                return ErrorDeGuion{renglon, "se escribe: recorre grilla filas, o recorre grilla bloques 6"}
+            if modo != "rows" and (modo != "blocks" or ancho < 1):
+                return ErrorDeGuion{renglon, tr("Use: sweep grid rows, or sweep grid blocks 6","se escribe: recorre grilla filas, o recorre grilla bloques 6")}
             total := f64(columnas * filas)
             hechas := 0
-            bloques := 1 if modo == "filas" else (columnas + filas + ancho - 1) / ancho
+            bloques := 1 if modo == "rows" else (columnas + filas + ancho - 1) / ancho
             for b in 0..bloques:
                 for f in 0..filas:
-                    desde := 0 if modo == "filas" else max(b * ancho - f, 0)
-                    hasta := columnas if modo == "filas" else min(b * ancho - f + ancho, columnas)
+                    desde := 0 if modo == "rows" else max(b * ancho - f, 0)
+                    hasta := columnas if modo == "rows" else min(b * ancho - f + ancho, columnas)
                     for c in desde..hasta:
                         caja := p.partes[f * columnas + c].figuras[0]
                         espera := dura * f64(hechas) / total
-                        pinta_de(g, caja, color if color != 0 else turnos[(f if modo == "filas" else b) % 5], 0.12, espera)
+                        pinta_de(g, caja, color if color != 0 else turnos[(f if modo == "rows" else b) % 5], 0.12, espera)
                         anima(g, caja, MEZCLA, 0.75, 0.12, espera)
                         hechas += 1
             return dura
         a: f64
         b: f64
         if not rango_de(modo, ptr(a), ptr(b)) or a < 1.0 or b > f64(p.partes.len) or b < a:
-            return ErrorDeGuion{renglon, "se escribe: recorre " + quien + " 1.." + p.partes.len}
+            return ErrorDeGuion{renglon, tr("Use: sweep ","se escribe: recorre ") + quien + " 1.." + p.partes.len}
         n := b - a + 1.0
         ancho := 1 # recorre tira 1..32 de 8: de a ocho, a los saltos
         for j in 2..t.len - 1:
-            if t[j].texto == "de":
+            if canonical("words",t[j].texto) == "of":
                 ancho = parse_int(t[j + 1].texto) ifnull 1
         if ancho > 1:
             grupos := (i64(n) + ancho - 1) / ancho
@@ -1554,12 +1557,12 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
                     pinta_de(g, f, color if color != 0 else DATO, 0.15, espera)
                     anima(g, f, MEZCLA, 0.35, 0.15, espera)
         return dura + 0.1
-    case "vuela": # vuela a.3 b.5 [color]: el valor de una celda va a otra, y queda ahi
+    case "fly": # vuela a.3 b.5 [color]: el valor de una celda va a otra, y queda ahi
         origen := try figuras_de(g, quien, renglon)
         a_donde := t[2].texto if t.len > 2 else ""
         destino := try figuras_de(g, a_donde, renglon)
         if origen.len < 2 or destino.len < 1:
-            return ErrorDeGuion{renglon, "se escribe: vuela tira.3 otra.5; la primera tiene que tener un valor"}
+            return ErrorDeGuion{renglon, tr("Use: fly strip.3 other.5; the first cell must have a value","se escribe: vuela tira.3 otra.5; la primera tiene que tener un valor")}
         g.actual = try busca(g, a_donde, renglon)
         sale := g.escena.figuras[origen[0]].fin
         llega := g.escena.figuras[destino[0]].fin
@@ -1578,12 +1581,12 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
             if q.figuras.len > 0 and q.figuras[0] == destino[0]:
                 append(q.figuras, f)
         return dura
-    case "suma": # suma a.1 a.3 en d.2 7 [color]: los valores vuelan juntos a una celda, que pasa a valer 7
+    case "sum": # suma a.1 a.3 en d.2 7 [color]: los valores vuelan juntos a una celda, que pasa a valer 7
         k := 1
-        while k < t.len and t[k].texto != "en":
+        while k < t.len and canonical("words",t[k].texto) != "into":
             k += 1
         if k < 2 or k + 2 >= t.len:
-            return ErrorDeGuion{renglon, "se escribe: suma a.1 a.3 en d.2 7"}
+            return ErrorDeGuion{renglon, tr("Use: sum a.1 a.3 into d.2 7","se escribe: suma a.1 a.3 en d.2 7")}
         a_donde := t[k + 1].texto
         color := color_llamado(t[k + 3].texto if t.len > k + 3 else "") ifnull DATO
         dura := tiempo(g, 1.1)
@@ -1593,7 +1596,7 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
         for j in 1..k:
             origen := try figuras_de(g, t[j].texto, renglon)
             if origen.len < 2:
-                return ErrorDeGuion{renglon, "'" + t[j].texto + "' no tiene un valor"}
+                return ErrorDeGuion{renglon, "'" + t[j].texto + tr("' has no value","' no tiene un valor")}
             g.actual = try busca(g, a_donde, renglon)
             sale := g.escena.figuras[origen[0]].fin
             f := clona(g, origen[origen.len - 1])
@@ -1616,7 +1619,7 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
             if z.figuras.len > 0 and z.figuras[0] == destino[0]:
                 append(z.figuras, nuevo)
         return dura
-    case "visita": # visita tira 7 2 11 4 [color]: salta de una a otra, en ese orden
+    case "visit": # visita tira 7 2 11 4 [color]: salta de una a otra, en ese orden
         k := try busca(g, quien, renglon)
         p := ptr(g.piezas[k])
         g.actual = k
@@ -1629,11 +1632,11 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
                 append(lugares, j - 1)
             else:
                 if con_color:
-                    return sobra(renglon, x.texto, "una sola opcion de color")
-                color = color_llamado(x.texto) ifnull return sobra(renglon, x.texto, "una celda existente o un color")
+                    return sobra(renglon, x.texto, tr("one color option","una sola opcion de color"))
+                color = color_llamado(x.texto) ifnull return sobra(renglon, x.texto, tr("an existing cell or a color","una celda existente o un color"))
                 con_color = true
-        if p.clase != "tira" or lugares.len == 0:
-            return ErrorDeGuion{renglon, "se escribe: visita tira 7 2 11 4"}
+        if p.clase != "strip" or lugares.len == 0:
+            return ErrorDeGuion{renglon, tr("Use: visit strip 7 2 11 4","se escribe: visita tira 7 2 11 4")}
         dura := tiempo(g, 0.6 * f64(lugares.len))
         cada := dura / f64(lugares.len)
         for j, l in lugares:
@@ -1649,13 +1652,13 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
             pinta_de(g, caja, color, 0.12, en + cada * 0.8)
             anima(g, caja, MEZCLA, 0.4, 0.12, en + cada * 0.8)
         return dura + 0.1
-    case "ordena": # ordena cliente [monto]: las celdas van a su lugar; las otras tiras las siguen
+    case "sort": # ordena cliente [monto]: las celdas van a su lugar; las otras tiras las siguen
         k := try busca(g, quien, renglon)
         p := ptr(g.piezas[k])
         n := p.partes.len
         rotulo := 1 if p.datos.len > 0 and p.datos[0].citado else 0
-        if p.clase != "tira" or p.datos.len - rotulo != n:
-            return ErrorDeGuion{renglon, "se ordena una tira con numeros"}
+        if p.clase != "strip" or p.datos.len - rotulo != n:
+            return ErrorDeGuion{renglon, tr("Sort requires a strip of numbers","se ordena una tira con numeros")}
         orden: &list[i64] = heap([])
         for j in 0..n:
             append(orden, j)
@@ -1669,8 +1672,8 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
         dura := tiempo(g, 1.6)
         for m in 1..t.len:
             q := ptr(g.piezas[try busca(g, t[m].texto, renglon)])
-            if q.clase != "tira" or q.partes.len != n:
-                return ErrorDeGuion{renglon, "'" + t[m].texto + "' no tiene la misma cantidad de celdas"}
+            if q.clase != "strip" or q.partes.len != n:
+                return ErrorDeGuion{renglon, "'" + t[m].texto + tr("' has a different number of cells","' no tiene la misma cantidad de celdas")}
             marca_ := 1 if q.datos.len > 0 and q.datos[0].citado else 0
             lugares: &list[f32] = heap([])
             figuras: &list[&list[i64]] = heap([])
@@ -1690,12 +1693,12 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
                 q.partes[j].figuras = figuras[j]
                 q.datos[marca_ + j] = datos[j]
         return dura
-    case "borra": # le saca los colores a algo; y si es la pieza entera, tambien la marca y el foco
+    case "clean": # le saca los colores a algo; y si es la pieza entera, tambien la marca y el foco
         k := try busca(g, quien, renglon)
         p := ptr(g.piezas[k])
-        if find(quien, ".") is null and p.punta_a >= 0 and p.clase != "franja":
+        if find(quien, ".") is null and p.punta_a >= 0 and p.clase != "band":
             anima(g, p.punta_a, ALFA, 0.0, tiempo(g, 0.4))
-            if p.clase == "codigo":
+            if p.clase == "code":
                 for q in p.partes:
                     for x in q.figuras:
                         anima(g, x, ALFA, 1.0, tiempo(g, 0.4))
@@ -1707,11 +1710,11 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
                 if q.forma is Rectangulo:
                     anima(g, f, MEZCLA, 0.0, tiempo(g, 0.4))
         return tiempo(g, 0.4)
-    case "salta": # todos a la vez: el padre de cada uno pasa a ser su abuelo
+    case "jump": # todos a la vez: el padre de cada uno pasa a ser su abuelo
         k := try busca(g, quien, renglon)
         p := ptr(g.piezas[k])
-        if p.clase != "cadena":
-            return ErrorDeGuion{renglon, "'" + quien + "' no es una cadena"}
+        if p.clase != "chain":
+            return ErrorDeGuion{renglon, "'" + quien + tr("' is not a chain","' no es una cadena")}
         nuevos: &list[i64] = heap([])
         for x in p.simbolos:
             append(nuevos, p.simbolos[x.1].1)
@@ -1722,14 +1725,14 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
                 anima(g, p.simbolos[j].0, X1, x, dura)
                 p.simbolos[j].1 = nuevos[j]
         return dura
-    case "camina": # camina cadena 7 [acortando]: una bolita sigue a los padres hasta la raiz
+    case "walk": # camina cadena 7 [acortando]: una bolita sigue a los padres hasta la raiz
         k := try busca(g, quien, renglon)
         p := ptr(g.piezas[k])
         x := parse_int(t[2].texto if t.len > 2 else "") ifnull -1
-        if p.clase != "cadena" or x < 0 or x >= p.simbolos.len:
-            return ErrorDeGuion{renglon, "se escribe: camina cadena 7, o camina cadena 7 acortando"}
+        if p.clase != "chain" or x < 0 or x >= p.simbolos.len:
+            return ErrorDeGuion{renglon, tr("Use: walk chain 7, or walk chain 7 shortening","se escribe: camina cadena 7, o camina cadena 7 acortando")}
         g.actual = k
-        acorta := t.len > 3 and t[3].texto == "acortando"
+        acorta := t.len > 3 and canonical("words",t[3].texto) == "shortening"
         pasos := 0
         y := x
         while p.simbolos[y].1 != y and pasos < 100:
@@ -1739,7 +1742,7 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
         en := 0.0
         pinta_de(g, p.partes[x].figuras[0], DATO, 0.2)
         if p.simbolos[y].1 != y:
-            return ErrorDeGuion{renglon, "la cadena no llega a la raiz; revisa los padres o usa menos de 100 pasos"}
+            return ErrorDeGuion{renglon, tr("The chain does not reach the root; check the parents or use fewer than 100 steps","la cadena no llega a la raiz; revisa los padres o usa menos de 100 pasos")}
         while p.simbolos[x].1 != x:
             f := p.simbolos[x].0
             if acorta:
@@ -1759,14 +1762,14 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
             en += cada
             pinta_de(g, p.partes[x].figuras[0], DATO, 0.15, en - 0.1)
         return en
-    case "gira", "mira": # gira espacio 90 durante 5      mira espacio 30 20 [1.4]
+    case "rotate", "look": # gira espacio 90 durante 5      mira espacio 30 20 [1.4]
         k := try busca(g, quien, renglon)
-        if g.piezas[k].clase != "espacio":
-            return ErrorDeGuion{renglon, "'" + quien + "' no es un espacio"}
+        if g.piezas[k].clase != "space":
+            return ErrorDeGuion{renglon, "'" + quien + tr("' is not a space","' no es un espacio")}
         base := g.piezas[k].base
         dura := tiempo(g, 2.0)
-        a := parse_float(t[2].texto if t.len > 2 else "") ifnull return ErrorDeGuion{renglon, "se escribe: gira espacio 90, o mira espacio giro altura [acercamiento]"}
-        if verbo == "gira":
+        a := parse_float(t[2].texto if t.len > 2 else "") ifnull return ErrorDeGuion{renglon, tr("Use: rotate space 90, or look space turn height [zoom]","se escribe: gira espacio 90, o mira espacio giro altura [acercamiento]")}
+        if verbo == "rotate":
             anima(g, base, X0, g.escena.figuras[base].fin[X0] + f32(a), dura, 0.0, g.durante >= 4.0)
             return dura
         anima(g, base, X0, f32(a), dura)
@@ -1775,12 +1778,12 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
         if t.len > 4:
             anima(g, base, ESCALA, f32(parse_float(t[4].texto) ifnull 1.0), dura)
         return dura
-    case "acerca", "aleja":
+    case "zoom", "unzoom":
         suelta_grupo(g,tiempo(g,1.0))
         x: f32 = 960.0
         y: f32 = 540.0
         cuanto: f32 = 1.0
-        if verbo == "acerca":
+        if verbo == "zoom":
             m := caja_de_figuras(g, try figuras_de(g, quien, renglon))
             x = (m.x0 + m.x1) / 2.0
             y = (m.y0 + m.y1) / 2.0
@@ -1789,51 +1792,51 @@ func hace(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion:
             anima(g, 0, z.0, z.1, tiempo(g, 1.0))
         return tiempo(g, 1.0)
     case:
-        return sobra(renglon, verbo, "texto imagen lista formula codigo tabla barras diagrama red tira grilla espacio grafico curva punto bola cubo esfera vector superficie valor espera saca sigue señala marca foco pinta atenua aviva subraya pulso recorre vuela suma visita ordena borra salta camina gira mira acerca aleja limpia")
+        return sobra(renglon, verbo, tr("drawing text image list formula code error table bars diagram network strip chain grid space chart axis band range curve point points tangent secant area ball cube sphere vector surface curve3 torus cone trail value wait remove next follow flash mark focus paint fade brighten underline pulse sweep fly sum visit sort clean jump walk rotate look zoom unzoom clear","texto imagen lista formula codigo tabla barras diagrama red tira grilla espacio grafico curva punto bola cubo esfera vector superficie valor espera saca sigue señala marca foco pinta atenua aviva subraya pulso recorre vuela suma visita ordena borra salta camina gira mira acerca aleja limpia"))
 
 priv func cambia_a(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDeGuion: # nombre -> lo nuevo
     if t.len < 3:
-        return ErrorDeGuion{renglon, "falta a que cambia '" + t[0].texto + "'"}
+        return ErrorDeGuion{renglon, tr("Missing new value for '","falta a que cambia '") + t[0].texto + "'"}
     k := try busca(g, t[0].texto, renglon)
     p := ptr(g.piezas[k])
     e := ptr(g.escena)
     g.actual = k
     nuevo := t[2].texto
     dura := tiempo(g, 1.1)
-    if p.clase == "dibujo":
+    if p.clase == "drawing":
         d := e.dibujos[e.figuras[p.base].clase]
         corte := find(t[0].texto,".") ifnull t[0].texto.len
         try asigna_dibujo(g,d,t[2:],t[0].texto[min(corte+1,t[0].texto.len):],dura)
         return dura
     if g.lineal:
-        return sobra(renglon,"lineal","lineal al animar un dibujo")
-    if p.clase == "valor" and e.figuras[p.base].clase != 0:
-        return ErrorDeGuion{renglon, "este valor depende de otra pieza; cambia la fuente o usa valor v = numero 0"}
-    if p.clase == "texto" or p.clase == "formula":
+        return sobra(renglon,"linear",tr("linear when animating a drawing","lineal al animar un dibujo"))
+    if p.clase == "value" and e.figuras[p.base].clase != 0:
+        return ErrorDeGuion{renglon, tr("This value depends on another piece; change its source or use value v = number 0","este valor depende de otra pieza; cambia la fuente o usa valor v = numero 0")}
+    if p.clase == "text" or p.clase == "formula":
         if not t[2].citado or t.len != 3:
-            return sobra(renglon, t[2].texto if not t[2].citado else t[3].texto, p.nombre + " -> un solo texto entre comillas")
-    if contains(words("tabla tira franja curva superficie punto valor"), p.clase) and t.len > 3:
-        return sobra(renglon, t[3].texto, p.nombre + " -> un solo valor")
-    if contains(words("bola vector cubo esfera toro cono"), p.clase) and t.len > 5:
+            return sobra(renglon, t[2].texto if not t[2].citado else t[3].texto, p.nombre + tr(" -> one quoted string"," -> un solo texto entre comillas"))
+    if contains(words("table strip band curve surface point value"), p.clase) and t.len > 3:
+        return sobra(renglon, t[3].texto, p.nombre + tr(" -> one value"," -> un solo valor"))
+    if contains(words("ball vector cube sphere torus cone"), p.clase) and t.len > 5:
         return sobra(renglon, t[5].texto, p.nombre + " -> x y z")
-    if find(t[0].texto, ".") is i64 and not contains(words("tabla tira grilla"), p.clase):
-        return sobra(renglon, t[0].texto, p.nombre + " -> valor sin indicar una parte")
+    if find(t[0].texto, ".") is i64 and not contains(words("table strip grid"), p.clase):
+        return sobra(renglon, t[0].texto, p.nombre + tr(" -> value without a part name"," -> valor sin indicar una parte"))
     switch p.clase:
-    case "grilla":
+    case "grid":
         if find(t[0].texto, ".") is i64:
             celda := try figuras_de(g, t[0].texto, renglon)
             if t.len != 3:
-                return sobra(renglon, t[3].texto, "un solo brillo entre 0 y 1")
-            v := parse_float(nuevo) ifnull return sobra(renglon, nuevo, "un numero, por ejemplo 0.7")
+                return sobra(renglon, t[3].texto, tr("one brightness value between 0 and 1","un solo brillo entre 0 y 1"))
+            v := parse_float(nuevo) ifnull return sobra(renglon, nuevo, tr("a number such as 0.7","un numero, por ejemplo 0.7"))
             luz_celda(g, celda, v, dura)
         else:
             datos := try datos_grilla(g, t[2:], p.partes.len, renglon)
             for j, celda in p.partes:
                 luz_celda(g, celda.figuras, datos[j], dura)
-    case "tabla":
+    case "table":
         figuras := try figuras_de(g, t[0].texto, renglon)
         if figuras.len != 2:
-            return ErrorDeGuion{renglon, "para cambiar una celda: " + p.nombre + ".fila.columna -> valor"}
+            return ErrorDeGuion{renglon, tr("To change a cell: ","para cambiar una celda: ") + p.nombre + tr(".row.column -> value",".fila.columna -> valor")}
         viejo := figuras[1]
         s := e.figuras[viejo].fin
         tam := 30.0 * p.tam * p.k
@@ -1850,10 +1853,10 @@ priv func cambia_a(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDe
         pinta_de(g, caja, DATO, 0.2)
         pinta_de(g, caja, antes, 0.6, 0.5)
         return 0.5
-    case "tira": # tira.3 -> 7
+    case "strip": # tira.3 -> 7
         figuras := try figuras_de(g, t[0].texto, renglon)
         if find(t[0].texto, ".") is null or figuras.len < 1 or figuras.len > 9:
-            return ErrorDeGuion{renglon, "para cambiar una celda: " + p.nombre + ".3 -> 7"}
+            return ErrorDeGuion{renglon, tr("To change a cell: ","para cambiar una celda: ") + p.nombre + ".3 -> 7"}
         caja := e.figuras[figuras[0]].fin
         tam := 28.0 * p.tam * p.k
         f := escribe(g, nuevo, (caja[X0] + caja[X1]) / 2.0, (caja[Y0] + caja[Y1]) / 2.0 + 0.35 * tam, tam, TINTA, MONO, 0.5)
@@ -1864,11 +1867,11 @@ priv func cambia_a(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDe
             if q.figuras.len > 0 and q.figuras[0] == figuras[0]:
                 append(q.figuras, f)
         return 0.35
-    case "franja":
+    case "band":
         a: f64
         b: f64
         if not rango_de(nuevo, ptr(a), ptr(b)):
-            return ErrorDeGuion{renglon, "se escribe: franja -> 0..95"}
+            return ErrorDeGuion{renglon, tr("Use: band -> 0..95","se escribe: franja -> 0..95")}
         anima(g, p.base, X0, x_en(g, p.adentro, a), dura)
         anima(g, p.base, X1, x_en(g, p.adentro, b), dura)
         puntas := [p.punta_a, p.punta_b]
@@ -1897,36 +1900,36 @@ priv func cambia_a(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDe
                     p.punta_a = nueva
         p.a = a
         p.b = b
-    case "curva", "superficie":
+    case "curve", "surface":
         c := try cuenta_de(g, nuevo, renglon)
         paso_ := i64(e.figuras[p.base].fin[MEZCLA]) + 1
         if paso_ >= 12:
-            return ErrorDeGuion{renglon, "'" + p.nombre + "' ya cambio 11 veces; saca esa y pone otra"}
+            return ErrorDeGuion{renglon, "'" + p.nombre + tr("' has already changed 11 times; remove it and add another","' ya cambio 11 veces; saca esa y pone otra")}
         e.figuras[p.base].cuentas[paso_] = c
         anima(g, p.base, MEZCLA, f32(i32(paso_)), dura)
         for x in p.figuras: # el rotulo ya no vale
             if x != p.base:
                 anima(g, x, ALFA, 0.0, 0.3)
-    case "punto":
-        anima(g, p.base, X0, f32(parse_float(nuevo) ifnull return ErrorDeGuion{renglon, "se escribe: punto -> 2"}), dura)
+    case "point":
+        anima(g, p.base, X0, f32(parse_float(nuevo) ifnull return ErrorDeGuion{renglon, tr("Use: point -> 2","se escribe: punto -> 2")}), dura)
     case "area":
         a: f64
         b: f64
         inicio := 3 if rango_de(nuevo, ptr(a), ptr(b)) else 2
-        try opciones_validas(t, inicio, "partes", renglon)
+        try opciones_validas(t, inicio, "parts", renglon)
         for j in 2..t.len:
             if rango_de(t[j].texto, ptr(a), ptr(b)):
                 anima(g, p.base, X0, f32(a), dura)
                 anima(g, p.base, X1, f32(b), dura)
-            elif t[j].texto == "partes" and j + 1 < t.len:
+            elif canonical("words",t[j].texto) == "parts" and j + 1 < t.len:
                 anima(g, p.base, Y0, f32(parse_float(t[j + 1].texto) ifnull 0.0), dura)
-    case "bola", "vector", "cubo", "esfera", "toro", "cono":
+    case "ball", "vector", "cube", "sphere", "torus", "cone":
         for j, propiedad in [X0, Y0, X1]:
             if 2 + j < t.len:
-                anima(g, p.base, propiedad, f32(parse_float(t[2 + j].texto) ifnull return ErrorDeGuion{renglon, "se escribe: " + p.nombre + " -> 1 2 3"}), dura)
-    case "valor":
-        anima(g, p.base, X1, f32(parse_float(nuevo) ifnull return ErrorDeGuion{renglon, "se escribe: valor -> 12"}), dura)
-    case "texto":
+                anima(g, p.base, propiedad, f32(parse_float(t[2 + j].texto) ifnull return ErrorDeGuion{renglon, tr("Use: ","se escribe: ") + p.nombre + " -> 1 2 3"}), dura)
+    case "value":
+        anima(g, p.base, X1, f32(parse_float(nuevo) ifnull return ErrorDeGuion{renglon, tr("Use: value -> 12","se escribe: valor -> 12")}), dura)
+    case "text":
         append(g.laminas, {g.t, p.zona, renglon})
         for f in p.figuras:
             if e.figuras[f].fin[ALFA] > 0.0:
@@ -1941,7 +1944,7 @@ priv func cambia_a(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDe
             anima(g, f, ALFA, 1.0, 0.0, tiempo(g, 1.05) * (0.25 / 1.05))
             anima(g, f, PARTE, 1.0, tiempo(g, 1.05) * (0.8 / 1.05), tiempo(g, 1.05) * (0.25 / 1.05), true)
         return tiempo(g, 1.05)
-    case "codigo": # los renglones que siguen estando viajan a su lugar; los demas se van o aparecen
+    case "code": # los renglones que siguen estando viajan a su lugar; los demas se van o aparecen
         otro := g.piezas[k]
         otro.renglon = renglon
         otro.datos = heap([])
@@ -2023,5 +2026,5 @@ priv func cambia_a(g: *Cuadro, t: &listview[Trozo], renglon: i64) -> f64|ErrorDe
             append(p.figuras, s.0)
         free(largo)
     case:
-        return ErrorDeGuion{renglon, "no se como cambiar '" + p.nombre + "', que es " + p.clase}
+        return ErrorDeGuion{renglon, tr("Cannot change '","no se como cambiar '") + p.nombre + tr("', which is a ","', que es ") + local_word("pieces",p.clase)}
     return dura

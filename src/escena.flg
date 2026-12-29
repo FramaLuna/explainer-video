@@ -212,9 +212,9 @@ func en_castellano(v: f64, decimales: i32) -> &strview: # 175.000 y 4,80
     s := "" + fixed(abs(v), decimales)
     punto := find(s, ".") ifnull s.len
     entera := s[:punto]
-    salida: &strview = "," + s[punto + 1:] if punto < s.len else ""
+    salida: &strview = ("," if lang.speech == "es" else ".") + s[punto + 1:] if punto < s.len else ""
     while entera.len > 3 and abs(v) >= 10000.0:
-        salida = "." + entera[entera.len - 3:] + salida
+        salida = ("." if lang.speech == "es" else ",") + entera[entera.len - 3:] + salida
         entera = entera[:entera.len - 3]
     menos := false # -0,00 es 0,00
     for c in s:

@@ -1,0 +1,78 @@
+language: en
+voice: M3
+# labels
+A.
+    @ text clear = "X" top big, list l = "A" "B" left small
+        next l
+        clear -> "Y"
+        flash clear
+        mark l orange
+        fade clear
+        brighten clear
+        clean l
+        remove l
+        clear, code c = "x = 1" "y = 2" left, error z = "oops" bottom
+        focus c 2
+        underline "y" pink
+        wait 1
+
+# symbols
+A.
+    @ formula f = "x^2" left, image i = foto.png right
+        zoom f
+        unzoom
+        clear, table t = id n / A 1 / B 2 left one-by-one, bars b = "A" 1 "B" 2 unit "ms" race right
+        next t
+        paint t.row1 blue
+        flash t.1.n
+
+# nodes
+A.
+    @ diagram d = a "A" -> b "B" vertical left, network r = 2 3 2 right
+        pulse d a b
+        pulse r
+        paint r.layer2 green
+        clear, chain c = 0 0 1 2 3
+        walk c 4 shortening
+        jump c
+
+# numbers
+A.
+    @ strip a = 3 1 2 top, strip b = x3 bottom
+        sort a
+        visit a 2 1 3 violet
+        fly a.1 b.1
+        sum a.2 a.3 into b.2 5
+        sweep a 1..3 of 2
+        clear, grid g = 3 2 values 1 2 3 4 5 6
+        sweep g rows
+        sweep g blocks 2
+
+# plot
+A.
+    @ chart left = x -2..2 y -1..5 left
+        curve f = left "x^2", points dots = left 0 0 / 1 1
+        point p = f 1, point q = f 2
+        tangent t = p, secant s = p q
+        area a = f 0..1 parts 4
+        value v = "X" slope s decimals 0 right
+        clear, axis e = 0..10 every 2
+        band u = e 1..4, range v = e 5..9 "R"
+
+# solids
+A.
+    @ space e = no-axes
+        surface s = e "x^2+y^2" alpha 0.5
+        ball b = s 1 1 size 0.1, trail t = s 1 1 steps 3 pace 0.1
+        curve3 c = e "cos(t)" "sin(t)" "t/4" 0..6
+        vector v = e 1 1 1 from 0 0 0
+        cube k = e 1 0 0, sphere h = e 0 1 0, torus u = e -1 0 0, cone w = e 0 -1 0
+        rotate e 50
+        look e 30 25
+
+# group
+A.
+    @ drawing d = orbita avance 0 fullscreen
+        meanwhile d.avance -> 90 for 2 linear
+        follow d.planeta
+        unzoom

@@ -199,7 +199,6 @@ Shannon=shánon
 SIMD=simd
 softmax=sóftmax
 software=sófuer
-sol=sol
 sort=sort
 split=split
 SQL=ese cu ele

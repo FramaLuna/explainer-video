@@ -10,6 +10,8 @@ shared context lang:
     names: &map[(&strview,&strview),&strview] = heap({})
     translations: &map[(&strview,&strview,&strview),&strview] = heap({})
     ready: bool
+    override: &strview = ""
+    arguments: &list[&strview] = heap([])
 
 func tr(en: &strview, es: &strview) -> &strview:
     return es if lang.ui == "es" else en
@@ -44,7 +46,10 @@ priv func read_language(code: &strview, data: &strview):
             start := find(alias,"(")
             if start is null:
                 continue
-            register_word(code,section,name,trim(trim(alias[:start])[1:]) if starts_with(trim(alias),",") else trim(alias[:start]))
+            spelling := trim(alias[:start])
+            if starts_with(spelling,","):
+                spelling = trim(spelling[1:])
+            register_word(code,section,name,spelling)
             for i, param in split(alias[start+1:],","):
                 if i < params.len and trim(param) != "":
                     register_word(code,name,trim(params[i]),trim(param))
@@ -57,10 +62,11 @@ func init_lang():
     files := list_dir(folder)
     if files is &listview[&strview]:
         for file in files:
-            if ends_with(file,".txt") and file != "es.txt":
+            if ends_with(file,".txt") and file != "es.txt" and file != "en.txt":
                 data := read_file(folder+file)
                 if not (data is FsError):
                     read_language(heap(file[:-4]),heap(view(data)))
+                    free(data)
     lang.ready = true
 
 func canonical(section: &strview, word: &strview) -> &strview:
@@ -75,3 +81,37 @@ func translated(code: &strview, section: &strview, en: &strview) -> &strview:
 
 func local_word(section: &strview, en: &strview) -> &strview:
     return translated(lang.ui,section,en)
+
+where @windows():
+    priv extern "kernel32":
+        func GetUserDefaultUILanguage() -> u16
+
+func system_language() -> &strview:
+    for key in ["LC_ALL","LC_MESSAGES","LANG"]:
+        locale := env(key) ifnull ""
+        if locale != "":
+            return "es" if starts_with(locale,"es") else "en"
+    where @windows():
+        if (GetUserDefaultUILanguage() and 1023) == 10:
+            return "es"
+    return "en"
+
+func local_options(options: &strview) -> &strview:
+    result := heap("")
+    for option in words(options):
+        result += (" " if result.len > 0 else "")+local_word("words",option)
+    return result
+
+func library_folder() -> &strview:
+    folder := file_dir(program_path())
+    return folder+"library/" if path_exists(folder+"library") else folder+"biblioteca/"
+
+func drawing_file(folder: &strview, name: &strview) -> &strview:
+    root := file_dir(program_path())
+    en := canonical("library",name)
+    for prefix in [folder+"code/",folder+"codigo/",root+"library/",root+"biblioteca/"]:
+        for base in [name,en,translated("es","library",en)]:
+            path := prefix+base+".py"
+            if path_exists(path):
+                return path
+    return ""

@@ -68,6 +68,11 @@ priv func parece_rara(palabra: &strview) -> bool: # ingles, siglas y simbolos: l
         letras += 1 if c >= 'A' and c <= 'Z' or c >= 'a' and c <= 'z' else 0
         cifras += 1 if c >= '0' and c <= '9' else 0
     chica := lower(palabra)
+    if lang.speech != "es":
+        for symbol in SIMBOLOS[:20]:
+            if contains(chica,symbol):
+                return true
+        return mayusculas > 1 and not contains(words("GPU CPU API AI USA UK EU"),palabra)
     if mayusculas > 1 or letras > 0 and cifras > 0 or contains(chica, "w") or contains(chica, "k") and not starts_with(chica, "kil"):
         return true
     if letras == 1 and palabra.len == 1 and not contains("aeyou", chica):
@@ -126,11 +131,90 @@ func en_letras(n: i64) -> &strview:
 priv func cifra(c: byte) -> bool:
     return c >= '0' and c <= '9'
 
+EN_SMALL: array[&strview,20] = ["zero","one","two","three","four","five","six","seven","eight","nine","ten","eleven","twelve","thirteen","fourteen","fifteen","sixteen","seventeen","eighteen","nineteen"]
+EN_TENS: array[&strview,10] = ["","","twenty","thirty","forty","fifty","sixty","seventy","eighty","ninety"]
+
+priv func cardinal(n: i64) -> &strview:
+    if n < 20:
+        return EN_SMALL[n]
+    if n < 100:
+        return EN_TENS[n/10] + (" "+EN_SMALL[n%10] if n%10 != 0 else "")
+    for pair in [{1000000000000000000,"quintillion"},{1000000000000000,"quadrillion"},{1000000000000,"trillion"},{1000000000,"billion"},{1000000,"million"},{1000,"thousand"},{100,"hundred"}]:
+        scale := pair.0
+        name := pair.1
+        if n >= scale:
+            return cardinal(n/scale)+" "+name+(" "+cardinal(n%scale) if n%scale != 0 else "")
+    return ""
+
+priv func ordinal(n: i64) -> &strview:
+    word := cardinal(n)
+    for pair in [{"one","first"},{"two","second"},{"three","third"},{"five","fifth"},{"eight","eighth"},{"nine","ninth"},{"twelve","twelfth"},{"y","ieth"}]:
+        if ends_with(word,pair.0):
+            return word[:word.len-pair.0.len]+pair.1
+    return word+"th"
+
+priv func english_number(raw: &strview) -> &strview:
+    word := raw
+    sign := ""
+    if starts_with(word,"-") or starts_with(word,"+"):
+        sign = "minus " if word[0] == '-' else "plus "
+        word = word[1:]
+    money := ""
+    for pair in [{"$","dollar"},{"€","euro"},{"£","pound"}]:
+        if starts_with(word,pair.0):
+            money = pair.1
+            word = word[pair.0.len:]
+    percent := ends_with(word,"%")
+    if percent:
+        word = word[:-1]
+    suffix := ""
+    if word.len > 2 and contains(words("st nd rd th"),word[-2:]):
+        suffix = word[-2:]
+        word = word[:-2]
+    point := find(word,".") ifnull word.len
+    digits := word[:point]
+    groups := split(digits,",")
+    for i,g in groups:
+        if groups.len > 1 and (g.len == 0 or g.len > 3 or i > 0 and g.len != 3):
+            return raw
+        for c in g as &bytesview:
+            if not cifra(c):
+                return raw
+    n := parse_int(replace(digits,",","")) ifnull return raw
+    if n < 0:
+        return raw
+    if suffix != "":
+        return sign + ordinal(n)
+    result := cardinal(n)
+    if money == "" and not percent and point == 4 and point == word.len and (n >= 1100 and n < 2000 or n >= 2010 and n < 2100):
+        result = cardinal(n/100)+(" hundred" if n%100 == 0 else (" oh " if n%100 < 10 else " ")+cardinal(n%100))
+    fraction := word[point+1:] if point < word.len else ""
+    if money != "" and fraction.len <= 2:
+        cents := parse_int(fraction+"0" if fraction.len == 1 else fraction) ifnull 0
+        result += " "+money+("" if n == 1 else "s")
+        if cents > 0:
+            unit := ("penny" if cents == 1 else "pence") if money == "pound" else ("cent" if cents == 1 else "cents")
+            result = (result+" and " if n > 0 else "")+cardinal(cents)+" "+unit
+    elif fraction.len > 0:
+        result += " point"
+        for c in fraction as &bytesview:
+            if not cifra(c):
+                return raw
+            result += " "+EN_SMALL[i64(c-'0')]
+        if money != "":
+            result += " "+money+"s"
+    return sign+result+(" percent" if percent else "")
+
+
 func hablado(palabra: &strview, lexico: Lexico) -> &strview: # una palabra con su puntuacion
     a, b := pelada(palabra)
     como := suena(lexico, palabra[a:b])
     if como is &strview:
         return palabra[:a] + como + palabra[b:]
+    if lang.speech == "en":
+        return palabra[:a]+english_number(palabra[a:b])+palabra[b:]
+    if lang.speech != "es":
+        return palabra
     salida: &strview = ""
     k := a
     while k < b:
@@ -218,7 +302,9 @@ func oraciones(parrafo: &strview, lexico: Lexico) -> &list[Oracion]: # {marca}pa
 
 priv func cerrada(o: Oracion) -> Oracion:
     h: u64 = 14695981039346656037
-    for b in ("M3 0.9 9 v1|" + o.dicho) as &bytesview:
+    # Preserve the original M3 Spanish cache keys.
+    prefix := lang.voice+" 0.9 9 v1|"+("" if lang.speech == "es" else lang.speech+"|")
+    for b in (prefix + o.dicho) as &bytesview:
         h = (h xor b) * 1099511628211
     c := o
     c.clave = h
@@ -249,7 +335,7 @@ func abre_locutor(dll: &strview, modelos: &strview) -> *Locutor:
     if d is Json:
         for v in d.nodes[1:]:
             append(l.indices, parse_int(v.text) ifnull -1)
-    e := parse_json(view(trust read_file(modelos + "/voice_styles/M3.json")))
+    e := parse_json(view(trust read_file(modelos + "/voice_styles/"+lang.voice+".json")))
     if e is Json:
         for v in Value(e["style_ttl"]["data"]).nodes:
             if v.kind is Number:
@@ -264,12 +350,39 @@ func abre_locutor(dll: &strview, modelos: &strview) -> *Locutor:
     assert l.estilo.len == 50 * 256 and l.ritmo.len == 8 * 16
     return l
 
+# Supertonic indexes decomposed letters. The table lists letters below U+3100
+# whose Unicode canonical decomposition differs from their spelling.
+priv context speech_text:
+    decomposed: &map[u32,&strview] = heap({})
+
+priv func decompose_letter(s: *&list[u32], n: u32) -> bool:
+    if n < 128:
+        return false
+    if n >= 0xac00 and n <= 0xd7a3: # Hangul syllables
+        index := n-0xac00
+        append(s,0x1100+index/588)
+        append(s,0x1161+(index%588)/28)
+        if index%28 != 0:
+            append(s,0x11a7+index%28)
+        return true
+    if speech_text.decomposed.len == 0:
+        for entry in words(view(@embed("../lexicon/nfd.txt"))):
+            key := first_code(entry) ifnull continue
+            cut := find(entry,":") ifnull continue
+            speech_text.decomposed[key] = entry[cut+1:]
+    value := speech_text.decomposed[n] ifnull return false
+    for letter in value:
+        append(s,first_code(letter) ifnull 32)
+    return true
+
 priv func letras_de(dicho: &strview) -> &list[u32]: # como las espera el modelo: los acentos aparte de su letra
     s: &list[u32] = heap([])
-    for c in "<es>":
+    for c in ("<"+lang.speech+">"):
         append(s, u32(c[0]))
     for c in dicho:
         n := first_code(c) ifnull 32
+        if lang.speech != "es" and decompose_letter(ptr(s),n):
+            continue
         letra: u32 = n
         tilde: u32 = 0
         switch n:
@@ -305,7 +418,7 @@ priv func letras_de(dicho: &strview) -> &list[u32]: # como las espera el modelo:
         append(s, letra)
         if tilde != 0:
             append(s, tilde)
-    for c in "</es>":
+    for c in ("</"+lang.speech+">"):
         append(s, u32(c[0]))
     return s
 
@@ -326,7 +439,7 @@ func graba(l: *Locutor, lote: &listview[Oracion], carpeta: &strview): # todas a 
     ritmo: &list[f32] = heap([])
     for k in 0..n:
         for j, c in textos[k]:
-            ids[k * largo + j] = max(l.indices[c], 0)
+            ids[k * largo + j] = max(l.indices[c], 0) if i64(c) < l.indices.len else 0
             mascara[k * largo + j] = 1.0
         append(estilo, l.estilo)
         append(ritmo, l.ritmo)

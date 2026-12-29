@@ -1,0 +1,22 @@
+# One written form and its pronunciation per line. Local lexicon.txt takes priority.
+GPU=G P U
+GPUs=G P U's
+CPU=C P U
+CPUs=C P U's
+API=A P I
+AI=A I
+SQL=sequel
+JSON=Jason
+LaTeX=lay tech
+NumPy=num pie
+3D=three D
+2D=two D
+GHz=gigahertz
+MHz=megahertz
+MB=megabytes
+GB=gigabytes
++=plus
+/=divided by
+×=times
+π=pi
+→=to
