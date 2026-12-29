@@ -16,6 +16,12 @@ command: piper --model en_US-lessac-medium.onnx --input-file {text_file} --outpu
 3. Run `video -voices`. Check that the path and languages match. Run `video -try-voice piper sample.wav "A quick sound check."` and listen. The sample uses the supplied text literally, in the message language if supported or the first listed language otherwise. Put `-lang en` or `-lang es` before the sample command to choose between those two.
 4. Set `language: en` and `voice: piper` on separate lines above the first scene. Run `video topic.script -check`, then `video topic.script topic.mp4`. To override a script, use `video topic.script topic.mp4 -voice piper`.
 
+That command loads the model again for every sentence. For anything longer than a test, load it once. Copy [piper_batch.py](../voices/piper_batch.py) beside the definition and change its command. Use the Python where you installed `piper-tts` (on Windows `python` or its full path). In our test, 42 sentences took 12 seconds instead of 74.
+
+```text
+command: python3 piper_batch.py en_US-lessac-medium.onnx {jobs}
+```
+
 The command line wins over the script, then the default in `VIDEO_VOICE`, then `M3`. Names may contain ASCII letters, digits, underscores and hyphens and cannot begin with a hyphen. F1–F5 and M1–M5 always select Supertonic 3. Only Supertonic needs its download (`video -get-voice`). Set `VIDEO_VOICE_DIR` to change the model folder and `VIDEO_VOICE_CPU` to disable DirectML.
 
 Set `VIDEO_VOICES_DIR` to an absolute path to replace the user definitions folder. The engine searches that folder first, then `voices/` beside the executable. It never searches beside the script. Listing and checking read definitions without launching commands.

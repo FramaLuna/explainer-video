@@ -121,6 +121,26 @@ def narration():
     assert not (work / "models").exists()
 
 
+def piper_batch():
+    # A stand-in for the piper package that counts how often the model loads.
+    (voices / "piper.py").write_text(
+        "from fake_voice import tone\nimport io, wave\n"
+        "class PiperVoice:\n"
+        "    @classmethod\n    def load(cls, model):\n"
+        "        open('loads', 'a').write(model + ' ')\n        return cls()\n"
+        "    def synthesize_wav(self, text, wav):\n"
+        "        with wave.open(io.BytesIO(tone())) as source:\n"
+        "            wav.setparams(source.getparams())\n"
+        "            wav.writeframes(source.readframes(source.getnframes()))\n", encoding="utf8")
+    shutil.copy(ROOT / "voices/piper_batch.py", voices)
+    env["PYTHONPATH"] = str(ROOT / "tests")
+    (voices / "batch.txt").write_text(
+        f'languages: en\ncommand: "{sys.executable}" piper_batch.py demo.onnx {{jobs}}\n', encoding="utf8")
+    script.write_text("language: en\n# one\nFirst one. Second one. Third one.\n    @ wait 1\n", encoding="utf8")
+    assert "3 sentences" in run(script, "out.mp4", "-voice", "batch", "-height", "180", "-fps", "10")
+    assert (voices / "loads").read_text() == "demo.onnx "
+
+
 def http_examples():
     requests = []
 
@@ -175,4 +195,5 @@ with TemporaryDirectory() as folder:
     else:
         selection()
         narration()
+        piper_batch()
 print("Voice checks passed")

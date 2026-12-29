@@ -16,6 +16,12 @@ command: piper --model en_US-lessac-medium.onnx --input-file {text_file} --outpu
 3. Ejecutá `video -voces` y verificá la ruta y los idiomas. Probá `video -proba-voz piper muestra.wav "A quick sound check."` y escuchá el resultado. La muestra usa el texto tal cual lo escribiste. Elige el idioma de los mensajes si la voz lo admite y, si no, el primero de la lista. Para elegir entre inglés y español, poné `-lang en` o `-lang es` antes de `-proba-voz`.
 4. Poné `idioma: en` y `voz: piper` en renglones separados antes de la primera escena. Ejecutá `video tema.guion -revisa` y después `video tema.guion tema.mp4`. Para cambiar la voz sin editar el guion, usá `video tema.guion tema.mp4 -voz piper`.
 
+Ese comando vuelve a cargar el modelo en cada oración. Para algo más largo que una prueba, conviene cargarlo una sola vez. Copiá [piper_batch.py](../voices/piper_batch.py) junto a la definición y cambiá el comando. Usá el Python donde instalaste `piper-tts` (en Windows, `python` o su ruta completa). En nuestra prueba, 42 oraciones tardaron 12 segundos en vez de 74.
+
+```text
+command: python3 piper_batch.py en_US-lessac-medium.onnx {jobs}
+```
+
 Tiene prioridad la voz que pasás por línea de comandos. Le siguen la del guion, la variable `VIDEO_VOICE` y por último `M3`. Usá letras sin tildes del alfabeto inglés, dígitos, guiones y guiones bajos. El nombre no puede empezar con un guion. F1–F5 y M1–M5 siempre corresponden a Supertonic 3. Solo esas voces requieren bajar Supertonic (`video -baja-voz`). Con `VIDEO_VOICE_DIR` cambiás la carpeta del modelo y con `VIDEO_VOICE_CPU` desactivás DirectML.
 
 Para cambiar la carpeta de voces del usuario, asignale una ruta absoluta a `VIDEO_VOICES_DIR`. El motor busca primero ahí y después en `voices/` junto al ejecutable. Nunca busca junto al guion. Al listar voces o revisar un guion lee las definiciones sin ejecutar sus comandos.
