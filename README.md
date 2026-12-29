@@ -13,11 +13,17 @@ A skill for AI agents (Claude Code, Codex and others that support skills). Ask a
 
 ## Install
 
-1. Download the archive for your operating system and CPU from [Releases](https://github.com/FramaLuna/explainer-video/releases/latest) and extract it. Pick the platform package, which includes the executable and extracts to `explainer-video`.
-2. Move any previous `video-explicativo` or `explainer-video` folder out of your agent's skills directory, then put the new `explainer-video` folder there. Keep only one copy per agent.
-   - Claude Code: `~/.claude/skills/`
-   - Codex: `~/.codex/skills/`
-3. Ask your AI a question, such as *"Show me in a video where my program spends its time."*
+Paste this prompt into your AI agent (see [INSTALL.md](INSTALL.md)):
+
+```text
+Install the explainer-video skill from https://github.com/FramaLuna/explainer-video by following its INSTALL.md.
+```
+
+Then ask your AI a question, such as *"Show me in a video where my program spends its time."*
+
+Or install it by hand: download the package for your operating system and CPU from [Releases](https://github.com/FramaLuna/explainer-video/releases/latest), extract it, and put the `explainer-video` folder in `~/.claude/skills/` (Claude Code) or `~/.codex/skills/` (Codex). The macOS executable is unsigned; if macOS blocks it, verify the archive against the release's `SHA256SUMS` and choose **Open Anyway** in Privacy & Security for the executable you trust.
+
+### Voice and platforms
 
 On first use, the engine downloads the voice model (about 400 MB), which supports 31 languages and ten voices. Speech synthesis uses a DirectX 12 GPU on compatible Windows systems and the CPU elsewhere. Release packages include everything needed to record MP4 files.
 
@@ -26,8 +32,6 @@ On first use, the engine downloads the voice model (about 400 MB), which support
 | Recording | Media Foundation | AVFoundation (macOS 11+) | Bundled minimal FFmpeg |
 | Formulas (optional) | [MiKTeX](https://miktex.org/download) | `brew install --cask mactex-no-gui` | `sudo apt install texlive-latex-extra dvisvgm` |
 | 3D drawings | Built in | Built in | Vulkan driver, or `sudo apt install mesa-vulkan-drivers` for software rendering |
-
-The macOS executable is unsigned. If macOS blocks it, verify the archive against the release's `SHA256SUMS` and choose **Open Anyway** in Privacy & Security for the executable you trust.
 
 ## How it works
 

@@ -13,11 +13,17 @@ Una skill para agentes de IA (Claude Code, Codex y otros que admiten skills). Co
 
 ## Instalar
 
-1. Bajá el archivo para tu sistema y procesador desde [Releases](https://github.com/FramaLuna/explainer-video/releases/latest) y descomprimilo. Elegí el paquete de tu plataforma, que trae el ejecutable y deja una carpeta `explainer-video`.
-2. Si ya tenías `video-explicativo` o `explainer-video`, mové esa carpeta vieja fuera del directorio de skills de tu agente y poné ahí la nueva `explainer-video`. Dejá una sola copia por agente.
-   - Claude Code: `~/.claude/skills/`
-   - Codex: `~/.codex/skills/`
-3. Hacé una pregunta, por ejemplo: *«¿Me mostrás con un video en qué parte tarda más mi programa?»*.
+Pegá esto en tu agente de IA (ver [INSTALL.md](INSTALL.md)):
+
+```text
+Instalá la skill explainer-video de https://github.com/FramaLuna/explainer-video siguiendo su INSTALL.md.
+```
+
+Después hacele una pregunta, por ejemplo: *«¿Me mostrás con un video en qué parte tarda más mi programa?»*.
+
+También podés instalarla a mano: bajá el paquete para tu sistema y procesador desde [Releases](https://github.com/FramaLuna/explainer-video/releases/latest), descomprimilo y poné la carpeta `explainer-video` en `~/.claude/skills/` (Claude Code) o `~/.codex/skills/` (Codex). En Mac el ejecutable no está firmado; si el sistema lo bloquea, verificá el archivo con el `SHA256SUMS` de la versión y usá **Abrir de todos modos** en Privacidad y seguridad si confiás en el ejecutable.
+
+### Voz y sistemas
 
 La primera vez que lo usás, el motor baja el modelo de voz (unos 400 MB), que admite 31 idiomas y diez voces. En Windows usa la placa de video si es compatible con DirectX 12; en Mac, Linux o Windows sin DirectX 12 usa el procesador. Los paquetes ya traen todo lo necesario para grabar el MP4.
 
@@ -26,8 +32,6 @@ La primera vez que lo usás, el motor baja el modelo de voz (unos 400 MB), que a
 | Grabar el video | Media Foundation | AVFoundation (macOS 11+) | FFmpeg mínimo incluido |
 | Fórmulas (opcional) | [MiKTeX](https://miktex.org/download) | `brew install --cask mactex-no-gui` | `sudo apt install texlive-latex-extra dvisvgm` |
 | Dibujos 3D | incluido | incluido | un controlador de Vulkan; sin placa, `sudo apt install mesa-vulkan-drivers` |
-
-En Mac el ejecutable no está firmado. Si el sistema lo bloquea, verificá el archivo descargado con el `SHA256SUMS` de la versión y usá **Abrir de todos modos** en Privacidad y seguridad si confiás en el ejecutable.
 
 ## Cómo funciona
 
