@@ -1,0 +1,25 @@
+language: en
+
+# window | Light through a window
+
+Here's a room with a window and two benches. {light}Light streams in through the window and spreads through the air, one layer at a time. {turn}Where it hits a bench, it stops. {cut}To see how the calculation works, let's slice the room down the middle.
+    @ drawing s = room3 fullscreen
+    @light meanwhile s.progress -> 24 for 5 linear
+    @turn meanwhile s.turn -> -28 for 6
+    @cut s.cut -> 1 for 1.5
+
+# sweep | One column at a time
+
+Now the room is a grid. {cell}Each cell looks at two neighbors in the previous column {half}and takes half the light from each one. That's the whole rule.
+    @ drawing c = section progress 0
+        c.progress -> 6 for 1.6 linear
+    @cell c.cell -> 1 for 0.6, zoom c.neighbors for 1.2
+    @half flash c.neighbors
+
+Repeat that rule and {cross}light spreads all the way across the room. {bench}It stops when it hits a bench, {shadow}leaving a shadow behind it.
+    @ unzoom for 1, c.cell -> 0 for 0.6
+    @cross meanwhile c.progress -> 24 for 5 linear
+
+That sweep angled down. {up}Try angling it up and the light heads for the ceiling, {beam}where it runs into the beam. {all}Run all eight sweeps separately, then combine them. {end}That's how much light reaches each cell.
+    @up c.direction -> 1 for 1.6
+    @all c.combine -> 1 for 2

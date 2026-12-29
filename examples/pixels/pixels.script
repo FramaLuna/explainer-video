@@ -1,0 +1,73 @@
+language: en
+
+# front | Which triangle gets the pixel?
+
+Look at these two triangles. The blue one covers part of the orange one. But {side}swing the camera around and you can see just how much empty space there is between them.
+    @ drawing scene = layers3 progress 1
+    @side scene.progress -> 0.09 for 4
+
+Let's go {back}back to the front. As you play a game, your graphics card has to answer the same question millions of times. Where the triangles {overlap}overlap, which color should light up on the screen?
+    @back scene.progress -> 1 for 3
+    @overlap scene.gap -> 2.7 for 2
+
+# centers | From a triangle to a grid
+
+Let's magnify a tiny patch of the screen. Each square is a pixel. {dots}We'll mark the center of each one with a dot.
+    @ drawing gridView = raster progress 0 centers 0 stroke 0 guide 0
+    @dots gridView.centers -> 1 for 1.5
+
+The graphics card works out where the three corners of the orange triangle land on the screen. {join}Connect the dots. Look at that sloping edge. It crosses a whole row of squares, but some it barely touches.
+    @ gridView.stroke -> 1 for 2
+    @join gridView.guide -> 1 for 1.2
+
+Here we're taking one sample per pixel. {inside}If the center falls inside the triangle, we color the pixel. Otherwise we leave it alone. {hide}Take the guides away and look at that staircase.
+    @inside gridView.progress -> 1 for 4 linear
+    @hide gridView -> stroke 0 centers 0 for 1.4
+
+Turning triangles into pixels like this is called rasterization. You're {scan}watching it in slow motion. The graphics card can test lots of points at once.
+    @ gridView.progress -> 0 for 2
+    @scan gridView.progress -> 1 for 3
+
+# order | The trouble with painting over pixels
+
+Watch the pixel I've marked. It's orange. {other}Here comes the blue triangle. It covers the same dot and paints that pixel blue. Looks right so far.
+    @ drawing overlap = raster progress 1 stroke 0 centers 0 focus 1 test 0
+    @other overlap.cyan -> 1 for 3
+
+Now reverse the order. {first}Start with blue. Then {last}paint the orange triangle. The one at the back just jumped to the front, and the camera hasn't moved an inch.
+    @first overlap -> progress 0 reverse 1 for 1.8
+    @last overlap.progress -> 1 for 3
+
+# depth | Two things to remember
+
+The trick is to store something else alongside the color. {number}A number that tells us how deep the surface is. On our scale, smaller means closer to the camera.
+    @ drawing z = depth_test progress 0
+    @number z.progress -> 0.45 for 4
+
+Orange reaches our pixel with a depth of {seven}seven. The pixel is empty, so we store both the orange color and the seven. {two}Now blue comes along with a two.
+    @seven z.progress -> 1 for 2
+    @two z.progress -> 2.33 for 2
+
+Is two less than seven? Yes. So we {replace}replace both entries. The color changes to blue, and the depth changes to two.
+    @replace z.progress -> 3 for 3
+
+# reverse | What if orange comes last?
+
+Let's try that again. {first}Blue gets here first and writes down its two. {behind}Here comes orange. Will it cover up the blue?
+    @ drawing other = depth_test progress 0 reverse 1
+    @first other.progress -> 1 for 2
+    @behind other.progress -> 2.6 for 2
+
+Seven is greater than two. {reject}Orange loses the test at this pixel. But look over to the left, where blue never reached. Orange shows up just fine over there.
+    @reject other.progress -> 3 for 2
+
+# picture | The whole picture
+
+With opaque surfaces at different depths, we can {reverse}swap the drawing order and get the same picture. For something transparent like glass, we'd also need to blend colors to see through it.
+    @ drawing result = raster progress 1 cyan 1 centers 0 stroke 0 focus 1
+    @reverse result -> reverse 1 progress 0 for 1
+        result.progress -> 1 for 2
+
+And if we {more}make the pixels smaller, those steps get harder to spot. {lines}Look at the triangles again. That missing piece of the orange one was decided a single dot at a time.
+    @more result -> focus 0 detail 3 for 3 linear
+    @lines result.stroke -> 1 for 2

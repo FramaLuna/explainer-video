@@ -1,0 +1,81 @@
+language: en
+
+# dock | Ten crates, how many lifts?
+
+Can you get cargo to its destination sooner without making the ship sail any faster? {lift}Watch what happens while the ship is sitting still.
+    @ drawing p = port
+    @lift p.step -> 1 for 2
+
+There are ten crates on this truck. Move them {separate}one at a time and each crate makes exactly the same trip. {repeat}Up off the truck, across the dock, and down into the ship.
+    @separate p.step -> 4 for 2.4 linear
+    @repeat p.step -> 10 for 5 linear
+
+Now picture the port at the other end. {unload}How many times will the crane have to make that same trip in reverse?
+    @unload p.step -> 0 for 5 linear
+
+# together | One lift
+
+Let's try something different. Before the truck even leaves the factory, {pack}pack all ten crates into a shipping container. At the dock, {lift}pick up the whole container.
+    @ drawing p = port
+    @pack p.box -> 1 for 1
+    @lift p.trip -> 0.24 for 2
+
+{cross}Swing it across. {drop}Set it down. That's it. All ten crates are still inside, just the way you packed them at the factory.
+    @cross p.trip -> 0.76 for 1
+    @drop p.trip -> 1 for 1.5
+    p.output -> 0.52 for 5
+
+# deck | April 26, 1956
+
+On April twenty-sixth, nineteen fifty-six, {oil}a converted oil tanker sailed out of Newark, New Jersey. The ship was called the Ideal X.
+    @ drawing b = manifest
+    @oil b.oil -> 1 for 2
+
+{count}Up on deck sat fifty-eight metal containers. {length}Each one was thirty-five feet long, a little over ten meters.
+    @count b.count -> 58 for 2.3 linear
+    @length b.oil -> 0 for 2
+
+# gulf | From Newark to Houston
+
+To reach Houston, Texas, {south}the ship headed south along the Atlantic coast, {florida}rounded the tip of Florida and sailed into the Gulf of Mexico.
+    @ drawing r = coast
+    @south r.progress -> 0.42 for 1.1 linear
+    @florida r.progress -> 0.78 for 3 linear
+
+{arrival}Five days later it arrived in Houston. {trucks}Trucks were waiting at the dock, ready to take those same containers straight out onto the road.
+    @arrival r.progress -> 1 for 1.8
+    @trucks r.days -> 1 for 1
+
+# corners | Four points of contact
+
+There's a catch. {offset}What happens if the crane waiting at the second port was built to pick up a box of a different size?
+    @ drawing e = fittings turn -38
+    @offset e -> turn -12 offset 1.1 height 0.55 for 5
+
+Watch the corners. {miss}If the lifting points are even a little out of place, the crane can't lock on. {match}Line up all four corners and everything clicks into place.
+    @miss e.turn -> 34 for 4
+    @match e.offset -> 0 for 1.8
+    e.height -> 0 for 1.2
+
+Over time, the industry settled on {standards}standard dimensions and a common way to grip the corners. Now one company could build a crane that fit another company's containers.
+    @standards e.turn -> 100 for 8
+
+# inland | Beyond the port
+
+Think what that means for a factory hundreds of miles inland. {rail}It can send a container by train, {ship}transfer it to a ship, then put it on a truck for the last leg.
+    @ drawing t = train progress 0
+    @rail t.progress -> 1 for 1.5
+    @ship drawing b = ship progress 0
+    b.progress -> 1 for 1.2
+    drawing c = delivery progress 0
+    c.progress -> 1 for 1.4
+
+You pack the crates at the start {unpack}and unpack them at the end. Every time you switch vehicles along the way, all you move is the box around them.
+    @unpack c.load -> 0 for 3
+
+# payoff | Time at the dock
+
+And the ship? {cross}It still sails at exactly the same speed. The time we saved {depart}came from all those trips the crane no longer had to make while the ship was tied up.
+    @ drawing p = port box 1
+    @cross p.trip -> 1 for 3.3
+    @depart p.output -> 0.52 for 4

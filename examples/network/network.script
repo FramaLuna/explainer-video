@@ -1,0 +1,153 @@
+language: en
+
+# opening
+
+A brand-new neural network has no idea how to do its job. {title}Yet somehow it learns. To see how, picture something you already know how to do. {how}Walk down a mountain.
+    @ network r = 4 6 6 3 huge bottom
+    @title text t = "How a *neural network* learns" huge top
+        pulse r
+    @how pulse r
+
+# knobs | A function with adjustable knobs
+
+You feed in some data and out comes an {answer}answer. In between are {knobs}numbers we can adjust. Think of them as knobs.
+    @ diagram d = a "Input" -> b "Network" -> c "Output" big top one-by-one
+        next d
+    @answer next d, pulse d a b c
+    @knobs paint d.b data, text t = "The *knobs* are numbers" below top
+
+How many knobs? A network from {one}nineteen ninety-eight that could read checks had sixty thousand. {two}<GPT-2|G P T two> had one and a half billion. {three}<GPT-3|G P T three> had a hundred and seventy-five billion.
+    @one bars b = "LeNet, 1998" 0.06 "GPT-2, 2019" 1500 "GPT-3, 2020" 175000 unit "millions" bottom one-by-one
+    @two next b
+    @three next b
+
+Nobody turns those by hand. {question}So how do we find a good setting for every single one?
+    @question flash b.GPT-3
+
+# error | How far off are we?
+
+Let's start small. These {points}dots are the data, and our entire network is just {line}a straight line with one knob that controls its slope.
+    @ chart g = x 0..6 y 0..7 left
+    @points points d = g 1 1.2 / 2 1.8 / 3 3.3 / 4 3.9 / 5 5.2
+    @line curve f = g "0.3x"
+
+At zero point three, the line {bad}misses by quite a bit. Turn the knob {raise}up and the line moves closer. Keep going {overshoot}past the best fit and the error grows again.
+    @bad text t = "setting = 0.3" right
+        text e = "error: *high*" below right
+    @raise f -> "1.02x" for 1.5, t -> "setting = 1.02", e -> "error: *low*"
+    @overshoot f -> "1.8x", t -> "setting = 1.8", e -> "error: *high* again"
+
+So every possible setting {score}has an error of its own. Plot those errors and {valley}a valley appears. Learning means {bottom}finding our way to the bottom.
+    @score clear
+        chart v = x -3..3 y 0..9
+    @valley curve c = v "x^2" blue "error"
+    @bottom point p = c 2.6 pink
+        p -> 0 for 1.6
+
+# slope | Which way is downhill?
+
+There's a catch. The network can't see the whole valley. {stand}Imagine standing in one spot with your eyes closed. All you can feel is {tilt}the slope of the ground under your feet.
+    @ chart g = x -3..3 y -1..9 left
+        curve c = g "x^2" blue
+    @stand point p = c 2
+    @tilt tangent t = p, value v = "slope: " slope p big right
+
+That slope is the {derivative}derivative. Here, a {positive}positive slope means the bottom is to your left. A {negative}negative slope means it's to your right. At the {bottom}bottom, the slope is zero.
+    @derivative formula d = "\frac{d}{dx}\,x^2 = \data{2x}" below right
+    @positive p -> 1.4
+    @negative p -> -1.7
+    @bottom p -> 0
+
+# rule | One step downhill
+
+Here's the rule. {look}Check the slope, then {step}take a small step in the opposite direction. The number that scales the step is called the {rate}learning rate.
+    @ formula r = "x_{\text{new}} = \ ?" big top
+    @look r -> "x_{\text{new}} = x - \text{slope}"
+    @step flash r
+    @rate r -> "x_{\text{new}} = x - \data{\text{rate}}\cdot\text{slope}"
+
+Let's set the learning rate to zero point one. {start}Start at three. The slope is six, {down}so we subtract six tenths and land at two point four. {again}Do it again, and {repeat}once more. In three steps the error {drop}falls from nine to about two point four.
+    @start table t = step x slope error / 0 3 6 9 / 1 2.4 4.8 5.76 / 2 1.92 3.84 3.69 / 3 1.54 3.07 2.36 big one-by-one
+        next t
+    @down next t
+    @again next t
+    @repeat next t
+    @drop paint t.error data
+
+# rate | Choosing a step size
+
+What if we take a huge step? We {jump}shoot right past the bottom and land on the other side, {high}higher than we started. {grow}Each step makes things worse. That's why choosing the learning rate takes some care.
+    @ chart g = x -3..3 y -0.5..9
+        curve c = g "x^2" blue, text t = "learning rate = 1.1" bottom
+        point p = c 1 pink
+    @jump p -> -1.2 for 0.6
+    @high p -> 1.44 for 0.6
+    @grow p -> -1.73 for 0.5
+        p -> 2.07 for 0.5
+        p -> -2.49 for 0.5
+        p -> 2.98 for 0.5
+
+# mountain | Two knobs make a landscape
+
+Add a second knob and the error curve becomes a {landscape}landscape. Every point on the floor {pair}stands for one pair of settings. The height above that point tells us the error.
+    @ space e = x -3..3 y -3..3 z 0..5
+    @landscape surface s = e "0.28*(x^2+y^2)+0.9*sin(1.6x)*cos(1.3y)+1.2"
+    @pair rotate e 40 for 3
+
+Let's put the network {place}somewhere on this hill and apply the same rule. {feel}Feel the slope, take a step, then another, {roll}and down we go to the bottom of a valley.
+    @place ball b = s -1 2.9, look e -75 40 for 1.5
+    @roll trail c = s -1 2.9 steps 40 pace 0.1 pink for 3
+
+But look at the {others}other valleys. {second}Start somewhere else and we end up in a different place. {turn}Real networks can have billions of dimensions. Even then, many different settings can work well.
+    @second ball b2 = s 2.6 1.9 ink
+        trail c2 = s 2.6 1.9 steps 40 pace 0.1 ink for 2
+    @turn rotate e 60 for 7
+
+# gradient | The gradient
+
+How do we find downhill when there are so many directions? {each}Try one knob at a time. How fast does the error change if I turn just this one? {join}Put all those answers together into a single arrow.
+    @ text q = "Which way is *downhill*?" big
+    @each formula g = "\frac{\partial E}{\partial p_1}" big
+    @join g -> "\nabla E = \left(\frac{\partial E}{\partial p_1},\ \frac{\partial E}{\partial p_2},\ \dots,\ \frac{\partial E}{\partial p_n}\right)" for 1.6
+
+That arrow is the {name}gradient. It points in the direction of steepest ascent. {opposite}We go the other way.
+    @name text t = "The *gradient* points uphill" bottom
+    @opposite g -> "p_{\text{new}} = p - \text{rate}\cdot\nabla E", t -> "We go *the other way*"
+
+# backward | Working backward
+
+We still need a way to calculate billions of slopes. {forward}First the input travels forward through the layers. At the very end, we {compare}measure the error.
+    @ diagram d = a "Input" -> b "Layer 1" -> c "Layer 2" -> f "Error" big
+    @forward pulse d a b c f
+    @compare paint d.f bad
+
+Now we work {back}backward. How sensitive is that error to a change in this layer? {chain}Multiply the sensitivity we already found for the next layer by how fast that layer changes with this one. That's the chain rule.
+    @back paint d.c data
+        wait 0.6
+        paint d.b data
+    @chain formula k = "\frac{\partial E}{\partial c_1} = \data{\frac{\partial E}{\partial c_2}}\cdot\frac{\partial c_2}{\partial c_1}" bottom
+
+# code | Putting it together in Python
+
+Here's what {all}training looks like. {forward}Get an answer and measure the error. {back}One line computes all the slopes, working backward. {step}Then each knob takes its own small step. Repeat that {repeat}a thousand times.
+    @all code c = train.py#loop
+    @forward focus c 2..3
+    @back focus c 5
+    @step focus c 7..8
+    @repeat focus c 1
+
+# recap | The big picture
+
+So a {one}network is a function with adjustable knobs. The {two}error tells us how far off we are. The {three}gradient tells us which way makes it worse the fastest. And {four}learning means taking lots of little steps the other way.
+    @one list l = "Network: a function with knobs" "Error: how far off we are" "Gradient: steepest uphill direction" "Learning: small steps downhill" big
+    @two next l
+    @three next l
+    @four next l
+
+Picture that whole process at once and what do you see? {end}A ball rolling down a mountain.
+    @ clear
+        space e = x -3..3 y -3..3 z 0..5 no-axes for 0.3
+        look e -80 40 for 0.2
+        meanwhile rotate e 45 for 7
+        surface s = e "0.28*(x^2+y^2)+0.9*sin(1.6x)*cos(1.3y)+1.2" for 0.8, ball b = s -1 2.9
+    @end trail c = s -1 2.9 steps 40 pace 0.1 pink for 2.5

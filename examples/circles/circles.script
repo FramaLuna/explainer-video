@@ -1,0 +1,64 @@
+language: en
+
+# edge | Can circles draw a straight line?
+
+Follow the gold ball as it rolls around this hoop. {lower}Now lower your head until your eyes are exactly level with the rim. What path does the ball seem to follow?
+    @ drawing a = ring angle 0
+    meanwhile a.angle -> 900 for 14 linear
+    @lower a.height -> 0 for 4
+
+It goes back and forth in a straight line. {raise}Look down from above and you can see the trick. We hid the part of the motion that carries it away from us. Could we get that same straight line with everything in plain sight?
+    @raise a.height -> 65 for 3
+    a.angle -> 1260 for 5 linear
+
+# mirror | A pair of mirror images
+
+Let's draw on a sheet of paper. {first}Spin a blue hand like the hand of a clock running backward. {second}Next to it, put a pink hand of exactly the same length.
+    @ drawing g = hands turns 0
+    @first g.turns -> 1 for 3.2 linear
+    @second g.second -> 1
+
+Both hands start out pointing right. {spin}In the time it takes the blue hand to go all the way around, the pink one makes a full turn the other way. {pause}Let's stop them here.
+    @spin g.turns -> 2 for 4 linear
+    @pause g.turns -> 2.15 for 1.2
+
+{height}Look how far the blue tip has risen above the center line. The pink tip has dropped just as far. {test}Try another angle. The two hands are mirror images, so those vertical distances always cancel.
+    @height g.parts -> 1
+    @test g.turns -> 2.64 for 4
+
+# addition | One hand rides on the other
+
+Let's {rewind}back up a little for a better view. Here's the key move. {join}Slide the center of the pink circle onto the blue tip. Keep both hands pointing exactly where they were.
+    @ drawing s = hands turns 2.64 second 1 parts 1
+    @rewind s.turns -> 2.36 for 2
+    @join s.shift -> 1 for 3
+
+To reach the gold dot, {step}go up along the blue hand, then down along the pink one. You're back at the same height. {left}But look how far you went to the left. Those two distances add up.
+    @step s.turns -> 2.28 for 2
+    @left s.turns -> 2.5 for 3
+
+{start}When both hands point right, you reach the other end. What shape will the gold dot draw if we let it leave a trail?
+    @start s -> turns 3 parts 0 for 4
+
+{trace}There it goes. It races through the middle, slows down as it approaches each end, and comes to a complete stop for an instant before it turns around.
+    @trace s -> turns 4 trail 1 for 10 linear
+
+# ellipse | What if one hand is shorter?
+
+Let's change one thing. {shorten}Cut the pink hand in half. {top}When the blue hand points straight up, the pink one can only undo half the climb. That leaves us half a unit above the line.
+    @ drawing e = hands second 1 shift 1 turns 0 guide 1
+    @shorten e -> radius 0.5 guide 0 lengths 1 for 2
+    @top e -> turns 0.25 parts 1 for 2.5
+
+{side}When both point left, we travel a unit and a half. {draw}Now connect all the points along the way. That flattened loop is an ellipse.
+    @side e.turns -> 0.5 for 2
+    @draw e -> turns 1 parts 0 for 1.2
+    e -> turns 2 trail 1 for 4 linear
+
+{zero}Shrink the pink hand to zero and we're left with the blue circle. {grow}Now let it grow. The closer the hands get in length, the flatter the ellipse becomes. {equal}And when they match, there's our straight line again.
+    @zero e.radius -> 0 for 2
+    @grow e -> turns 3 radius 0.8 for 5
+    @equal e -> turns 4 radius 1 for 4
+
+{end}It's the same motion we saw with the gold ball. Only now we can watch from above and see exactly how one hand cancels every rise and fall of the other.
+    @end e -> turns 5.75 lengths 0 parts 1 for 8.5 linear

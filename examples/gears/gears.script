@@ -1,0 +1,67 @@
+language: en
+
+# gearbox | One turn in, how many out?
+
+Let's take a peek inside a gearbox. {open}Lift the lid and there are two wheels with teeth. {spin}If the orange wheel makes one full turn, how far will the blue one get?
+    @ drawing box = gearbox
+    @open box.lid -> 1 for 2
+    @spin box.turns -> 1 for 4 linear
+
+{top}Look straight down at the two white dots. {again}The dot on the small gear comes right back to where it started. The one on the big gear ends up on the opposite side.
+    @top box.height -> 87 for 2
+    @again box.turns -> 2 for 5 linear
+
+# contact | One tooth at a time
+
+Let's zoom in on {zoom}the spot where the gears meet. One orange tooth fits into the gap between two blue teeth. {push}As it rises, it pushes the tooth just above it.
+    @ drawing pair = gear_train
+    @zoom pair.detail -> 1 for 2
+    @push pair.turns -> 0.083333 for 2
+
+{next}Here comes the next tooth, and the next. {centers}Now look at the centers. The same upward motion happens on the right of one wheel and the left of the other. {spin}That's why they turn in opposite directions.
+    @next pair.turns -> 0.25 for 3 linear
+    @centers pair.detail -> 0 for 2
+    @spin pair.turns -> 1 for 4 linear
+
+# count | Count the teeth
+
+The small gear has {teeth}twelve teeth and the big one has twenty-four. {trace}Follow the white dots. By the time the orange gear has made half a turn, six teeth have passed the point of contact.
+    @ drawing teeth = gear_train
+    @teeth teeth.count -> 1
+    @trace teeth -> turns 0.5 trail 1 for 6
+
+Six out of twenty-four. That's a quarter turn for the big gear. {rest}Let the next six teeth go by. {half}One full turn in, half a turn out. We've cut the rotation speed in half.
+    @rest teeth.turns -> 1 for 2
+    @half teeth.final -> 1 for 1
+
+# torque | A longer lever
+
+What do we get in return for giving up speed? {door}Think of opening a door. {far}The farther you push from the hinge, the easier it is to swing the door open. {back}The same idea works here.
+    @ drawing arm = gear_train
+    @door arm.door -> 1 for 0.6
+    @far arm.radius -> 1 for 3
+    @back arm -> door 0 lever 1 for 1
+
+The teeth push on each other with equal and opposite forces. {small}The small gear has a radius of two centimeters. {large}The big one has a radius of four. The same tangential force acting twice as far from the center gives us {double}twice the torque.
+    @small flash arm.input
+    @large flash arm.output
+    @double flash arm.output
+
+That's for ideal gears turning at a steady speed. {run}In a real gearbox, friction turns some of the input energy into heat.
+    @run arm.lever -> 0 for 0.7
+        arm.turns -> 1 for 5 linear
+
+# idler | A gear in the middle
+
+Here's an experiment. {open}Pull the gears apart and {insert}slip a third gear between them. Before we start them up, make a prediction. Will the output change direction, change speed, or both?
+    @ drawing three = gear_train count 1
+    @open three.gap -> 1 for 1.5
+    @insert three.idler -> 1 for 1.7
+
+{one}The orange gear makes the purple gear turn the other way. {two}The purple one reverses the direction again. Now the two outer gears turn the same way.
+    @one three.turns -> 0.25 for 2.6
+    @two three.turns -> 0.5 for 3
+
+{count}Count the teeth going by. For every twelve teeth that pass on one side of the purple gear, twelve pass on the other. {result}The blue gear still turns halfway around. We reversed the output and kept the same speed reduction.
+    @count three -> turns 1 trail 1 for 5
+    @result three.final -> 1 for 1
