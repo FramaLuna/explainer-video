@@ -60,7 +60,7 @@ priv func series2(e: *SceneGraph,pl: *Brush,identifier: &strview,mode_id: &strvi
     if mode_id != "revisa":
         png := encode_png(Image{i32(l.w*3),i32(l.h),pix})
         defer free(png)
-        if write_file("salida/painter/"+identifier+"2.png",png) is FsError:
+        if write_file("build/painter/"+identifier+"2.png",png) is FsError:
             panic("Could not save "+identifier)
     print(identifier," ok")
     return true
@@ -78,7 +78,7 @@ func main():
     if mode_id == "banco":
         assert series2(ptr(e),pl,"banco",mode_id)
         return
-    _ = make_dir("salida/painter")
+    _ = make_dir("build/painter")
     success := true
     for identifier in ["celula","circuito","rutas","volcan","cronologia","latido","interferencia","ranking","paisaje","letras"]:
         if args().len < 3 or args()[2] == identifier:

@@ -55,8 +55,8 @@ func typeset(formulas: &listview[&strview], directory: &strview) -> TexError?: #
     for f in remaining:
         tex_source += "\\begin{preview}$\\displaystyle " + replace(f,"\\dim{","\\tenue{") + "$\\end{preview}\n"
     tex_source += "\\end{document}\n"
-    _ = write_file(directory + "/todas.tex", tex_source)
-    exited := run_with_output(ptr(["latex", "-interaction=nonstopmode", "-halt-on-error", "todas.tex"]), directory)
+    _ = write_file(directory + "/formulas.tex", tex_source)
+    exited := run_with_output(ptr(["latex", "-interaction=nonstopmode", "-halt-on-error", "formulas.tex"]), directory)
     if exited is FsError:
         return TexError{"", tr("Could not find latex; install MiKTeX or TeX Live","no encuentro latex; hace falta MiKTeX o TeX Live")}
     if exited.0 != 0:
@@ -68,7 +68,7 @@ func typeset(formulas: &listview[&strview], directory: &strview) -> TexError?: #
             elif starts_with(log_line, "l."):
                 which = (parse_int(words(log_line[2:])[0]) ifnull 0) - 11
         return TexError{remaining[clamp(which, 0, remaining.len - 1)], message}
-    other := run_with_output(ptr(["dvisvgm", "--no-fonts", "--exact-bbox", "-v0", "-p1-", "-o", "p%p.svg", "todas.dvi"]), directory)
+    other := run_with_output(ptr(["dvisvgm", "--no-fonts", "--exact-bbox", "-v0", "-p1-", "-o", "p%p.svg", "formulas.dvi"]), directory)
     if other is FsError or other.0 != 0:
         return TexError{"", tr("dvisvgm could not extract the outlines","dvisvgm no pudo sacar los contornos")}
     digit_count := ("" + remaining.len).len

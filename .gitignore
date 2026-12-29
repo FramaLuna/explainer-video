@@ -1,11 +1,10 @@
 **/cache/*
 !**/cache/tex/
-**/cache/tex/todas.*
+**/cache/tex/formulas.*
 *.mp4
 *.srt
 /video
 /video.exe
 /lib/
-/voz/
-/salida/
-hoja*.png
+/build/
+sheet*.png

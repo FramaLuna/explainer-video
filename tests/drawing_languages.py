@@ -12,7 +12,7 @@ from pathlib import Path
 
 ENGINE = Path(sys.argv[1]).resolve()
 OLD = Path(sys.argv[2]).resolve() if len(sys.argv) > 2 else None
-OUT = Path("salida/drawing_languages/code")
+OUT = Path("build/drawing_languages/code")
 OUT.mkdir(parents=True, exist_ok=True)
 FIXTURES = Path("tests/es")
 for asset in ("foto.png", "velero.obj", "velero.mtl", "python/datos.csv", "python/datos.json"):

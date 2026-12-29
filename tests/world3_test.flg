@@ -27,11 +27,11 @@ func save(g: *GPU3,m: *World3,identifier: &strview,w: i64 = 960,h: i64 = 540):
         output_data[4*k+1] = u8(min(255,((c >> 8) and 255)+a*17/255))
         output_data[4*k+2] = u8(min(255,(c and 255)+a*22/255))
     png := encode_png(Image{i32(w),i32(h),output_data})
-    _ = write_file("salida/world3/"+identifier+".png",png)
+    _ = write_file("build/world3/"+identifier+".png",png)
     free(png)
 
 func main():
-    _ = make_dir("salida/world3")
+    _ = make_dir("build/world3")
     if args().len > 1:
         benchmark3()
         return

@@ -45,13 +45,13 @@ func series_name(e: *SceneGraph,pl: *Brush,identifier: &strview,benchmark: bool)
                     pix[i*4+2] = u8(c and 255)
                 png := encode_png(Image{i32(l.w),i32(l.h),pix})
                 defer free(png)
-                _ = write_file("salida/world3/"+identifier+k+".png",png)
+                _ = write_file("build/world3/"+identifier+k+".png",png)
     if benchmark:
         print(identifier," ",fixed((clock()-t)*1000.0/f64(n),2)," ms/frame")
 
 func main():
     benchmark := args().len > 1
-    _ = make_dir("salida/world3")
+    _ = make_dir("build/world3")
     e := SceneGraph{}
     for identifier in ["SourceSansPro-Regular.ttf","CascadiaMono.ttf","SourceSansPro-SemiBold.ttf"]:
         data_buf := read_file("src/fonts/"+identifier)

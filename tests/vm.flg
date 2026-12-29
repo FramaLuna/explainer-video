@@ -32,7 +32,7 @@ priv func verify_worker(p: *Program, t: f64):
 priv func must_fail(code_block: &strview, hint: &strview):
     a: Arena
     defer free(a)
-    filepath := "salida/vm/error.py"
+    filepath := "build/vm/error.py"
     _ = write_file(filepath,code_block as &bytesview)
     p := new_program(a)
     builtins_py(p)
@@ -48,7 +48,7 @@ priv func must_fail(code_block: &strview, hint: &strview):
     print(error)
 
 func main():
-    _ = make_dir("salida/vm")
+    _ = make_dir("build/vm")
     lang.ui = "es"
     shared_mem: Arena
     defer free(shared_mem)

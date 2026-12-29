@@ -93,7 +93,7 @@ def read(lang):
 
 
 def run(engine, lang, blocks):
-    folder = ROOT / "salida" / "guides" / lang
+    folder = ROOT / "build" / "guides" / lang
     folder.mkdir(parents=True, exist_ok=True)
     en = lang == "en"
     for i, (kind, body) in enumerate(blocks):

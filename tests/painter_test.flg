@@ -30,7 +30,7 @@ priv func png2(l: *Canvas, identifier: &strview, x: i64 = 0, y: i64 = 0, zoom: i
             pix[k] = u8((c>>16) and 255)
             pix[k+1] = u8((c>>8) and 255)
             pix[k+2] = u8(c and 255)
-    _ = write_file("salida/painter/"+identifier+".png",encode_png(Image{i32(w),i32(h),pix}))
+    _ = write_file("build/painter/"+identifier+".png",encode_png(Image{i32(w),i32(h),pix}))
     free(pix)
 
 priv func background2(c: u32) -> Style2:
@@ -82,10 +82,10 @@ priv func plate2(p: *Brush, e: *SceneGraph):
     arc2(s,1575,445,236,252,202,338)
     _ = text2(p,e,0,0,"Light follows the curve",46,2,0.5,Style2{background=ink},s)
     f := "\\frac{1}{\\sqrt{2\\pi}}e^{-x^2/2}"
-    err := typeset(ptr([f]),"salida/painter/tex")
+    err := typeset(ptr([f]),"build/painter/tex")
     if err is TexError:
         panic(err.message)
-    _ = formula2(p,e,1575,355,formula_of(f,"salida/painter/tex"),62)
+    _ = formula2(p,e,1575,355,formula_of(f,"build/painter/tex"),62)
     title2(p,e,90,555,"04    Path interpolation")
     one := Path2{}
     two := Path2{}
@@ -259,7 +259,7 @@ priv func samples2(p: *Brush,e: *SceneGraph):
     _ = paint2(p,s,a)
     title2(p,e,80,500,"Image as paint")
     # Fall back to the bundled PNG if the optional JPEG is missing.
-    data_buf := read_file("salida/painter/foto.jpg")
+    data_buf := read_file("build/painter/photo.jpg")
     jpg := data_buf is &bytes
     if data_buf is FsError:
         data_buf = read_file("tests/es/foto.png")

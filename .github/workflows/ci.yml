@@ -16,7 +16,7 @@ permissions:
 
 env:
   FLAG: 0.9.0
-  VIDEO_VOZ: ${{ github.workspace }}/voz
+  VIDEO_VOICE_DIR: ${{ github.workspace }}/build/voice
 
 jobs:
   test:
@@ -68,14 +68,14 @@ jobs:
           n=flag-$FLAG-${{ matrix.platform }}
           curl -fsSL --retry 3 -o flag.tar.gz https://github.com/FramaLuna/flag-lang/releases/download/v$FLAG/$n.tar.gz
           echo "${{ matrix.flag }}  flag.tar.gz" | { sha256sum -c 2>/dev/null || shasum -a 256 -c; }
-          mkdir -p salida && tar xzf flag.tar.gz -C salida
-          echo "FLAGC=$PWD/salida/$n/bin/flagc" >> "$GITHUB_ENV"
+          mkdir -p build && tar xzf flag.tar.gz -C build
+          echo "FLAGC=$PWD/build/$n/bin/flagc" >> "$GITHUB_ENV"
 
       - uses: actions/cache@v6
         with:
           path: |
-            salida/bajado
-            voz
+            build/downloads
+            build/voice
           key: libraries-${{ matrix.platform }}-${{ hashFiles('libraries.sh', 'src/recorder-linux.sh') }}
       - run: ./libraries.sh ${{ matrix.platform }}
         env:
@@ -85,12 +85,12 @@ jobs:
       - name: Record without FFmpeg on PATH
         if: runner.os != 'Windows'
         run: |
-          mkdir -p salida/prueba
-          PATH=/nonexistent ./video examples/light/luz.guion salida/prueba/native.mp4 -escena entrada -sin-voz -alto 270 -fps 10 2>&1 | tee salida/record.log
-          if grep -i ffmpeg salida/record.log; then exit 1; fi
+          mkdir -p build/tests
+          PATH=/nonexistent ./video examples/light/luz.guion build/tests/native.mp4 -escena entrada -sin-voz -alto 270 -fps 10 2>&1 | tee build/record.log
+          if grep -i ffmpeg build/record.log; then exit 1; fi
           python3 - <<'PY'
           import json, pathlib, subprocess
-          path = pathlib.Path('salida/prueba/native.mp4')
+          path = pathlib.Path('build/tests/native.mp4')
           raw = path.read_bytes()
           assert 0 < raw.find(b'moov') < raw.find(b'mdat'), 'MP4 is not ready for progressive playback'
           tracks = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-show_streams', '-of', 'json', path]))['streams']
@@ -120,15 +120,15 @@ jobs:
         with:
           name: test-${{ matrix.platform }}
           path: |
-            salida/prueba/*.png
-            salida/prueba/*.mp4
+            build/tests/*.png
+            build/tests/*.mp4
           retention-days: 7
 
       - run: ./package.sh ${{ matrix.platform }}
       - uses: actions/upload-artifact@v7
         with:
           name: package-${{ matrix.platform }}
-          path: salida/paquetes/*
+          path: build/packages/*
           if-no-files-found: error
 
   release:

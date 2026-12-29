@@ -57,7 +57,7 @@ priv func rectangles2():
         assert output_data == b.nv12
 
 priv func decimals2():
-    compiled := "salida/decimal2.py"
+    compiled := "build/decimal2.py"
     assert write_file(compiled,"def dibuja(v=0):\n    formula(960,540,f\"x = {v:.2f} V\",tam=80)\n") is null
     shared_mem: Arena
     a: Arena
@@ -78,7 +78,7 @@ priv func decimals2():
             panic(d.error)
         formula := "x = "+fixed(v,2)+" V"
         # Typeset the literal reference directly with LaTeX.
-        literal := "salida/literal2.py"
+        literal := "build/literal2.py"
         assert write_file(literal,"def dibuja():\n    formula(960,540,\""+formula+"  \",tam=80)\n") is null
         ref,invalid := load_drawing(shared_mem,literal)
         assert invalid == ""
@@ -94,8 +94,8 @@ priv func contours2():
     e := SceneGraph{}
     p := brush2(painter(540,BACKGROUND))
     l := p.painter.canvas
-    filename := "salida/contours2.py"
-    assert write_file("salida/bom2.json","\xef\xbb\xbf[100,100]") is null
+    filename := "build/contours2.py"
+    assert write_file("build/bom2.json","\xef\xbb\xbf[100,100]") is null
     assert write_file(filename,"def dibuja():\n    x,y = lee_json('bom2.json')\n    rect(x,y,200,200,borde='tinta',ancho=6)\n    camino([(400,100),(600,100),(500,300)],cerrado=True,color='verde',ancho=5)\n    camino([(700,100),(900,100),(800,300)],cerrado=True,color='verde',relleno=True)\n") is null
     prog,err := load_drawing(a,filename)
     assert err == ""
@@ -108,7 +108,7 @@ priv func contours2():
     assert l.surface_pixels[440*l.w+400] == CACHE
 
 func main():
-    _ = make_dir("salida")
+    _ = make_dir("build")
     contours2()
     rectangles2()
     decimals2()

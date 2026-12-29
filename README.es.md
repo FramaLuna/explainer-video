@@ -97,10 +97,10 @@ python3 guide/check.py ./video
 ./install.sh                     # o ./install.sh ~/.codex/skills
 ```
 
-`./install.sh` instala en Claude Code por defecto y guarda las versiones anteriores de ambos nombres en `salida/`. El diseño del motor está en [DESIGN.md](DESIGN.md) y los cambios por versión en [CHANGELOG.md](CHANGELOG.md).
+`./install.sh` instala en Claude Code por defecto y guarda una copia de la instalación anterior en `build/`. El diseño del motor está en [DESIGN.md](DESIGN.md) y los cambios por versión en [CHANGELOG.md](CHANGELOG.md).
 
 ## Licencias
 
 El motor es [MIT](LICENSE). La voz es [Supertonic 3](https://huggingface.co/Supertone/supertonic-3), de Supertone, bajo OpenRAIL-M, que pone condiciones de uso: se baja aparte y no viene en este repositorio. Las tipografías son Source Sans Pro (Adobe) y Cascadia Mono (Microsoft), bajo licencia OFL. Las costas de los mapas son de [Natural Earth](https://www.naturalearthdata.com), de dominio público.
 
-Los paquetes incluyen [ONNX Runtime](https://github.com/microsoft/onnxruntime), DirectML en Windows y [wgpu-native](https://github.com/gfx-rs/wgpu-native) en Linux y Mac. En Linux se suma un ejecutable independiente de FFmpeg con x264 bajo la GPL, junto con su código fuente y las instrucciones de compilación en `lib/ffmpeg-source.tar`. Las licencias de terceros están en `licencias/`.
+Los paquetes incluyen [ONNX Runtime](https://github.com/microsoft/onnxruntime), DirectML en Windows y [wgpu-native](https://github.com/gfx-rs/wgpu-native) en Linux y Mac. En Linux se suma un ejecutable independiente de FFmpeg con x264 bajo la GPL, junto con su código fuente y las instrucciones de compilación en `lib/ffmpeg-source.tar`. Las licencias de terceros están en `licenses/`.

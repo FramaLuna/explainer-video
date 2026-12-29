@@ -6,7 +6,7 @@ if [ -z "$S" ]; then
     case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) S=windows;; Darwin) S=macos;; *) S=linux;; esac
     case "$(uname -m)" in arm64|aarch64) S=$S-arm64;; *) S=$S-x86_64;; esac
 fi
-D=salida/bajado; mkdir -p $D lib lib/licencias
+D=build/downloads; mkdir -p $D lib lib/licenses
 download() { # URL, filename, sha256
     [ -f "$D/$2" ] || curl -fsSL --retry 3 -o "$D/$2" "$1"
     if command -v sha256sum > /dev/null; then h=$(sha256sum "$D/$2"); else h=$(shasum -a 256 "$D/$2"); fi
@@ -16,14 +16,14 @@ ort() { # ONNX Runtime platform, sha256, filename, destination
     n=onnxruntime-$1-1.23.2
     download https://github.com/microsoft/onnxruntime/releases/download/v1.23.2/$n.tgz $n.tgz $2
     tar xzf $D/$n.tgz -C $D
-    cp -L $D/$n/lib/$3 lib/$4; cp $D/$n/LICENSE lib/licencias/onnxruntime.txt; cp $D/$n/ThirdPartyNotices.txt lib/licencias/onnxruntime-terceros.txt
+    cp -L $D/$n/lib/$3 lib/$4; cp $D/$n/LICENSE lib/licenses/onnxruntime.txt; cp $D/$n/ThirdPartyNotices.txt lib/licenses/onnxruntime-third-party.txt
 }
 wgpu() { # wgpu-native platform, sha256, filename
     n=wgpu-$1-release
     download https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1/$n.zip $n.zip $2
     mkdir -p $D/$n && unzip -qo $D/$n.zip -d $D/$n
     cp $D/$n/lib/$3 lib/
-    download https://raw.githubusercontent.com/gfx-rs/wgpu-native/v29.0.1.1/LICENSE.MIT wgpu-MIT.txt "$W" && cp $D/wgpu-MIT.txt lib/licencias/wgpu-native.txt
+    download https://raw.githubusercontent.com/gfx-rs/wgpu-native/v29.0.1.1/LICENSE.MIT wgpu-MIT.txt "$W" && cp $D/wgpu-MIT.txt lib/licenses/wgpu-native.txt
 }
 W=c7fea58d1cfe49634cd92e54fc10a9d871f4b275321a4cd8c09e449122caaeb4
 case $S in
@@ -31,8 +31,8 @@ windows-x86_64)
     download https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/1.23.0 ortdml.zip a33ec2382b3c440bab74042a135733bb6e5085f293b908d3997688a58fe307e7
     download https://www.nuget.org/api/v2/package/Microsoft.AI.DirectML/1.15.4 dml.zip 4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9
     unzip -qjo $D/ortdml.zip runtimes/win-x64/native/onnxruntime.dll -d lib; unzip -qjo $D/dml.zip bin/x64-win/DirectML.dll -d lib
-    unzip -qp $D/ortdml.zip LICENSE > lib/licencias/onnxruntime.txt; unzip -qp $D/ortdml.zip ThirdPartyNotices.txt > lib/licencias/onnxruntime-terceros.txt
-    unzip -qp $D/dml.zip LICENSE.txt > lib/licencias/DirectML.txt; unzip -qp $D/dml.zip ThirdPartyNotices.txt > lib/licencias/DirectML-terceros.txt;;
+    unzip -qp $D/ortdml.zip LICENSE > lib/licenses/onnxruntime.txt; unzip -qp $D/ortdml.zip ThirdPartyNotices.txt > lib/licenses/onnxruntime-third-party.txt
+    unzip -qp $D/dml.zip LICENSE.txt > lib/licenses/DirectML.txt; unzip -qp $D/dml.zip ThirdPartyNotices.txt > lib/licenses/DirectML-third-party.txt;;
 linux-x86_64)
     ort linux-x64 1fa4dcaef22f6f7d5cd81b28c2800414350c10116f5fdd46a2160082551c5f9b libonnxruntime.so.1.23.2 libonnxruntime.so
     wgpu linux-x86_64 95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a libwgpu_native.so;;
@@ -55,7 +55,7 @@ if [[ $S == linux-* && ${BUILD_RECORDER:-0} == 1 ]]; then
     cp src/recorder-linux.sh "$D/"
     if [ ! -x "$D/ffmpeg" ]; then bash "$D/recorder-linux.sh"; fi
     cp "$D/ffmpeg" lib/
-    cp "$D/ffmpeg-GPLv2.txt" "$D/x264-COPYING.txt" lib/licencias/
+    cp "$D/ffmpeg-GPLv2.txt" "$D/x264-COPYING.txt" lib/licenses/
     tar cf lib/ffmpeg-source.tar -C "$D" ffmpeg-7.1.6.tar.xz x264-31e19f9.tar.gz recorder-linux.sh
 fi
 echo "lib/ for $S:"; ls -la lib | awk 'NR>1 && $5>1000 {print "  "$5, $9}'

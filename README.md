@@ -97,10 +97,10 @@ python3 guide/check.py ./video
 ./install.sh                     # or ./install.sh ~/.codex/skills
 ```
 
-`./install.sh` defaults to Claude Code and backs up both skill names under `salida/`. See [DESIGN.md](DESIGN.md) for the engine architecture and [CHANGELOG.md](CHANGELOG.md) for release notes.
+`./install.sh` defaults to Claude Code and backs up an existing installation under `build/`. See [DESIGN.md](DESIGN.md) for the engine architecture and [CHANGELOG.md](CHANGELOG.md) for release notes.
 
 ## Licenses
 
 The engine is [MIT](LICENSE). [Supertonic 3](https://huggingface.co/Supertone/supertonic-3) by Supertone downloads separately under OpenRAIL-M, which imposes usage conditions. Source Sans Pro (Adobe) and Cascadia Mono (Microsoft) use the OFL. Coastlines come from [Natural Earth](https://www.naturalearthdata.com) and are in the public domain.
 
-Release packages include [ONNX Runtime](https://github.com/microsoft/onnxruntime), DirectML on Windows and [wgpu-native](https://github.com/gfx-rs/wgpu-native) on Linux and macOS. Linux packages also include a standalone GPL FFmpeg executable with x264, plus sources and build instructions in `lib/ffmpeg-source.tar`. Third-party licenses are in `licencias/`.
+Release packages include [ONNX Runtime](https://github.com/microsoft/onnxruntime), DirectML on Windows and [wgpu-native](https://github.com/gfx-rs/wgpu-native) on Linux and macOS. Linux packages also include a standalone GPL FFmpeg executable with x264, plus sources and build instructions in `lib/ffmpeg-source.tar`. Third-party licenses are in `licenses/`.
