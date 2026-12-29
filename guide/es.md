@@ -33,7 +33,9 @@ Entregá el video incrustado, el enlace al `.mp4` y, en Windows, la ruta para pe
 
 Empezá con el idioma de la narración y, si querés, la voz. Elegí una voz de `F1` a `F5` o de `M1` a `M5` (por defecto `M3`). Para portugués, por ejemplo, poné `idioma: pt` y escribí la narración y los rótulos en portugués. Podés mezclar las palabras del motor en español e inglés. Con `-lang es` pedís los mensajes en español.
 
-Los 31 códigos de idioma admitidos son `ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi`. Salvo en inglés y español, escribí en letras los números ambiguos de la narración.
+Usá `video -voces` para ver las voces instaladas o `video -proba-voz F2 sample.wav` para escuchar una. Para otros modelos e idiomas, consultá [Cómo agregar una voz](voces.md).
+
+Los 31 códigos de idioma de las voces incluidas son `ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi`. Salvo en inglés y español, escribí en letras los números ambiguos de la narración.
 
 ```text
 idioma: es
@@ -142,4 +144,4 @@ El color también puede ser `"#rrggbb"`.
 - Opciones: `-alto 1080 -fps 60 -escena nombre -sin-voz -hilos 4`, y `-hojas carpeta` (una imagen por escena, con la pantalla después de cada acción). `-sin-voz` usa silencio para las grabaciones que faltan y conserva las existentes. Los `.srt` salen solos.
 - Si necesitás un ejemplo, abrí el `.guion` de `examples/neuron/` (biología, de la neurona entera a la membrana en 3D, con un gráfico que se traza a la par), `examples/gears/` (máquinas, de 3D a 2D), `examples/containers/` (historia, puerto, mapa y contenedor en 3D), `examples/pixels/` (triángulos que se vuelven pixeles), `examples/circles/` (demostración matemática), `examples/light/` (una simulación de luz en una sala) o, casi todo con piezas hechas, `examples/binary_search/` (comparación de dos programas con su código) y `examples/network/` (fórmulas y gráficos). Los dibujos compartidos están en `code/`.
 - El [motor](https://github.com/FramaLuna/explainer-video) es de código abierto, escrito en Flag. Si un dibujo necesita una función nueva, agregala ahí. En el repositorio, `DESIGN.md` explica el diseño, `src/build.sh` compila, `test.sh` prueba e `install.sh` actualiza la skill. Guardá los dibujos reutilizables en `library/`, con la descripción en inglés en el primer renglón, `# es:` en el segundo y `# muestra:` en el tercero.
-- La voz Supertonic 3 se baja sola la primera vez (400 MB, `video -baja-voz`) y queda en `~/.cache/supertonic3`. Las fórmulas necesitan LaTeX (MiKTeX, MacTeX o TeX Live). Windows graba con Media Foundation y macOS 11 o posterior con AVFoundation. En Linux el paquete incluye un FFmpeg mínimo con su código fuente. No hace falta instalar un grabador. Con `-ffmpeg` podés elegir un FFmpeg instalado. Si falta algo, el programa dice qué instalar.
+- Supertonic 3 se baja la primera vez que grabás con una voz incluida (400 MB, `video -baja-voz`) y queda en `~/.cache/supertonic3`. Las fórmulas necesitan LaTeX (MiKTeX, MacTeX o TeX Live). Windows graba con Media Foundation y macOS 11 o posterior con AVFoundation. En Linux el paquete incluye un FFmpeg mínimo con su código fuente. No hace falta instalar un grabador. Con `-ffmpeg` podés elegir un FFmpeg instalado. Si falta algo, el programa dice qué instalar.

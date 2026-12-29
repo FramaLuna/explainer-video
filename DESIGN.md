@@ -36,6 +36,14 @@ The Spanish dictionary ships embedded. Additional dictionaries live beside it as
 
 Check vocabulary against both guides with `python3 guide/check.py ./video`. Test examples and fixtures in both languages. Compare rendered output as well as successful parsing.
 
+## Narration providers
+
+A script selects an installed voice by name. Keep executable commands in trusted user or installation folders. Never discover commands beside a script. Selection validates the language before loading its pronunciation dictionary. Listing and checking need neither the program nor the model. See [Add a narration voice](guide/voices.md) for the command protocol.
+
+Split paragraphs into sentences with separate written and spoken forms. Deduplicate missing recordings by provider, definition, voice, settings, language and spoken text. A provider receives those sentences and returns audio through the shared trimmer and normalizer. Supertonic batches by length and seeds synthesis independently of cache storage. A command can process one sentence or an entire JSON Lines file. Import its WAVs through a band-limited resampler.
+
+Publish completed mono 44.1 kHz signed 16-bit recordings atomically in `cache/voice/`. Recover word timings from the recorded length and pauses. Use the same timings for animation cues and subtitles. A check without a cached recording estimates its duration from the text.
+
 ## Engineering priorities
 
 - Prefer a small general operation when it can express many subjects. A reusable drawing belongs in the library.
@@ -57,7 +65,10 @@ Build with Flag 0.9.0 and a C compiler. `./libraries.sh` prepares the runtime li
 | `canvas.flg` | Exact coverage for 2D fills and conversion to NV12 |
 | `space.flg` | CPU renderer for built-in 3D chart pieces |
 | `typeface.flg`, `tex.flg`, `expressions.flg` | Text, formulas and expressions |
-| `voice.flg`, `ort.flg` | Speech synthesis with ONNX Runtime |
+| `voice.flg` | Pronunciation, sentences, audio cache, timings and subtitles |
+| `voice_provider.flg` | Voice discovery, selection and dispatch |
+| `voice_supertonic.flg`, `ort.flg` | Supertonic 3 download and synthesis with ONNX Runtime |
+| `voice_command.flg`, `voice_wav.flg` | External speech commands, WAV decoding, resampling and samples |
 | `mp4.flg`, `mp4_windows.flg`, `mp4_macos.flg` | Recording with Media Foundation on Windows, AVFoundation on macOS or a separate FFmpeg process |
 | `recorder-linux.sh` | Build the standalone Linux encoder from the distributed sources |
 | `vm.flg` | Drawing language parser, compiler and virtual machine |

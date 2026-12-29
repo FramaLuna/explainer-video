@@ -33,7 +33,9 @@ Embed the video, link the `.mp4` and, on Windows, include a path the user can pa
 
 Start with the narration language and optionally a voice. Choose from `F1` through `F5` and `M1` through `M5` (default `M3`). For Portuguese, for example, set `language: pt` and write the narration and labels in Portuguese. You can mix English and Spanish engine keywords. Use `-lang en` for English messages.
 
-The 31 supported language codes are `ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi`. For languages other than English and Spanish, spell out ambiguous numbers in the narration.
+Run `video -voices` to list installed voices or `video -try-voice F2 sample.wav` to hear one. For other models and languages see [Add a narration voice](voices.md).
+
+The 31 built-in language codes are `ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi`. For languages other than English and Spanish, spell out ambiguous numbers in the narration.
 
 ```text
 language: en
@@ -142,4 +144,4 @@ Use `one-by-one` on tables, bars or diagrams to reveal parts with `next`. Initia
 - Options include `-height 1080 -fps 60 -scene name -no-voice -threads 4` and `-sheets folder` (one image per scene showing the screen after each action). `-no-voice` fills missing recordings with silence and keeps cached speech. The engine writes `.srt` subtitles automatically.
 - For examples, open the `.script` file in `examples/neuron/` (biology, from the whole neuron to a 3D membrane alongside a growing chart), `examples/gears/` (machines, 3D to 2D), `examples/containers/` (history, port, map and 3D container), `examples/pixels/` (triangles turning into pixels), `examples/circles/` (mathematical proof), `examples/light/` (light simulation in a room) or, mostly using built-in pieces, `examples/binary_search/` (two programs compared with code) and `examples/network/` (formulas and charts). Shared drawings are in `code/`.
 - The open-source [engine](https://github.com/FramaLuna/explainer-video) is written in Flag. If a drawing needs a new feature, add it there. In the repository, `DESIGN.md` explains the design, `src/build.sh` builds, `test.sh` tests and `install.sh` updates the skill. Put reusable drawings in `library/` with an English description on line one, `# es:` on line two and `# sample:` on line three.
-- Supertonic 3 downloads automatically on first use (400 MB, `video -get-voice`) and stays in `~/.cache/supertonic3`. Formulas require LaTeX (MiKTeX, MacTeX or TeX Live). Windows records with Media Foundation and macOS 11 or newer with AVFoundation. Linux releases include a minimal FFmpeg build and its source. No separate encoder installation is required. Use `-ffmpeg` to select an installed FFmpeg. The engine explains what to install if anything is missing.
+- Supertonic 3 downloads automatically the first time you render with a built-in voice (400 MB, `video -get-voice`) and stays in `~/.cache/supertonic3`. Formulas require LaTeX (MiKTeX, MacTeX or TeX Live). Windows records with Media Foundation and macOS 11 or newer with AVFoundation. Linux releases include a minimal FFmpeg build and its source. No separate encoder installation is required. Use `-ffmpeg` to select an installed FFmpeg. The engine explains what to install if anything is missing.
