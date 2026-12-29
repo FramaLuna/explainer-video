@@ -49,6 +49,19 @@ Use the skills folder of the agent you are running in:
 
 If `explainer-video` is already installed, move the old copy outside the skills folder before replacing it with the new one.
 
+From the temporary folder of step 1, for Claude Code on Linux and macOS:
+
+```sh
+mkdir -p ~/.claude/skills && mv explainer-video ~/.claude/skills/
+```
+
+In PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
+Move-Item explainer-video "$HOME\.claude\skills\"
+```
+
 ## 3. Test it and download the voice
 
 Run these from the installed folder. The executable is `video.exe` on Windows and `./video` elsewhere.
