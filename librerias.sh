@@ -47,4 +47,15 @@ macos-x86_64)
     wgpu macos-x86_64 8e2f7378548ddd0e2cf21e7d864dda46e953f0af724855a33778b85ead206d41 libwgpu_native.dylib;;
 *) echo "no conozco el sistema $S"; exit 1;;
 esac
+# Release builds include a separate FFmpeg executable and its complete sources.
+# Developers can opt in with BUILD_RECORDER=1 on the target Linux machine.
+if [[ $S == linux-* && ${BUILD_RECORDER:-0} == 1 ]]; then
+    baja https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz ffmpeg-7.1.6.tar.xz d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f
+    baja https://ftp.debian.org/debian/pool/main/x/x264/x264_0.164.3108+git31e19f9.orig.tar.gz x264-31e19f9.tar.gz 41606cb8e788a7f8c4514290646d4ba5c7bc68d9e1ccd1a73f446a90546913eb
+    cp src/recorder-linux.sh "$D/"
+    if [ ! -x "$D/ffmpeg" ]; then bash "$D/recorder-linux.sh"; fi
+    cp "$D/ffmpeg" lib/
+    cp "$D/ffmpeg-GPLv2.txt" "$D/x264-COPYING.txt" lib/licencias/
+    tar cf lib/ffmpeg-source.tar -C "$D" ffmpeg-7.1.6.tar.xz x264-31e19f9.tar.gz recorder-linux.sh
+fi
 echo "lib/ para $S:"; ls -la lib | awk 'NR>1 && $5>1000 {print "  "$5, $9}'
