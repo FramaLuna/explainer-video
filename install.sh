@@ -12,7 +12,7 @@ src/build.sh
 mkdir -p salida
 stage=$(mktemp -d "$PWD/salida/install-XXXXXXXX")
 mkdir "$stage/explainer-video"
-git ls-files -z SKILL.md LICENSE agents guide/*.md lang lexicon lexico.txt library examples |
+git ls-files -z SKILL.md LICENSE agents guide/*.md lang lexicon library examples |
     tar cf - --null -T - | tar xf - -C "$stage/explainer-video"
 cp -R lib "video$X" "$stage/explainer-video/"
 backup=$(mktemp -d "$PWD/salida/previous-XXXXXXXX")

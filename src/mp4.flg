@@ -100,7 +100,7 @@ func finish(m: *Mp4) -> VideoError?:
     close(m.pipe_handle.input)
     status_code := wait(ptr(m.pipe_handle))
     if status_code != 0:
-        return VideoError{tr("FFmpeg could not finalize the file", "ffmpeg no pudo cerrar el archivo"), status_code}
+        return VideoError{tr("FFmpeg could not finalize the file", "FFmpeg no pudo cerrar el archivo"), status_code}
     return null
 
 # FFmpeg
@@ -182,7 +182,7 @@ priv func send_packet(m: *Mp4, track: i64, when_at: f64, data_buf: *byte, extent
 
 priv func pipe_error(m: *Mp4) -> VideoError?:
     if flush_file(m.pipe_handle.input) is FsError:
-        return VideoError{tr("FFmpeg stopped (see error above)", "ffmpeg se corto (arriba dice por que)"), 0}
+        return VideoError{tr("FFmpeg stopped (see error above)", "FFmpeg se cortó (arriba dice por qué)"), 0}
     return null
 
 priv func set_length(s: *&str, n: i64): # Always eight bytes.

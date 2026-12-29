@@ -1,5 +1,5 @@
-# Como se le dice cada palabra a la voz; vale para todos los videos. El lexico.txt de un video manda sobre este.
-# escrito=como suena. Alcanza con la minuscula: "loop" sirve para "Loop".
+# Pronunciaciones para todos los videos. El lexico.txt de cada video tiene prioridad.
+# escrito=cómo suena. Alcanza con la minúscula: "loop" sirve para "Loop".
 +=más
 /=sobre
 2D=dos de

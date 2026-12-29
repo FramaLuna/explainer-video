@@ -1188,7 +1188,7 @@ priv func index_py(m: *VM, x: PyValue, y: PyValue, changes: PyValue = PyValue{})
     if i < 0:
         i += a.len
     if i < 0 or i >= a.len or floor(n) != n:
-        return fail_py(m, tr("index " + n + " out of bounds for a sequence of length " + a.len, "índice " + n + " fuera de una secuencia de " + a.len + " elementos"))
+        return fail_py(m, tr("index " + n + " out of bounds for a sequence of length " + a.len, "índice " + n + " fuera de una secuencia de " + a.len + (" elemento" if a.len == 1 else " elementos")))
     if write_text:
         x.obj.v[i] = changes
     return a[i]
@@ -1581,7 +1581,7 @@ priv func run_py(m: *VM, r: *Routine, frame_data: *PyFrame) -> PyValue:
             a := sequence_py(m, stack[n-1])
             stack.len -= 1
             if a.len != q.a:
-                _ = fail_py(m, tr("expected " + q.a + " values, got " + a.len, "se esperaban " + q.a + " valores y hay " + a.len))
+                _ = fail_py(m, tr("expected 1 value, got ","se esperaba 1 valor y hay ") + a.len if q.a == 1 else tr("expected " + q.a + " values, got " + a.len, "se esperaban " + q.a + " valores y hay " + a.len))
             for i in 0..a.len:
                 append(stack, a[a.len-1-i])
         case FormatValue:

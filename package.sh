@@ -11,7 +11,7 @@ archive=explainer-video-$version-$system
 stage=$(mktemp -d)
 dest=$stage/explainer-video
 mkdir -p "$out" "$dest/lib" "$dest/licencias"
-git ls-files -z SKILL.md README.md README.es.md DESIGN.md CHANGELOG.md LICENSE agents docs guide/*.md lang lexicon lexico.txt library examples |
+git ls-files -z SKILL.md README.md README.es.md DESIGN.md CHANGELOG.md LICENSE agents docs guide/*.md lang lexicon library examples |
     tar cf - --null -T - | tar xf - -C "$dest"
 cp "video$X" "$dest/"
 find lib -maxdepth 1 -type f -exec cp {} "$dest/lib/" \;

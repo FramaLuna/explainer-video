@@ -66,7 +66,7 @@ priv func valid_options(d: &listview[Token], j: i64, opts: &strview, r: i64) -> 
             return excess(r, d[k].content, local_options(opts))
         for i in j..k:
             if canonical("words",d[i].content) == lookup_key:
-                return ScriptError{r, tr("Repeated '","se repite '") + local_word("words",lookup_key) + tr("'; use each option once: ","'; usa una sola vez cada opcion: ") + local_options(opts)}
+                return ScriptError{r, tr("Repeated '","se repite '") + local_word("words",lookup_key) + tr("'; use each option once: ","'; usá una sola vez cada opción: ") + local_options(opts)}
         k += 1
         for n in 0..(3 if lookup_key == "from" else 1):
             if k == d.len:
@@ -77,9 +77,9 @@ priv func valid_options(d: &listview[Token], j: i64, opts: &strview, r: i64) -> 
                 if not range_of(d[k].content, ptr(a), ptr(b)) or b <= a:
                     return excess(r, d[k].content, tr("an increasing range such as -3..3","un rango creciente como -3..3"))
             else:
-                v := parse_float(d[k].content) ifnull return excess(r, d[k].content, tr("a number after ","un numero despues de ") + local_word("words",lookup_key))
+                v := parse_float(d[k].content) ifnull return excess(r, d[k].content, tr("a number after ","un número después de ") + local_word("words",lookup_key))
                 if (lookup_key == "every" or lookup_key == "of" or lookup_key == "size") and v <= 0.0:
-                    return excess(r, d[k].content, tr("a positive number","un numero positivo"))
+                    return excess(r, d[k].content, tr("a positive number","un número positivo"))
             k += 1
     return null
 
@@ -89,7 +89,7 @@ priv func validate_data(p: *Piece) -> ScriptError?:
     n := d.len
     total_count := n
     opts: &strview = ""
-    usage_flags: &strview = local_word("pieces",p.category) + tr(" with no additional data"," sin mas datos")
+    usage_flags: &strview = local_word("pieces",p.category) + tr(" with no additional data"," sin más datos")
     switch p.category:
     case "text", "list":
         if n == 0:
@@ -99,7 +99,7 @@ priv func validate_data(p: *Piece) -> ScriptError?:
                 return excess(r, x.content, tr("quoted text, top left center right bottom below small big huge or color","texto entre comillas, arriba izquierda centro derecha abajo debajo chico grande enorme o color"))
     case "formula", "image":
         total_count = 1
-        usage_flags = tr("a quoted formula or an image file; top left center right bottom below","una formula entre comillas o un archivo de imagen; arriba izquierda centro derecha abajo debajo")
+        usage_flags = tr("a quoted formula or an image file; top left center right bottom below","una fórmula entre comillas o un archivo de imagen; arriba izquierda centro derecha abajo debajo")
     case "chart", "space":
         return valid_options(d, 0, "x y" if p.category == "chart" else "x y z", r)
     case "axis":
@@ -107,7 +107,7 @@ priv func validate_data(p: *Piece) -> ScriptError?:
         total_count = 1
     case "band", "range":
         total_count = 3 if p.category == "range" and n >= 3 and d[2].is_quoted else 2
-        usage_flags = tr("axis 0..100 and a quoted label for range","eje 0..100 y para rango un rotulo entre comillas")
+        usage_flags = tr("axis 0..100 and a quoted label for range","eje 0..100 y para rango un rótulo entre comillas")
     case "curve":
         total_count = 2
         a: f64
@@ -116,19 +116,19 @@ priv func validate_data(p: *Piece) -> ScriptError?:
             total_count += 1
         if n > total_count and d[total_count].is_quoted:
             total_count += 1
-        usage_flags = tr("chart function [0..1] [quoted label]","grafico funcion [0..1] [rotulo entre comillas]")
+        usage_flags = tr("chart function [0..1] [quoted label]","gráfico función [0..1] [rótulo entre comillas]")
     case "point", "trail", "ball", "vector", "cube", "sphere", "torus", "cone":
         total_count = 2 if p.category == "point" else 3 if p.category == "trail" or p.category == "ball" and (n == 3 or canonical("words",text_data(p, 3)) == "size") else 4
         for j in 1..min(total_count, n):
             if parse_float(d[j].content) is null:
-                return excess(r, d[j].content, tr("numeric coordinates","coordenadas numericas"))
+                return excess(r, d[j].content, tr("numeric coordinates","coordenadas numéricas"))
         usage_flags = tr("curve and x coordinate","curva y coordenada x")
         if p.category != "point":
             opts = "steps pace" if p.category == "trail" else "from" if p.category == "vector" else "size" if p.category == "ball" else "size alpha"
     case "points":
         for j in 1..n:
             if d[j].content != "/" and parse_float(d[j].content) is null:
-                return excess(r, d[j].content, tr("pairs of numbers separated by /","pares de numeros separados por /"))
+                return excess(r, d[j].content, tr("pairs of numbers separated by /","pares de números separados por /"))
     case "tangent", "secant", "curve3":
         total_count = 1 if p.category == "tangent" else 2 if p.category == "secant" else 5
     case "surface", "area":
@@ -150,7 +150,7 @@ priv func validate_data(p: *Piece) -> ScriptError?:
     case:
         pass
     if n < total_count:
-        return ScriptError{r, tr("Missing data for ","faltan datos para ") + local_word("pieces",p.category) + tr("; expected ","; se esperan ") + total_count + tr(" before the options"," antes de las opciones")}
+        return ScriptError{r, tr("Missing data for ","faltan datos para ") + local_word("pieces",p.category) + (tr("; expected ","; se espera ") if total_count == 1 else tr("; expected ","; se esperan ")) + total_count + tr(" before the options"," antes de las opciones")}
     if opts.len > 0:
         return valid_options(d, total_count, opts, r)
     if n > total_count:
@@ -204,7 +204,7 @@ func measure(g: *Scene, i: i64) -> ScriptError?:
         row_count := rows_of(p)
         for f in row_count:
             if f.len != row_count[0].len:
-                return ScriptError{p.source_line, tr("Table rows must have ","las filas de la tabla tienen que tener ") + row_count[0].len + tr(" values to match the headings; one has "," valores, como los titulos, y hay una con ") + f.len + tr(" (separate rows with / )"," (se separan con / )")}
+                return ScriptError{p.source_line, tr("Table rows must have ","las filas de la tabla tienen que tener ") + row_count[0].len + (tr(" value to match the heading; one has "," valor, como el título, y hay una con ") if row_count[0].len == 1 else tr(" values to match the headings; one has "," valores, como los títulos, y hay una con ")) + f.len + tr(" (separate rows with / )"," (se separan con / )")}
         for c in 0..row_count[0].len:
             width_px: f32 = 70.0
             for f in row_count:
@@ -245,7 +245,7 @@ func measure(g: *Scene, i: i64) -> ScriptError?:
     case "strip": # Strip with explicit values or a repeated cell count.
         width_px, n := strip_size(g, p)
         if n == 0:
-            return misspelled(p, tr("strip t = \"name\" 1 2 3, or x24 for empty cells","tira t = \"nombre\" 1 2 3, o x24 para celdas vacias"))
+            return misspelled(p, tr("strip t = \"name\" 1 2 3, or x24 for empty cells","tira t = \"nombre\" 1 2 3, o x24 para celdas vacías"))
         p.w = strip_label(g, p) + width_px * f32(i32(n))
         p.h = 62.0 * p.size_hint
     case "chain": # Each entry gives the parent of one node.
@@ -528,24 +528,24 @@ priv func photo_dimensions(g: *Scene, p: *Piece, filename: &strview) -> (i32, i3
 priv func grid_data(g: *Scene, data_buf: &listview[Token], n: i64, source_line: i64) -> &list[f64]|ScriptError:
     values: &list[f64] = heap([])
     if data_buf.len == 0:
-        return ScriptError{source_line, tr("Missing ","faltan ") + n + tr(" numbers or file data.csv"," numeros o archivo datos.csv")}
+        return ScriptError{source_line, tr("Missing 1 number or file data.csv","falta 1 número o archivo datos.csv") if n == 1 else tr("Missing ","faltan ") + n + tr(" numbers or file data.csv"," números o archivo datos.csv")}
     if canonical("words",data_buf[0].content) == "file" or ends_with(lower(data_buf[0].content), ".csv"):
         j := 1 if canonical("words",data_buf[0].content) == "file" else 0
         if data_buf.len != j + 1:
-            return ScriptError{source_line, tr("Use file data.csv without other arguments","usa archivo datos.csv sin otros argumentos")}
+            return ScriptError{source_line, tr("Use file data.csv without other arguments","usá archivo datos.csv sin otros argumentos")}
         filepath := g.directory + data_buf[j].content
         filename := read_file(filepath)
         if filename is FsError:
             return ScriptError{source_line, tr("Could not read ","no se puede leer ") + filepath}
         for k, row_text in split(view(filename), "\n"):
             for token in words(replace(replace(row_text, ",", " "), ";", " ")):
-                append(values, parse_float(token) ifnull return ScriptError{source_line, filepath + ":" + (k + 1) + tr(": expected a number, got ",": se esperaba un numero, dice ") + token})
+                append(values, parse_float(token) ifnull return ScriptError{source_line, filepath + ":" + (k + 1) + tr(": expected a number, got ",": se esperaba un número, dice ") + token})
     else:
         for d in data_buf:
             if d.content != "/":
-                append(values, parse_float(d.content) ifnull return excess(source_line, d.content, tr("space-separated numbers or file data.csv","numeros separados por espacios o archivo datos.csv")))
+                append(values, parse_float(d.content) ifnull return excess(source_line, d.content, tr("space-separated numbers or file data.csv","números separados por espacios o archivo datos.csv")))
     if values.len != n:
-        return ScriptError{source_line, tr("Grid requires ","la grilla necesita ") + n + tr(" values in row order; got "," valores por filas; hay ") + values.len}
+        return ScriptError{source_line, tr("Grid requires ","la grilla necesita ") + n + (tr(" value; got "," valor; hay ") if n == 1 else tr(" values in row order; got "," valores por filas; hay ")) + values.len}
     return values
 
 priv func cell_light(g: *Scene, cell: &listview[i64], v: f64, span: f64):
@@ -676,7 +676,7 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
             else:
                 append(identifiers, d.content)
         if identifiers.len != values.len:
-            return ScriptError{p.source_line, tr("Bars require pairs of names and numbers","en las barras va un nombre y un numero, de a pares")}
+            return ScriptError{p.source_line, tr("Bars require pairs of names and numbers","en las barras va un nombre y un número, de a pares")}
         size_hint := 30.0 * p.size_hint * k
         left_side: f32 = 0.0
         larger := 1e-9
@@ -1045,7 +1045,7 @@ priv func create_child(g: *Scene, i: i64) -> f64|ScriptError: # Children of a pl
     p.plot = container.plot
     color := p.color if p.color != 0 else DATA
     if p.plot < 0:
-        return ScriptError{p.source_line, "'" + local_word("pieces",p.category) + tr("' requires a chart or space, and '","' va en un grafico o en un espacio, y '") + container.identifier + tr("' is ","' es ") + local_word("pieces",container.category)}
+        return ScriptError{p.source_line, "'" + local_word("pieces",p.category) + tr("' requires a chart or space, and '","' va en un gráfico o en un espacio, y '") + container.identifier + tr("' is ","' es ") + local_word("pieces",container.category)}
     q := e.plots[p.plot]
     in_plot := contains(" curve point points tangent secant area ", " " + p.category + " ")
     root_id := p.inside # Outermost plot or space.
@@ -1102,7 +1102,7 @@ priv func create_child(g: *Scene, i: i64) -> f64|ScriptError: # Children of a pl
         show_piece(g, ptr([p.base]), span)
     case "area":
         if not range_of(text_data(p, 1), ptr(p.a), ptr(p.b)):
-            return misspelled(p, tr("area a = curve 0..2, or use rectangles: parts 8","area a = curva 0..2, o con rectangulos: partes 8"))
+            return misspelled(p, tr("area a = curve 0..2, or use rectangles: parts 8","area a = curva 0..2, o con rectángulos: partes 8"))
         p.base = put_figure(g, Area, f32(p.a), f32(option_of(p, "parts", 0.0)), f32(p.a), 0.0, p.color if p.color != 0 else MEMORY)
         e.figures[p.base].ref[0] = container.base
         if e.figures[p.base].final_state[Y0] > 0.5: # Reveal rectangles gradually at full size.
@@ -1215,7 +1215,7 @@ priv func validate_verb(g: *Scene, t: &listview[Token], r: i64) -> ScriptError?:
             return excess(r, t[1].content, usage_flags)
     case "focus", "rotate":
         limit = 3
-        usage_flags = local_word("verbs",v) + tr(" name number"," nombre numero")
+        usage_flags = local_word("verbs",v) + tr(" name number"," nombre número")
     case "look":
         limit = 5
         usage_flags = tr("look space turn height [zoom]","mira espacio giro altura [zoom]")
@@ -1232,7 +1232,7 @@ priv func validate_verb(g: *Scene, t: &listview[Token], r: i64) -> ScriptError?:
                 limit = 2
                 usage_flags = tr("pulse network","pulso red")
             elif p.category != "diagram" or n < 4:
-                return ScriptError{r, tr("Use pulse network or pulse diagram source target","usa pulso red o pulso diagrama origen destino")}
+                return ScriptError{r, tr("Use pulse network or pulse diagram source target","usá pulso red o pulso diagrama origen destino")}
     case "fly", "underline", "sum":
         limit = 3 if v == "fly" else 2
         if v == "sum":
@@ -1246,7 +1246,7 @@ priv func validate_verb(g: *Scene, t: &listview[Token], r: i64) -> ScriptError?:
             limit += 1
     case "sweep":
         if n < 3:
-            return ScriptError{r, tr("Use sweep strip 1..3 or sweep grid rows","usa recorre tira 1..3 o recorre grilla filas")}
+            return ScriptError{r, tr("Use sweep strip 1..3 or sweep grid rows","usá recorre tira 1..3 o recorre grilla filas")}
         grid := g.pieces[try find_piece(g, t[1].content, r)].category == "grid"
         j := 4 if grid and canonical("words",t[2].content) == "blocks" else 3
         color := false
@@ -1274,7 +1274,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
         k := g.upcoming
         g.upcoming += 1
         if k >= g.pieces.len:
-            return ScriptError{source_line, "'" + verb + tr("' has no space on the page; put it on a separate line","' quedo sin lugar en la pagina; ponelo en su propio renglon")}
+            return ScriptError{source_line, "'" + verb + tr("' has no space on the page; put it on a separate line","' quedó sin lugar en la página; ponelo en su propio renglón")}
         return create_piece(g, k)
     try validate_verb(g, t, source_line)
     g.current = -1
@@ -1310,7 +1310,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
         if find(owner, ".") is i64:
             return excess(source_line, owner, tr("next ","sigue ") + p.identifier)
         if p.shown >= p.step_list.len:
-            return ScriptError{source_line, "'" + owner + tr("' has already shown all ","' ya mostro todo: tiene ") + p.step_list.len + tr(" parts"," partes")}
+            return ScriptError{source_line, "'" + owner + (tr("' has already shown its only part","' ya mostró su única parte") if p.step_list.len == 1 else tr("' has already shown all ","' ya mostró todo: tiene ") + p.step_list.len + tr(" parts"," partes"))}
         g.current = k
         if p.category == "bars":
             val := 0.0
@@ -1375,7 +1375,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
             a = parse_float(interval_range) ifnull return ScriptError{source_line, tr("Use: focus code 2, or focus code 2..3","se escribe: foco codigo 2, o foco codigo 2..3")}
             b = a
         if p.category != "code" or a < 1.0 or b > f64(p.source_lines.len) or b < a:
-            return ScriptError{source_line, "'" + owner + tr("' has ","' tiene ") + p.source_lines.len + tr(" lines"," renglones")}
+            return ScriptError{source_line, "'" + owner + tr("' has ","' tiene ") + p.source_lines.len + (tr(" line"," renglón") if p.source_lines.len == 1 else tr(" lines"," renglones"))}
         size_hint := 34.0 * p.size_hint * p.k
         y0 := p.y + 38.0 * p.k + (f32(a) - 1.0) * 1.5 * size_hint - 0.4 * size_hint
         y1 := p.y + 38.0 * p.k + (f32(b) - 1.0) * 1.5 * size_hint + 1.1 * size_hint
@@ -1632,7 +1632,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
                 append(places, j - 1)
             else:
                 if with_color:
-                    return excess(source_line, x.content, tr("one color option","una sola opcion de color"))
+                    return excess(source_line, x.content, tr("one color option","una sola opción de color"))
                 color = named_color(x.content) ifnull return excess(source_line, x.content, tr("an existing cell or a color","una celda existente o un color"))
                 with_color = true
         if p.category != "strip" or places.len == 0:
@@ -1658,7 +1658,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
         n := p.subparts.len
         caption := 1 if p.data_buf.len > 0 and p.data_buf[0].is_quoted else 0
         if p.category != "strip" or p.data_buf.len - caption != n:
-            return ScriptError{source_line, tr("Sort requires a strip of numbers","se ordena una tira con numeros")}
+            return ScriptError{source_line, tr("Sort requires a strip of numbers","se ordena una tira con números")}
         sort_order: &list[i64] = heap([])
         for j in 0..n:
             append(sort_order, j)
@@ -1742,7 +1742,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
         offset_at := 0.0
         style_of(g, p.subparts[x].figures[0], DATA, 0.2)
         if p.symbols[y].1 != y:
-            return ScriptError{source_line, tr("The chain does not reach the root; check the parents or use fewer than 100 steps","la cadena no llega a la raiz; revisa los padres o usa menos de 100 pasos")}
+            return ScriptError{source_line, tr("The chain does not reach the root; check the parents or use fewer than 100 steps","la cadena no llega a la raíz; revisá los padres o usá menos de 100 pasos")}
         while p.symbols[x].1 != x:
             f := p.symbols[x].0
             if shorten:
@@ -1796,7 +1796,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
 
 priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptError: # Replace a named value.
     if t.len < 3:
-        return ScriptError{source_line, tr("Missing new value for '","falta a que cambia '") + t[0].content + "'"}
+        return ScriptError{source_line, tr("Missing new value for '","falta a qué cambia '") + t[0].content + "'"}
     k := try find_piece(g, t[0].content, source_line)
     p := ptr(g.pieces[k])
     e := ptr(g.graph)
@@ -1811,7 +1811,7 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
     if g.linear:
         return excess(source_line,"linear",tr("linear when animating a drawing","lineal al animar un dibujo"))
     if p.category == "value" and e.figures[p.base].category != 0:
-        return ScriptError{source_line, tr("This value depends on another piece; change its source or use value v = number 0","este valor depende de otra pieza; cambia la fuente o usa valor v = numero 0")}
+        return ScriptError{source_line, tr("This value depends on another piece; change its source or use value v = number 0","este valor depende de otra pieza; cambiá la fuente o usá valor v = numero 0")}
     if p.category == "text" or p.category == "formula":
         if not t[2].is_quoted or t.len != 3:
             return excess(source_line, t[2].content if not t[2].is_quoted else t[3].content, p.identifier + tr(" -> one quoted string"," -> un solo texto entre comillas"))
@@ -1827,7 +1827,7 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
             cell := try figures_of(g, t[0].content, source_line)
             if t.len != 3:
                 return excess(source_line, t[3].content, tr("one brightness value between 0 and 1","un solo brillo entre 0 y 1"))
-            v := parse_float(replacement) ifnull return excess(source_line, replacement, tr("a number such as 0.7","un numero, por ejemplo 0.7"))
+            v := parse_float(replacement) ifnull return excess(source_line, replacement, tr("a number such as 0.7","un número, por ejemplo 0.7"))
             cell_light(g, cell, v, span)
         else:
             data_buf := try grid_data(g, t[2:], p.subparts.len, source_line)
@@ -1904,7 +1904,7 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
         c := try expression_of(g, replacement, source_line)
         stride_ := i64(e.figures[p.base].final_state[BLEND]) + 1
         if stride_ >= 12:
-            return ScriptError{source_line, "'" + p.identifier + tr("' has already changed 11 times; remove it and add another","' ya cambio 11 veces; saca esa y pone otra")}
+            return ScriptError{source_line, "'" + p.identifier + tr("' has already changed 11 times; remove it and add another","' ya cambió 11 veces; sacá esa y poné otra")}
         e.figures[p.base].expressions[stride_] = c
         animate(g, p.base, BLEND, f32(i32(stride_)), span)
         for x in p.figures: # Invalidate the old label.
@@ -2026,5 +2026,5 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
             append(p.figures, s.0)
         free(extent)
     case:
-        return ScriptError{source_line, tr("Cannot change '","no se como cambiar '") + p.identifier + tr("', which is a ","', que es ") + local_word("pieces",p.category)}
+        return ScriptError{source_line, tr("Cannot change '","no sé cómo cambiar '") + p.identifier + tr("', which is a ","', que es ") + local_word("pieces",p.category)}
     return span

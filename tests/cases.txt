@@ -28,3 +28,7 @@ def draw(): rect(time,0,1200,800) ==> wait 1 | 0 | motion 100%
 text t = "A" ;; flsh t | 1 | did you mean "?flash
 text limpia = "A" ;; limpia -> "B" | 0 | 0 warnings
 texto clear = "A" ;; clear -> "B" ;; paint clear verde | 0 | 0 warnings
+def draw(progress=0, time=0): rect(time+progress,0,1200,800) ==> d.progress -> 1 | 0 | Parameter 'time' hides the built-in clock
+def draw(time=0): rect(time,0,1200,800) ==> d.time -> 1 | 0 | 1 scene, .* 0 warnings
+def draw(tiempo=0): rect(tiempo,0,1200,800) ==> wait 1 | 0 | 1 scene, .* 1 warning;
+def draw(time=0): rect(time,0,1200,800) ==> d.time -> 0 | 0 | Parameter 'time' hides the built-in clock

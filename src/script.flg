@@ -197,7 +197,7 @@ func parse_script(filename: &strview) -> Script|ScriptError|FsError:
             in_paragraph = false
             continue
         if script.scenes.len == 0:
-            return ScriptError{source_line, tr("A script starts with a scene: # name | Title","un guion empieza con una escena: # nombre | Titulo")}
+            return ScriptError{source_line, tr("A script starts with a scene: # name | Title","un guion empieza con una escena: # nombre | Título")}
         c := ptr(script.scenes[script.scenes.len - 1])
         if line_text[0] != ' ':
             if not in_paragraph:
@@ -207,29 +207,29 @@ func parse_script(filename: &strview) -> Script|ScriptError|FsError:
                 c.paragraphs[c.paragraphs.len - 1].content += " " + line_text
             continue
         if c.paragraphs.len == 0:
-            return ScriptError{source_line, tr("An action must follow a paragraph","una accion tiene que ir debajo de un parrafo")}
+            return ScriptError{source_line, tr("An action must follow a paragraph","una acción tiene que ir debajo de un párrafo")}
         in_paragraph = false
         action_data := trim(line_text)
         follows := action_data[0] != '@'
         if not follows:
-            split_at := find(action_data, " ") ifnull return ScriptError{source_line, tr("Missing action after the marker","falta que hacer despues de la marca")}
+            split_at := find(action_data, " ") ifnull return ScriptError{source_line, tr("Missing action after the marker","falta qué hacer después de la marca")}
             marker = heap(action_data[1:split_at])
             action_data = trim(action_data[split_at:])
         if split(action_data, "\"").len % 2 == 0:
-            return ScriptError{source_line, tr("Close the quotation marks in the action","falta cerrar las comillas de la accion")}
+            return ScriptError{source_line, tr("Close the quotation marks in the action","falta cerrar las comillas de la acción")}
         union_box := actions_of(action_data)
         clears := false
         for action in union_box:
             clears = clears or canonical("verbs",action) == "clear"
         if union_box.len > 1 and clears: # Start a new page with the following items.
             if canonical("verbs",union_box[0]) != "clear":
-                return ScriptError{source_line, tr("Put `clear` first: clear, then the new content","`limpia` va primero: limpia, y despues lo nuevo")}
+                return ScriptError{source_line, tr("Put `clear` first: clear, then the new content","`limpia` va primero: limpia, y después lo nuevo")}
             append(c.paragraphs[c.paragraphs.len - 1].actions, Action{marker, "clear", source_line, follows})
             follows = true
             action_data = trim(action_data[(find(action_data, ",") ifnull 0) + 1:])
         append(c.paragraphs[c.paragraphs.len - 1].actions, Action{marker, heap(action_data), source_line, follows})
     if script.scenes.len == 0:
-        return ScriptError{1, tr("The script is empty","el guion esta vacio")}
+        return ScriptError{1, tr("The script is empty","el guion está vacío")}
     return script
 
 func actions_of(content: &strview) -> &list[&strview]: # Split simultaneous actions at unquoted commas.
@@ -547,14 +547,14 @@ func read_piece(g: *Scene, t: &listview[Token], source_line: i64) -> Piece|Scrip
             color := named_color(x.content)
             if color is u32:
                 if contains(words("image space chart axis code error"), p.category):
-                    return excess(source_line, x.content, tr("top left center right bottom below; use paint to highlight a part","arriba izquierda centro derecha abajo debajo; usa pinta para destacar una parte"))
+                    return excess(source_line, x.content, tr("top left center right bottom below; use paint to highlight a part","arriba izquierda centro derecha abajo debajo; usá pinta para destacar una parte"))
                 if p.color != 0:
-                    return ScriptError{source_line, tr("Extra color '","sobra el color '") + x.content + tr("'; choose just one","'; elegi uno solo")}
+                    return ScriptError{source_line, tr("Extra color '","sobra el color '") + x.content + tr("'; choose just one","'; elegí uno solo")}
                 p.color = color
                 continue
             if contains(words(dimensions), option):
                 if p.size_hint != 1.0 or p.zone < 0 or contains(words("image space chart axis"), p.category):
-                    return excess(source_line, x.content, tr("size for solids; a single size for text","tam para solidos; un solo tamaño para piezas de texto"))
+                    return excess(source_line, x.content, tr("size for solids; a single size for text","tam para sólidos; un solo tamaño para piezas de texto"))
             switch option:
             case "big":
                 p.size_hint = 1.5
@@ -617,11 +617,11 @@ func arrange(g: *Scene, paragraph: i64, action_data: i64) -> ScriptError?: # Fro
             for one_item in actions_of(a.content):
                 t := tokenize_action(one_item)
                 if t.len == 0:
-                    return ScriptError{a.source_line, tr("Missing action","falta la accion")}
+                    return ScriptError{a.source_line, tr("Missing action","falta la acción")}
                 if canonical("words",t[0].content) == "meanwhile" and not is_change(t):
                     t = t[1:]
                 if t.len == 0:
-                    return ScriptError{a.source_line, tr("Add an action after meanwhile","despues de mientras va una accion")}
+                    return ScriptError{a.source_line, tr("Add an action after meanwhile","después de mientras va una acción")}
                 if t.len > 2 and has_duration(t):
                     t = t[:t.len - 2]
                 if canonical("verbs",t[0].content) == "clear" and not is_change(t):
@@ -772,7 +772,7 @@ func arrange(g: *Scene, paragraph: i64, action_data: i64) -> ScriptError?: # Fro
                 adjustment := min(k, gaps[z].w / max(q.w, 1.0)) if not q.wide else k
                 q.k *= adjustment
                 if q.k < 0.5:
-                    return ScriptError{q.source_line, "'" + q.identifier + tr("' does not fit at ","' no entra ") + local_word("words",ZONES[z]) + tr(": it would need to shrink to ",": habria que achicarlo a un ") + fixed(q.k * 100.0, 0) + tr("%; move it, use `clear` first, or split it","%; ponelo en otro lugar, usa `limpia` antes, o partilo")}
+                    return ScriptError{q.source_line, "'" + q.identifier + tr("' does not fit at ","' no entra ") + local_word("words",ZONES[z]) + tr(": it would need to shrink to ",": habría que achicarlo a un ") + fixed(q.k * 100.0, 0) + tr("%; move it, use `clear` first, or split it","%; ponelo en otro lugar, usá `limpia` antes, o partilo")}
                 if q.tall:
                     q.h = interval
                 else:
@@ -869,35 +869,35 @@ func assemble(g: *Scene) -> ScriptError?:
         v.start_value = g.t
         for j, a in p.actions:
             if not a.follows and a.marker.len > 0:
-                spoken_part := v.markers[a.marker] ifnull return ScriptError{a.source_line, tr("This paragraph has no marker {","el parrafo no tiene la marca {") + a.marker + "}"}
+                spoken_part := v.markers[a.marker] ifnull return ScriptError{a.source_line, tr("This paragraph has no marker {","el párrafo no tiene la marca {") + a.marker + "}"}
                 when_at := v.start_value + spoken_part - LEAD_TIME
                 if g.t - when_at > 0.45:
-                    append(g.warnings, heap(tr("line ","renglon ") + a.source_line + ": '" + a.content + tr("' is ","' llega ") + fixed(g.t - when_at, 1) + tr(" s late for {"," s tarde a {") + a.marker + tr("}; move the marker to second ","}; move la marca al segundo ") + fixed(g.t-v.start_value+LEAD_TIME,2) + tr(" of the paragraph or shorten prior actions by "," del parrafo o acorta lo anterior en ") + fixed(g.t-when_at,2) + tr(" s using for"," s con durante")))
+                    append(g.warnings, heap(tr("line ","renglón ") + a.source_line + ": '" + a.content + tr("' is ","' llega ") + fixed(g.t - when_at, 1) + tr(" s late for {"," s tarde a {") + a.marker + tr("}; move the marker to second ","}; mové la marca al segundo ") + fixed(g.t-v.start_value+LEAD_TIME,2) + tr(" of the paragraph or shorten prior actions by "," del párrafo o acortá lo anterior en ") + fixed(g.t-when_at,2) + tr(" s using for"," s con durante")))
                 g.t = max(g.t, when_at)
             span := 0.0
             for one_item in actions_of(a.content):
                 t := tokenize_action(one_item)
                 g.source_line = a.source_line
                 if t.len == 0:
-                    return ScriptError{a.source_line, tr("Missing action after the comma","falta una accion despues de la coma")}
+                    return ScriptError{a.source_line, tr("Missing action after the comma","falta una acción después de la coma")}
                 pause := true
                 if canonical("words",t[0].content) == "meanwhile" and not is_change(t): # Continue in the background without delaying the next action.
                     t = t[1:]
                     pause = false
                 if t.len == 0:
-                    return ScriptError{a.source_line, tr("Add an action after meanwhile","despues de mientras va una accion")}
+                    return ScriptError{a.source_line, tr("Add an action after meanwhile","después de mientras va una acción")}
                 g.linear = t.len > 2 and t[1].content == "->" and canonical("words",t[t.len-1].content) == "linear" and not t[t.len-1].is_quoted
                 if g.linear:
                     t = t[:t.len-1]
                 g.during = 0.0
                 if t.len > 2 and has_duration(t):
-                    g.during = parse_float(t[t.len - 1].content) ifnull return ScriptError{a.source_line, tr("Specify seconds after `for`","despues de `durante` van los segundos")}
+                    g.during = parse_float(t[t.len - 1].content) ifnull return ScriptError{a.source_line, tr("Specify seconds after `for`","después de `durante` van los segundos")}
                     if g.during <= 0.0:
                         return ScriptError{a.source_line, tr("for requires positive seconds","durante necesita segundos positivos")}
                     t = t[:t.len - 2]
                 if canonical("verbs",t[0].content) == "clear" and not is_change(t):
                     if t.len > 1:
-                        return ScriptError{a.source_line, tr("Unexpected '","sobra '") + t[1].content + tr("'; use clear, then the new content","'; usa limpia, y despues lo nuevo")}
+                        return ScriptError{a.source_line, tr("Unexpected '","sobra '") + t[1].content + tr("'; use clear, then the new content","'; usá limpia, y después lo nuevo")}
                     cleanup := time_s(g, 0.4)
                     append(g.page_breaks, g.t)
                     for q in 0..g.pieces.len:
@@ -966,10 +966,10 @@ func validate(g: *Scene): # Layout diagnostics
             if not e.figures[a].shape is TextShape or states[a][ALPHA] < 0.35:
                 continue
             m := bounds(e, a, states[a])
-            where_at := tr("line ","renglon ") + e.figures[a].source_line + ": "
+            where_at := tr("line ","renglón ") + e.figures[a].source_line + ": "
             if (m.x0 < 0.0 or m.y0 < 0.0 or m.x1 > 1920.0 or m.y1 > 1080.0) and not contains(visited_count, {a, -1}):
                 visited_count[{a, -1}] = true
-                append(g.warnings, heap(where_at + tr("Text goes off screen at second ","un texto sale de la pantalla en el segundo ") + fixed(t, 1) + tr("; separate the pieces or use small","; separa las piezas o usa chico")))
+                append(g.warnings, heap(where_at + tr("Text goes off screen at second ","un texto sale de la pantalla en el segundo ") + fixed(t, 1) + tr("; separate the pieces or use small","; separá las piezas o usá chico")))
             for b in 1..e.figures.len:
                 if b == a or states[b][ALPHA] < 0.35:
                     continue
@@ -985,11 +985,11 @@ func validate(g: *Scene): # Layout diagnostics
                     if width_px > 2.0 and height_px > 2.0 and width_px * height_px > 0.1 * min((m.x1 - m.x0) * (m.y1 - m.y0), (n.x1 - n.x0) * (n.y1 - n.y0)):
                         if e.figures[a].end_value > e.figures[a].start_value and e.letters[e.figures[a].start_value].font_id >= 0 or q.piece != e.figures[a].piece: # Formula symbols can touch intentionally.
                             lines[pair_id] = true
-                            append(g.warnings, heap(where_at + tr("Text overlaps text from line ","un texto se pisa con otro del renglon ") + q.source_line + tr(" at second "," en el segundo ") + fixed(t, 1) + tr("; separate the pieces or use small","; separa las piezas o usa chico")))
+                            append(g.warnings, heap(where_at + tr("Text overlaps text from line ","un texto se pisa con otro del renglón ") + q.source_line + tr(" at second "," en el segundo ") + fixed(t, 1) + tr("; separate the pieces or use small","; separá las piezas o usá chico")))
                 elif (q.shape is Line or q.shape is Arrow) and q.piece != e.figures[a].piece:
                     if intersects(m, s[X0], s[Y0], s[X0] + (s[X1] - s[X0]) * s[PROGRESS], s[Y0] + (s[Y1] - s[Y0]) * s[PROGRESS]):
                         lines[pair_id] = true
-                        append(g.warnings, heap(where_at + tr("A line from script line ","una linea del renglon ") + q.source_line + tr(" covers text at second "," tapa un texto en el segundo ") + fixed(t, 1) + tr("; separate the pieces or use small","; separa las piezas o usa chico")))
+                        append(g.warnings, heap(where_at + tr("A line from script line ","una línea del renglón ") + q.source_line + tr(" covers text at second "," tapa un texto en el segundo ") + fixed(t, 1) + tr("; separate the pieces or use small","; separá las piezas o usá chico")))
     check_pacing(g)
     for d in e.drawings:
         instants: &list[f64] = heap([])
@@ -1007,6 +1007,24 @@ func validate(g: *Scene): # Layout diagnostics
         free(d.check_memory)
         if d.larger < 0.03 and d.reported.len == 0:
             drawing_warning(g,d,"unused",tr("Drawing uses less than 3% of its space; adjust view or redistribute the space","el dibujo usa menos del 3% de su lugar; ajustá vista o repartí el espacio"),d.initial)
+        check_clock(g,d)
+
+# An initial value or an animation of another parameter leaves the clock fixed.
+priv func check_clock(g: *Scene,d: *ScriptDrawing):
+    for k, name in d.identifiers:
+        if canonical("drawing",name) != "time":
+            continue
+        animated := false
+        for change in d.changeset:
+            if change.idx != k:
+                continue
+            if change.prior_value.value_type == PyNumber and change.after.value_type == PyNumber and change.prior_value.n == change.after.n:
+                continue
+            animated = true
+            break
+        if not animated:
+            msg := tr("Parameter '","El parámetro '") + name + tr("' hides the built-in clock and the script never animates it. Remove it from draw and use time directly.","' oculta el reloj del motor y el guion no lo anima. Quitalo de los parámetros de dibuja y usá tiempo directamente.")
+            drawing_warning(g,d,"clock:"+name,msg,d.initial)
 
 # Stroke reveals, fades and color changes leave positions unchanged.
 func actual_motion(e: *SceneGraph, a: Tween) -> bool:
@@ -1019,7 +1037,7 @@ func actual_motion(e: *SceneGraph, a: Tween) -> bool:
 func check_letter(g: *Scene, size_hint: f32, source_line: i64, source_pos: &strview = ""):
     if size_hint < 19.95 and not g.small_type:
         g.small_type = true
-        append(g.warnings, heap(tr("line ","renglon ") + source_line + ": " + source_pos + tr("small text (","letra chica (") + fixed(size_hint, 1) + tr(" px at 1080p); increase the font size or use fewer columns"," px a 1080p); agranda la letra o usa menos columnas")))
+        append(g.warnings, heap(tr("line ","renglón ") + source_line + ": " + source_pos + tr("small text (","letra chica (") + fixed(size_hint, 1) + tr(" px at 1080p); increase the font size or use fewer columns"," px a 1080p); agrandá la letra o usá menos columnas")))
 
 priv func check_pacing(g: *Scene):
     e := ptr(g.graph)
@@ -1129,17 +1147,17 @@ priv func check_pacing(g: *Scene):
             where_at = source_line
             when_at = max(0.0, t - f64(worst - 1) / 4.0)
         if no_pieces >= 7 and not blank:
-            append(g.warnings, heap(tr("line ","renglon ") + source_line + tr(": blank screen around ",": pantalla vacia cerca de ") + fixed(t, 1) + tr(" s; show something with @ or combine clear with the new content"," s; mostra algo con @ o junta limpia con lo nuevo")))
+            append(g.warnings, heap(tr("line ","renglón ") + source_line + tr(": blank screen around ",": pantalla vacía cerca de ") + fixed(t, 1) + tr(" s; show something with @ or combine clear with the new content"," s; mostrá algo con @ o juntá limpia con lo nuevo")))
             blank = true
         if still > 40 and t < final_state - PARAGRAPH_GAP and not unchanged and poor < 20 and has_any:
-            append(g.warnings, heap(tr("line ","renglon ") + source_line + tr(": over 10 s without changes from ",": mas de 10 s sin cambios desde ") + fixed(t - 10.0, 1) + tr(" s; add a marker with sweep or zoom"," s; agrega una marca con recorre o acerca")))
+            append(g.warnings, heap(tr("line ","renglón ") + source_line + tr(": over 10 s without changes from ",": más de 10 s sin cambios desde ") + fixed(t - 10.0, 1) + tr(" s; add a marker with sweep or zoom"," s; agregá una marca con recorre o acerca")))
             unchanged = true
     g.motion /= f64(sample_count)
     g.occupancy /= f64(sample_count)
     if plus >= 4:
-        append(g.warnings, heap(tr("line ","renglon ") + initial + tr(": slideshow (",": diapositivas (") + plus + tr(" consecutive images or texts without motion); animate the same piece or zoom into a detail during narration"," imagenes o textos seguidos sin movimiento); anima la misma pieza o acerca un detalle durante la explicacion")))
+        append(g.warnings, heap(tr("line ","renglón ") + initial + tr(": slideshow (",": diapositivas (") + plus + tr(" consecutive images or texts without motion); animate the same piece or zoom into a detail during narration"," imágenes o textos seguidos sin movimiento); animá la misma pieza o acercá un detalle durante la explicación")))
     if worst >= 28 and (plus < 4 or where_at != initial) and (not unchanged or narrow):
-        append(g.warnings, heap(tr("line ","renglon ") + where_at + tr(": sparse screen from ",": pantalla pobre desde ") + fixed(when_at, 1) + tr(" s (less than "," s (menos del ") + (tr("2.5%","2,5%") if narrow else "7%") + tr(" without motion for "," sin movimiento durante ") + fixed(f64(worst) / 4.0, 1) + tr(" s); use zoom or animate the mechanism"," s); usa acerca o anima el mecanismo")))
+        append(g.warnings, heap(tr("line ","renglón ") + where_at + tr(": sparse screen from ",": pantalla pobre desde ") + fixed(when_at, 1) + tr(" s (less than "," s (menos del ") + (tr("2.5%","2,5%") if narrow else "7%") + tr(" without motion for "," sin movimiento durante ") + fixed(f64(worst) / 4.0, 1) + tr(" s); use zoom or animate the mechanism"," s); usá acerca o animá el mecanismo")))
 
 func excess(source_line: i64, word_text: &strview, opts: &strview) -> ScriptError:
     hint_text: &strview = ""
@@ -1161,8 +1179,8 @@ func excess(source_line: i64, word_text: &strview, opts: &strview) -> ScriptErro
             d := row_index[candidate.len]
             if d < better and d > 0 and (d == 1 or word_text.len > 4):
                 better = d
-                hint_text = tr("; did you mean \"","; quisiste decir ") + candidate + tr("\"?","?")
-    return ScriptError{source_line, tr("Unexpected '","no se usa '") + word_text + tr("'; expected: ","'; aca vale: ") + opts + hint_text}
+                hint_text = tr("; did you mean \"","; ¿quisiste decir ") + candidate + tr("\"?","?")
+    return ScriptError{source_line, tr("Unexpected '","no se usa '") + word_text + tr("'; expected: ","'; acá vale: ") + opts + hint_text}
 
 # Drawing changes share the scene clock and animation index.
 # Each parameter has its own track of typed values.
@@ -1292,7 +1310,7 @@ func assign_drawing(g: *Scene,d: *ScriptDrawing,t: &listview[Token],only: &strvi
             prev_item := parameter_at(a,d,k,g.t)
             if is_list_py(prev_item) and is_list_py(v):
                 if prev_item.obj.v.len != v.obj.v.len:
-                    return ScriptError{g.source_line,identifier + tr(" requires "," necesita ") + prev_item.obj.v.len + tr(" numbers for interpolation"," números para interpolar")}
+                    return ScriptError{g.source_line,identifier + tr(" requires "," necesita ") + prev_item.obj.v.len + (tr(" number for interpolation"," número para interpolar") if prev_item.obj.v.len == 1 else tr(" numbers for interpolation"," números para interpolar"))}
                 for item in prev_item.obj.v:
                     if item.value_type != PyNumber:
                         return ScriptError{g.source_line,tr("Only lists of numbers can be interpolated","solo se interpolan listas de números")}
@@ -1493,7 +1511,7 @@ priv func check_groups(e: *SceneGraph,d: *ScriptDrawing) -> ScriptError?:
 priv func drawing_warning(g: *Scene,d: *ScriptDrawing,lookup_key: &strview,msg: &strview,t: f64):
     if not contains(d.reported,lookup_key):
         d.reported[lookup_key] = true
-        append(g.warnings,heap(tr("line ","renglon ")+g.graph.figures[d.figure].source_line+", "+fixed(t,2)+tr(" s: "," s: ")+msg))
+        append(g.warnings,heap(tr("line ","renglón ")+g.graph.figures[d.figure].source_line+", "+fixed(t,2)+tr(" s: "," s: ")+msg))
 
 priv func overlaps_py(a: Box,b: Box) -> bool:
     w := min(a.x1,b.x1)-max(a.x0,b.x0)

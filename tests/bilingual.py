@@ -42,10 +42,13 @@ def pixels(folder):
 def still_frame(folder):
     script = folder / "still.guion"
     script.write_text('# still\nA.\n    @ text t = "A"\n        wait 3\n', encoding="utf8")
-    video = folder / "still.mp4"
-    subprocess.run([VIDEO, script, video, "-no-voice", "-height", "180", "-fps", "1", "-threads", "1"],
-                   check=True, timeout=20, stdout=subprocess.DEVNULL)
-    assert video.stat().st_size > 0
+    for lang, thread in (("en", "1 thread"), ("es", "1 hilo")):
+        video = folder / f"still-{lang}.mp4"
+        result = subprocess.run([VIDEO, script, video, "-lang", lang, "-no-voice", "-height", "180",
+                                 "-fps", "1", "-threads", "1"], check=True, timeout=20,
+                                stdout=subprocess.PIPE, encoding="utf8")
+        assert re.search(r"\b" + thread + r"\b", result.stdout), result.stdout
+        assert video.stat().st_size > 0
 
 
 with tempfile.TemporaryDirectory() as temp:

@@ -49,6 +49,9 @@ def tokens(code):
 
 
 def compare(en, es):
+    if en.startswith("# sample:"):
+        assert es.startswith("# muestra:")
+        en = en.replace("# sample:", "# muestra:", 1)
     if en.startswith("with move3"):
         for i in (1, 3):
             assert (en.split()[i], es.split()[i]) in names["drawing"]

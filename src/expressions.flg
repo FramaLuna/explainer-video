@@ -92,7 +92,7 @@ priv func atom(l: *Parser) -> ExpressionError?:
     if accept_char(l, '('):
         try parse_sum(l)
         if not accept_char(l, ')'):
-            return ExpressionError{tr("Missing closing parenthesis in '","falta cerrar un parentesis en '") + l.content + "'"}
+            return ExpressionError{tr("Missing closing parenthesis in '","falta cerrar un paréntesis en '") + l.content + "'"}
         return null
     start_value := l.k
     while l.k < l.content.len and (l.content[l.k] >= '0' and l.content[l.k] <= '9' or l.content[l.k] == '.'):
@@ -106,14 +106,14 @@ priv func atom(l: *Parser) -> ExpressionError?:
     f := find(ptr(FUNCTIONS), canonical("math",word_text))
     if f is i64:
         if not accept_char(l, '('):
-            return ExpressionError{tr("Expected a parenthesis after ","despues de ") + word_text + tr(" in '"," va un parentesis, en '") + l.content + "'"}
+            return ExpressionError{tr("Expected a parenthesis after ","después de ") + word_text + tr(" in '"," va un paréntesis, en '") + l.content + "'"}
         try parse_sum(l)
         if accept_char(l, ','):
             try parse_sum(l)
         elif word_text == "min" or word_text == "max":
             return ExpressionError{word_text + tr(" takes two values in '"," lleva dos valores, en '") + l.content + "'"}
         if not accept_char(l, ')'):
-            return ExpressionError{tr("Missing closing parenthesis in '","falta cerrar un parentesis en '") + l.content + "'"}
+            return ExpressionError{tr("Missing closing parenthesis in '","falta cerrar un paréntesis en '") + l.content + "'"}
         append(l.step_list, Step{Call, f, 0.0})
         return null
     if word_text == "pi":

@@ -19,17 +19,17 @@ env:
   VIDEO_VOZ: ${{ github.workspace }}/voz
 
 jobs:
-  prueba:
-    name: ${{ matrix.sistema }}
+  test:
+    name: ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { sistema: windows-x86_64, os: windows-2025, shell: "msys2 {0}", flag: 13dd82867774b8ef6945d2734991bbad1b52fe5df19988a0399b6b487d74c61a }
-          - { sistema: linux-x86_64, os: ubuntu-22.04, shell: bash, flag: 14b703b33381822d16997f940221c367aaffdb2fcad3e77800fbce6a7c0fd95f }
-          - { sistema: linux-arm64, os: ubuntu-22.04-arm, shell: bash, flag: 5f4b11f4c317fa3818f3e5ee113c70f02e4855d34b1529746bdebaf65a4f8269 }
-          - { sistema: macos-arm64, os: macos-15, shell: bash, flag: e02ad7fb4a7f6b8a27f67b476537b48bd33ef4fbbfa984325db4d43d30f429b9 }
-          - { sistema: macos-x86_64, os: macos-15-intel, shell: bash, flag: 10aa5c72ac995914888fff051e0996b819a44811c9d4c5d0b615d6a11cb6945c }
+          - { platform: windows-x86_64, os: windows-2025, shell: "msys2 {0}", flag: 13dd82867774b8ef6945d2734991bbad1b52fe5df19988a0399b6b487d74c61a }
+          - { platform: linux-x86_64, os: ubuntu-22.04, shell: bash, flag: 14b703b33381822d16997f940221c367aaffdb2fcad3e77800fbce6a7c0fd95f }
+          - { platform: linux-arm64, os: ubuntu-22.04-arm, shell: bash, flag: 5f4b11f4c317fa3818f3e5ee113c70f02e4855d34b1529746bdebaf65a4f8269 }
+          - { platform: macos-arm64, os: macos-15, shell: bash, flag: e02ad7fb4a7f6b8a27f67b476537b48bd33ef4fbbfa984325db4d43d30f429b9 }
+          - { platform: macos-x86_64, os: macos-15-intel, shell: bash, flag: 10aa5c72ac995914888fff051e0996b819a44811c9d4c5d0b615d6a11cb6945c }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     defaults:
@@ -49,11 +49,11 @@ jobs:
           install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-ffmpeg unzip zip
       # Use software Vulkan. Only one runner rebuilds the cached formulas from LaTeX.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg nasm pkg-config libvulkan1 mesa-vulkan-drivers unzip ${{ matrix.sistema == 'linux-x86_64' && 'texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-extra-utils dvisvgm cm-super-minimal' || '' }} > /dev/null
-      - if: matrix.sistema == 'macos-arm64'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg nasm pkg-config libvulkan1 mesa-vulkan-drivers unzip ${{ matrix.platform == 'linux-x86_64' && 'texlive-latex-base texlive-latex-recommended texlive-latex-extra texlive-extra-utils dvisvgm cm-super-minimal' || '' }} > /dev/null
+      - if: matrix.platform == 'macos-arm64'
         run: brew install --quiet ffmpeg
       # Use prebuilt inspection tools on Intel Macs to avoid compiling FFmpeg.
-      - if: matrix.sistema == 'macos-x86_64'
+      - if: matrix.platform == 'macos-x86_64'
         run: |
           mkdir -p "$RUNNER_TEMP/ffmpeg" && cd "$RUNNER_TEMP/ffmpeg"
           for x in "ffmpeg ebdddc936f61e14049a2d4b549a412b8a40deeff6540e58a9f2a2da9e6b18894" "ffprobe fa3add0ce901f7241abe0dfc0155d958fc834aca3f8ce61f87cc712ae669c1e0"; do
@@ -65,7 +65,7 @@ jobs:
 
       - name: Download the Flag compiler
         run: |
-          n=flag-$FLAG-${{ matrix.sistema }}
+          n=flag-$FLAG-${{ matrix.platform }}
           curl -fsSL --retry 3 -o flag.tar.gz https://github.com/FramaLuna/flag-lang/releases/download/v$FLAG/$n.tar.gz
           echo "${{ matrix.flag }}  flag.tar.gz" | { sha256sum -c 2>/dev/null || shasum -a 256 -c; }
           mkdir -p salida && tar xzf flag.tar.gz -C salida
@@ -76,8 +76,8 @@ jobs:
           path: |
             salida/bajado
             voz
-          key: libraries-${{ matrix.sistema }}-${{ hashFiles('libraries.sh', 'src/recorder-linux.sh') }}
-      - run: ./libraries.sh ${{ matrix.sistema }}
+          key: libraries-${{ matrix.platform }}-${{ hashFiles('libraries.sh', 'src/recorder-linux.sh') }}
+      - run: ./libraries.sh ${{ matrix.platform }}
         env:
           BUILD_RECORDER: '1'
           JOBS: '4'
@@ -101,14 +101,14 @@ jobs:
           assert abs(float(video['duration']) - float(audio['duration'])) < 0.03
           assert int(video['nb_frames']) < 10 * float(video['duration']), 'Expected variable frame durations'
           PY
-      - if: matrix.sistema == 'linux-x86_64'
+      - if: matrix.platform == 'linux-x86_64'
         run: find examples tests -path '*cache/tex*' -type f -delete
       - name: Check the guides and run every example in both languages
-        if: matrix.sistema == 'linux-x86_64'
+        if: matrix.platform == 'linux-x86_64'
         run: python3 guide/check.py ./video
       - run: ./test.sh quick
       - name: Compare bilingual scripts and drawings
-        if: matrix.sistema == 'linux-x86_64'
+        if: matrix.platform == 'linux-x86_64'
         run: |
           (cd src && "$FLAGC" test *.flg ../tests/dictionary.flg -- bilingual)
           python3 tests/bilingual.py ./video
@@ -118,22 +118,22 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: prueba-${{ matrix.sistema }}
+          name: test-${{ matrix.platform }}
           path: |
             salida/prueba/*.png
             salida/prueba/*.mp4
           retention-days: 7
 
-      - run: ./package.sh ${{ matrix.sistema }}
+      - run: ./package.sh ${{ matrix.platform }}
       - uses: actions/upload-artifact@v7
         with:
-          name: paquete-${{ matrix.sistema }}
+          name: package-${{ matrix.platform }}
           path: salida/paquetes/*
           if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: prueba
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -147,16 +147,16 @@ jobs:
         run: grep -qx "VERSION = \"${GITHUB_REF_NAME#v}\"" src/main.flg
       - uses: actions/download-artifact@v8
         with:
-          pattern: paquete-*
-          path: paquetes
+          pattern: package-*
+          path: packages
           merge-multiple: true
       - run: |
-          git archive --format=tar.gz --prefix=explainer-video-${GITHUB_REF_NAME#v}/ -o paquetes/explainer-video-${GITHUB_REF_NAME#v}-source.tar.gz HEAD
-          (cd paquetes && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          git archive --format=tar.gz --prefix=explainer-video-${GITHUB_REF_NAME#v}/ -o packages/explainer-video-${GITHUB_REF_NAME#v}-source.tar.gz HEAD
+          (cd packages && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p = $2 == v; next} p' CHANGELOG.md > notes.md
       - uses: actions/attest-build-provenance@v4
         with:
-          subject-path: paquetes/*
-      - run: gh release create "$GITHUB_REF_NAME" paquetes/* --title "Explainer Video ${GITHUB_REF_NAME#v}" --notes-file notes.md
+          subject-path: packages/*
+      - run: gh release create "$GITHUB_REF_NAME" packages/* --title "Explainer Video ${GITHUB_REF_NAME#v}" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
