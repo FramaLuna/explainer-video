@@ -152,7 +152,7 @@ func parse_script(filename: &strview) -> Script|ScriptError|FsError:
     lang.speech = script_language(content)
     if lang.override == "":
         lang.ui = lang.speech
-    lang.voice = "M3"
+    lang.voice = env("VIDEO_VOICE") ifnull "M3"
     header := true
     seen_language := false
     seen_voice := false
@@ -173,7 +173,7 @@ func parse_script(filename: &strview) -> Script|ScriptError|FsError:
                 key := canonical("header",trim(line_text[:colon]))
                 value := trim(line_text[colon+1:])
                 if key == "language":
-                    if seen_language or not contains(words("en ko ja ar bg cs da de el es et fi fr hi hr hu id it lt lv nl pl pt ro ru sk sl sv tr uk vi"),value):
+                    if seen_language or not voice_identifier(value):
                         return ScriptError{source_line,tr("Use one supported language code, e.g. language: en","Usá un solo código de idioma admitido, por ejemplo idioma: es")}
                     seen_language = true
                     lang.speech = heap(value)
@@ -181,8 +181,8 @@ func parse_script(filename: &strview) -> Script|ScriptError|FsError:
                         lang.ui = lang.speech
                     continue
                 if key == "voice":
-                    if seen_voice or not contains(words("F1 F2 F3 F4 F5 M1 M2 M3 M4 M5"),value):
-                        return ScriptError{source_line,tr("Choose one voice: F1–F5 or M1–M5","Elegí una voz: F1–F5 o M1–M5")}
+                    if seen_voice or value == "":
+                        return ScriptError{source_line,tr("Specify one voice","Indicá una sola voz")}
                     seen_voice = true
                     lang.voice = heap(value)
                     continue
@@ -230,6 +230,7 @@ func parse_script(filename: &strview) -> Script|ScriptError|FsError:
         append(c.paragraphs[c.paragraphs.len - 1].actions, Action{marker, heap(action_data), source_line, follows})
     if script.scenes.len == 0:
         return ScriptError{1, tr("The script is empty","el guion está vacío")}
+    select_voice(cli_option("-voice",lang.voice),false)
     return script
 
 func actions_of(content: &strview) -> &list[&strview]: # Split simultaneous actions at unquoted commas.

@@ -1,0 +1,131 @@
+# WAV interchange with external speech programs. The cache itself is raw mono i16.
+use fs
+use math
+
+priv func wav_integer(b: &bytesview, at: i64, size: i64) -> i64:
+    n := 0
+    for i in reverse at..at+size:
+        n = (n << 8) or i64(b[i])
+    return n
+
+priv func wav_value(b: &bytesview, at: i64, size: i64, floating: bool) -> f64:
+    n := wav_integer(b,at,size)
+    if floating:
+        if size == 8:
+            return (ptr(n) as *f64).*
+        return f64((ptr(n) as *f32).*)
+    sign := i64(1) << (size*8-1)
+    return f64((n xor sign)-sign)/f64(sign)
+
+# Interpolate a Blackman-windowed sinc. Widen its support when downsampling
+# so the stop band starts near the lower of the two Nyquist frequencies.
+priv func resample(samples: &list[f32], rate: i64) -> &list[f32]:
+    if rate == HZ:
+        return samples
+    scale := f64(rate)/f64(HZ)
+    cutoff := 0.92/max(1.0,scale)
+    radius := 24.0/cutoff
+    kernel := filled(24578,0.0)
+    defer free(kernel)
+    kernel[0] = 1.0
+    for i in 1..24577:
+        t := 3.141592653589793*f64(i)/1024.0
+        kernel[i] = sin(t)/t*(0.42+0.5*cos(t/24.0)+0.08*cos(t/12.0))
+    result := filled((samples.len*HZ+rate/2)/rate,f32(0.0))
+    for i in 0..result.len:
+        center := f64(i)*scale
+        total := 0.0
+        for j in max(0,i64(ceil(center-radius)))..min(samples.len,i64(center+radius)+1):
+            pos := abs(center-f64(j))*cutoff*1024.0
+            k := i64(pos)
+            total += f64(samples[j])*(kernel[k]+(pos-f64(k))*(kernel[k+1]-kernel[k]))
+        result[i] = f32(total*cutoff)
+    free(samples)
+    return result
+
+func import_wav(path: &strview, target: &strview) -> &strview:
+    b := read_file(path)
+    if b is FsError:
+        return tr("missing WAV","falta el WAV")
+    defer free(b)
+    bad := tr("expected mono/stereo PCM or float WAV","se esperaba WAV mono o estéreo, PCM o flotante")
+    if b.len < 12 or view(b[:4]) != "RIFF" or view(b[8:12]) != "WAVE":
+        return bad
+    at := 12
+    rate := 0
+    size := 0
+    channels := 0
+    floating := false
+    while at+8 <= b.len:
+        tag := view(b[at:at+4])
+        n := wav_integer(b,at+4,4)
+        at += 8
+        if tag == "data" and rate > 0:
+            # Streaming writers often leave a zero, sentinel or stale length.
+            extent := b.len-at
+            if n > 0 and n+8 <= extent:
+                tail := view(b[at+n:at+n+4])
+                if contains(words("LIST fact smpl JUNK bext iXML"),tail) or tail == "cue ":
+                    extent = n
+            count := extent/(size*channels)
+            if count < 3:
+                return tr("empty WAV","WAV vacío")
+            samples := filled(count,f32(0.0))
+            for i in 0..count:
+                s := 0.0
+                for j in 0..channels:
+                    s += wav_value(b,at,size,floating)
+                    at += size
+                if not (abs(s) < 1e10):
+                    free(samples)
+                    return bad
+                samples[i] = f32(s/f64(channels))
+            audio_samples := resample(samples,rate)
+            defer free(audio_samples)
+            if audio_samples.len < 3 or not save_voice(ptr(audio_samples[0]) as *byte,audio_samples.len,target):
+                return tr("silent WAV","WAV sin sonido")
+            return ""
+        if at+n > b.len:
+            return bad
+        if tag == "fmt ":
+            if n < 16:
+                return bad
+            kind := wav_integer(b,at,2)
+            channels = wav_integer(b,at+2,2)
+            rate = wav_integer(b,at+4,4)
+            bits := wav_integer(b,at+14,2)
+            size = bits/8
+            if kind == 65534 and n >= 40:
+                if wav_integer(b,at+16,2) < 22 or wav_integer(b,at+28,4) != 0x00100000 or wav_integer(b,at+32,4) != 0xaa000080 or wav_integer(b,at+36,4) != 0x719b3800:
+                    return bad
+                kind = wav_integer(b,at+24,4)
+            floating = kind == 3
+            if rate == 0 or channels < 1 or channels > 2 or wav_integer(b,at+12,2) != size*channels:
+                return bad
+            if not (kind == 1 and (bits == 16 or bits == 24 or bits == 32) or floating and (bits == 32 or bits == 64)):
+                return bad
+        at += n+n%2
+    return bad
+
+priv func wav_number(b: *&bytes, n: i64, size: i64):
+    for i in 0..size:
+        append(b,byte((n >> (8*i)) and 255))
+
+func write_sample(path: &strview, audio: &bytesview):
+    b: &bytes = heap([])
+    append(b,"RIFF")
+    wav_number(ptr(b),36+audio.len,4)
+    append(b,"WAVEfmt ")
+    wav_number(ptr(b),16,4)
+    wav_number(ptr(b),1,2)
+    wav_number(ptr(b),1,2)
+    wav_number(ptr(b),HZ,4)
+    wav_number(ptr(b),HZ*2,4)
+    wav_number(ptr(b),2,2)
+    wav_number(ptr(b),16,2)
+    append(b,"data")
+    wav_number(ptr(b),audio.len,4)
+    append(b,audio)
+    failed := write_file(path,b)
+    if failed is FsError:
+        abort_with_error(""+failed)

@@ -1,0 +1,160 @@
+# A provider accepts missing sentences and publishes one normalized recording per key.
+use fs
+use os
+
+context provider:
+    prefix: &strview = ""
+    selected: VoiceDefinition
+    sample: bool
+
+type VoiceDefinition:
+    source: &strview = ""
+    about: &strview = "Supertonic 3"
+    languages: &strview = SUPER_LANGUAGES
+    command: &list[&strview] = heap([])
+    secrets: &strview = ""
+    jobs: bool
+    stdin_text: bool
+    workers: i64 = 1
+    settings: &strview = ""
+
+func voice_nonce() -> &strview:
+    b: array[byte, 16]
+    random_bytes(b[:])
+    return ""+hex((ptr(b[0]) as *u64).*,16)+hex((ptr(b[8]) as *u64).*,16)
+
+func voice_identifier(name: &strview) -> bool:
+    for c in name:
+        if not contains("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-",c):
+            return false
+    return name != "" and not starts_with(name,"-")
+
+priv func home_folder() -> &strview:
+    return env("USERPROFILE" if @windows() else "HOME") ifnull abort_with_error(tr("Cannot locate home directory","No encuentro tu carpeta personal"))
+
+func absolute_voice_path(path: &strview) -> bool:
+    if @windows():
+        return starts_with(path,"\\\\") or path.len >= 3 and path[1] == ':' and (path[2] == '/' or path[2] == '\\')
+    return starts_with(path,"/")
+
+priv func voice_dirs() -> &list[&strview]:
+    user := env("VIDEO_VOICES_DIR") ifnull home_folder()+"/.config/explainer-video/voices"
+    if not absolute_voice_path(user):
+        abort_with_error(tr("VIDEO_VOICES_DIR must be absolute","Usá una ruta absoluta en VIDEO_VOICES_DIR"))
+    return heap([heap(user+"/"),heap(file_dir(program_path())+"voices/")])
+
+priv func definition(path: &strview) -> VoiceDefinition:
+    raw := read_file(path)
+    if raw is FsError:
+        abort_with_error(""+raw)
+    v := VoiceDefinition{source=heap(path),about="",languages="",settings=heap(view(raw))}
+    free(raw)
+    seen: &list[&strview] = heap([])
+    for i,s in split(strip_bom(v.settings),"\n"):
+        line := trim(s)
+        if line == "" or starts_with(line,"#") or starts_with(line,"//"):
+            continue
+        at := find(line,":") ifnull line.len
+        key := trim(line[:at])
+        value := trim(line[min(at+1,line.len):])
+        bad := path+":"+(i+1)+tr(": invalid or repeated voice setting",": opción de voz inválida o repetida")
+        if value == "" or contains(seen,key):
+            abort_with_error(bad)
+        append(seen,key)
+        if key == "about":
+            v.about = value
+        elif key == "languages":
+            for code in words(value):
+                if not voice_identifier(code):
+                    abort_with_error(bad)
+            v.languages = value
+        elif key == "secrets":
+            v.secrets = value
+        elif key == "parallel":
+            v.workers = parse_int(value) ifnull 0
+            if v.workers < 1 or v.workers > 32:
+                abort_with_error(bad+" (parallel: 1–32)")
+        elif key == "command":
+            v.command = voice_arguments(value,bad)
+            v.jobs = contains(value,"{jobs}")
+            v.stdin_text = not v.jobs and not contains(value,"{text}") and not contains(value,"{text_file}")
+            if v.jobs and (contains(value,"{text}") or contains(value,"{text_file}") or contains(value,"{output}")) or not v.jobs and not contains(value,"{output}"):
+                abort_with_error(bad+" ({output} / {jobs})")
+        else:
+            abort_with_error(bad)
+    if v.languages == "" or v.command.len == 0 or v.command[0] == "" or contains(v.command[0],"{"):
+        abort_with_error(path+tr(": expected languages and a fixed command",": indicá languages y un comando fijo en command"))
+    return v
+
+func list_voices():
+    seen := heap(words(SUPER_VOICES))
+    print(join(seen," "), "  Supertonic 3  ", SUPER_LANGUAGES,"  ",voice_folder())
+    for folder in voice_dirs():
+        files := list_dir(folder)
+        if files is FsError:
+            continue
+        for file in files:
+            if ends_with(file,".txt") and voice_identifier(file[:-4]) and not contains(seen,file[:-4]):
+                v := definition(folder+file)
+                print(file[:-4],"  ",v.about,"  ",v.languages,"  ",v.source)
+                append(seen,heap(file[:-4]))
+
+func select_voice(name: &strview, sample: bool):
+    if not voice_identifier(name):
+        abort_with_error(tr("Invalid voice name","Nombre de voz inválido"))
+    lang.voice = name
+    v := VoiceDefinition{}
+    if contains(words(SUPER_VOICES),name):
+        v.settings = VOICE+" "+SPEED+" "+STEP_COUNT+" "+voice_folder()
+    else:
+        folders := voice_dirs()
+        for folder in folders:
+            path := folder+name+".txt"
+            if path_exists(path):
+                v = definition(path)
+                break
+        if v.source == "":
+            abort_with_error(tr("Unknown voice ","No encuentro la voz ")+name+tr(". Expected ",". Busqué ")+folders[0]+name+".txt / "+folders[1]+name+".txt")
+    if sample and not contains(words(v.languages),lang.speech):
+        lang.speech = words(v.languages)[0]
+    if not contains(words(v.languages),lang.speech):
+        abort_with_error(tr("Voice ","La voz ")+name+tr(" does not support "," no admite ")+lang.speech+". "+tr("Supported languages: ","Idiomas disponibles: ")+v.languages)
+    provider.selected = v
+    provider.sample = sample
+    kind := "supertonic" if v.source == "" else "command"
+    provider.prefix = heap("v2|"+kind+"|"+name+"|"+lang.speech+"|"+voice_hash(v.source+"|"+v.settings)+"|")
+
+func synthesize(missing: &list[Sentence], directory: &strview):
+    if provider.selected.source == "":
+        supertonic(missing,directory)
+    else:
+        external_voice(provider.selected,missing,directory)
+
+priv extern "c":
+    func chmod(path: cstr, mode: u32) -> i32
+
+func voice_workspace() -> &strview:
+    folder := heap(home_folder()+"/.cache/explainer-video/"+voice_nonce())
+    failure := make_dir(folder)
+    if failure is FsError:
+        abort_with_error(""+failure)
+    if not @windows() and chmod(cstr(folder),448) != 0: # 0700
+        abort_with_error(tr("Cannot protect temporary voice files","No se pudieron proteger los archivos temporales de voz"))
+    return folder
+
+func try_voice():
+    a := lang.arguments
+    if a.len < 4 or a.len > 5:
+        abort_with_error(tr("Use -try-voice name out.wav [text]","Usá -proba-voz nombre salida.wav [texto]"))
+    select_voice(a[2],true)
+    text := a[4] if a.len == 5 else "Así suena mi voz." if lang.speech == "es" else "This is how my voice sounds."
+    if trim(text) == "":
+        abort_with_error(tr("Provide sample text","Escribí un texto de prueba"))
+    folder := voice_workspace()
+    o := Sentence{heap(text),heap(text),heap([]),heap([]),0}
+    synthesize(heap([o]),folder)
+    path := folder+"/"+hex(o.lookup_key,16)+".i16"
+    audio := trust read_file(path)
+    _ = remove_file(path)
+    _ = remove_file(folder)
+    write_sample(a[3],audio)

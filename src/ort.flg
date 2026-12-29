@@ -39,7 +39,7 @@ func open_engine(directory: &strview) -> *Engine|LoadError:
     check_status(m, (function_at(m, 3) as extern func(i32, cstr, **byte) -> *byte)(3, "voice", ptr(m.env)))
     prepare(m)
     dml := find_symbol(l, "OrtSessionOptionsAppendExecutionProvider_DML")
-    if dml != null and env("VIDEO_VOZ_SIN_PLACA") is null:
+    if dml != null and env("VIDEO_VOICE_CPU") is null:
         check_status(m, (function_at(m, 17) as extern func(*byte) -> *byte)(m.opts)) # DirectML does not support memory patterns.
         check_status(m, (function_at(m, 24) as extern func(*byte, i32) -> *byte)(m.opts, 1)) # One CPU thread suffices when the GPU runs the model.
         failure_code := (dml as extern func(*byte, i32) -> *byte)(m.opts, 0)

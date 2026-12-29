@@ -270,6 +270,9 @@ round = redonda
 -no-voice = -sin-voz
 -library = -biblioteca
 -get-voice = -baja-voz
+-voices = -voces
+-try-voice = -proba-voz
+-voice = -voz
 -version = -version
 -ffmpeg = -ffmpeg
 

@@ -1,0 +1,206 @@
+use os
+use fs
+use json
+
+# Quotes group words. Backslashes stay literal, including in Windows paths.
+func voice_arguments(line: &strview, bad: &strview) -> &list[&strview]:
+    result: &list[&strview] = heap([])
+    word := heap("")
+    quote := byte(0)
+    started := false
+    for c in line as &bytesview:
+        if quote == 0 and (c == ' ' or c == '\t'):
+            if started:
+                append(result,word)
+                word = heap("")
+                started = false
+            continue
+        started = true
+        if quote == 0 and (c == '"' or c == '\''):
+            quote = c
+        elif c == quote:
+            quote = 0
+        else:
+            add_byte(word,c)
+    if quote != 0:
+        abort_with_error(bad+tr(" (unclosed quote)"," (faltan comillas)"))
+    if started:
+        append(result,word)
+    return result
+
+# Avoid implicit Windows searches in the caller's working directory.
+priv func executable(name: &strview, folder: &strview) -> &strview:
+    if absolute_voice_path(name):
+        return name
+    if contains(name,"/") or contains(name,"\\"):
+        return folder+name
+    file := name+".exe" if @windows() and not contains(name,".") else name
+    for dir in split(env("PATH") ifnull "",";" if @windows() else ":"):
+        if absolute_voice_path(dir) and path_exists(join_path(dir,file)):
+            return join_path(dir,file)
+    abort_with_error(lang.voice+tr(": cannot find program on PATH: ",": no encuentro el programa en PATH: ")+name)
+
+# Expand once. Text that looks like another placeholder remains verbatim.
+priv func expand_argument(arg: &strview, text: &strview, prefix: &strview) -> &strview:
+    result := heap("")
+    i := 0
+    while i < arg.len:
+        if arg[i] == '{':
+            j := find(arg[i:],"}") ifnull 0
+            name := arg[i:i+j+1]
+            if contains(words("{text} {text_file} {language} {output} {jobs}"),name):
+                result += text if name == "{text}" else lang.speech if name == "{language}" else prefix+(".txt" if name == "{text_file}" else ".wav" if name == "{output}" else ".jsonl")
+                i += j+1
+                continue
+        add_byte(result,arg[i])
+        i += 1
+    return result
+
+# Flag spawn supplies stdin and stdout pipes and inherits stderr. Redirect
+# stderr just during each serial launch. Keep diagnostics off disk.
+priv extern "c":
+    func _pipe(fds: *i32, size: u32, flags: i32) -> i32
+    func _get_osfhandle(fd: i32) -> u64
+    func SetStdHandle(which: u32, handle: u64) -> i32
+    func GetStdHandle(which: u32) -> u64
+    func pipe(fds: *i32) -> i32
+    func dup(fd: i32) -> i32
+    func dup2(fd: i32, target: i32) -> i32
+    func fcntl(fd: i32, cmd: i32, ...) -> i32
+
+priv func launch_voice(args_list: &list[&strview], folder: &strview, errors: *File) -> Process|FsError:
+    fds: array[i32,2]
+    failure := FsError{5,"pipe","stderr"}
+    if @windows():
+        if _pipe(ptr(fds[0]),65536,0x8080) != 0:
+            return failure
+    else:
+        if pipe(ptr(fds[0])) != 0:
+            return failure
+        for fd in fds:
+            fcntl(fd,2,i32(1))
+    errors.* = file(fds[0],"stderr")
+    writer := file(fds[1],"stderr")
+    defer close(writer)
+    if @windows():
+        old := GetStdHandle(0xfffffff4)
+        if SetStdHandle(0xfffffff4,_get_osfhandle(writer.fd)) == 0:
+            return failure
+        defer SetStdHandle(0xfffffff4,old)
+        return spawn(args_list,folder)
+    else:
+        old := dup(2)
+        if old < 0:
+            return failure
+        saved := file(old,"stderr")
+        defer close(saved)
+        fcntl(old,2,i32(1))
+        if dup2(writer.fd,2) < 0:
+            return failure
+        defer dup2(old,2)
+        return spawn(args_list,folder)
+
+priv func drain_voice(stream: File, keep: bool) -> &str:
+    tail := heap("")
+    defer close(stream)
+    while true:
+        with scratch():
+            data := read_bytes(stream,8192)
+            if not (data is &bytesview):
+                break
+            if keep:
+                tail += view(data)
+                if tail.len > 16384:
+                    shorter := heap(tail[-8192:])
+                    free(tail)
+                    tail = shorter
+    return tail
+
+priv type VoiceRun:
+    process: Process
+    diagnostics: Thread[&str]
+    output: Thread[&str]
+    prefix: &strview
+    first: i64
+    end: i64
+
+priv func start_voice(v: VoiceDefinition, program: &strview, remaining: &list[Sentence], folder: &strview, i: i64) -> VoiceRun|FsError:
+    prefix := folder+"/"+i
+    text := remaining[i].spoken
+    end := remaining.len if v.jobs else i+1
+    if v.jobs:
+        jobs := heap("")
+        for j in i..end:
+            jobs += "{\"text\":"+quoted(remaining[j].spoken)+",\"language\":"+quoted(lang.speech)+",\"output\":"+quoted(folder+"/"+j+".wav")+"}\n"
+        try write_file(prefix+".jsonl",jobs)
+        free(jobs)
+    args_list: &list[&strview] = heap([program])
+    for arg in v.command[1:]:
+        if contains(arg,"{text_file}"):
+            try write_file(prefix+".txt",text)
+        append(args_list,expand_argument(arg,text,prefix))
+    errors := File{fd=-1}
+    p := launch_voice(args_list,file_dir(v.source),ptr(errors))
+    if p is FsError:
+        if errors.fd >= 0:
+            close(errors)
+        return p
+    diagnostics := parallel drain_voice(errors,true)
+    output := parallel drain_voice(p.output,false)
+    if v.stdin_text:
+        write(p.input,text)
+    close(p.input)
+    return VoiceRun{p,diagnostics,output,prefix,i,end}
+
+priv func finish_voice(run_data: *VoiceRun, remaining: &list[Sentence], folder: &strview, directory: &strview) -> &strview:
+    status := wait(ptr(run_data.process))
+    discarded := wait(run_data.output)
+    free(discarded)
+    errors := wait(run_data.diagnostics)
+    defer free(errors)
+    _ = remove_file(run_data.prefix+".txt")
+    _ = remove_file(run_data.prefix+".jsonl")
+    message := ""
+    for j in run_data.first..run_data.end:
+        o := remaining[j]
+        path := folder+"/"+j+".wav"
+        problem := import_wav(path,directory+"/"+hex(o.lookup_key,16)+".i16")
+        _ = remove_file(path)
+        if problem != "" and message == "":
+            message = problem+": "+o.spoken
+    if status == 0 and message == "":
+        return ""
+    if message == "":
+        message = remaining[run_data.first].spoken
+    tail := trim(errors)
+    for name in words("OPENAI_API_KEY ELEVENLABS_API_KEY XI_API_KEY API_KEY "+provider.selected.secrets):
+        secret := env(name) ifnull continue
+        if secret != "":
+            tail = replace(tail,secret,"***")
+    lines := split(tail,"\n")
+    return heap(lang.voice+tr(" (exit code "," (código de salida ")+status+"): "+message+"\n"+join(lines[max(0,lines.len-5):],"\n"))
+
+func external_voice(v: VoiceDefinition, remaining: &list[Sentence], directory: &strview):
+    program := executable(v.command[0],file_dir(v.source))
+    folder := directory if provider.sample else voice_workspace()
+    message := ""
+    i := 0
+    while i < remaining.len and message == "":
+        running: &list[VoiceRun] = heap([])
+        while i < remaining.len and running.len < v.workers:
+            task := start_voice(v,program,remaining,folder,i)
+            if task is FsError:
+                _ = remove_file(folder+"/"+i+".txt")
+                _ = remove_file(folder+"/"+i+".jsonl")
+                message = lang.voice+": "+remaining[i].spoken+tr(" (could not start command: "," (no se pudo iniciar el comando: ")+task.code+")"
+                break
+            append(running,task)
+            i = task.end
+        for j in 0..running.len:
+            failure := finish_voice(ptr(running[j]),remaining,folder,directory)
+            if message == "":
+                message = failure
+        free(running)
+    _ = remove_file(folder)
+    if message != "":
+        abort_with_error(message)

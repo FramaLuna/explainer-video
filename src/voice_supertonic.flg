@@ -1,0 +1,255 @@
+# Supertonic 3 provider.
+use os
+use fs
+use json
+use utf8
+use ort
+use math
+
+SUPER_VOICES = "F1 F2 F3 F4 F5 M1 M2 M3 M4 M5"
+SUPER_LANGUAGES = "en ko ja ar bg cs da de el es et fi fr hi hr hu id it lt lv nl pl pt ro ru sk sl sv tr uk vi"
+SPEED = 0.9 # Values above 1 speed up narration.
+STEP_COUNT = 9
+BATCH_SIZE = 8 # Sentences synthesized together on the GPU.
+VOICE = "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/"
+VOICE_FILES: array[(&strview, i64), 7] = [{"LICENSE", 15007}, {"onnx/tts.json", 8253}, {"onnx/unicode_indexer.json", 277676}, {"onnx/duration_predictor.onnx", 3700147},
+    {"onnx/text_encoder.onnx", 36416150}, {"onnx/vocoder.onnx", 101424195}, {"onnx/vector_estimator.onnx", 256534781}]
+
+func voice_folder() -> &strview: # Download once and share across engine versions.
+    return heap(env("VIDEO_VOICE_DIR") ifnull (env("USERPROFILE" if @windows() else "HOME") ifnull ".") + "/.cache/supertonic3")
+
+priv func voice_files() -> &list[(&strview,i64)]:
+    files: &list[(&strview,i64)] = heap([])
+    for file in VOICE_FILES:
+        append(files,file)
+    sizes := [292046,292423,290794,291808,291479,291748,292055,290198,291522,291469]
+    index := (5 if lang.voice[0] == 'M' else 0) + i64(lang.voice[1]-'1')
+    append(files,{heap("voice_styles/"+lang.voice+".json"),sizes[index]})
+    return files
+
+func missing_voice(directory: &strview) -> bool:
+    for x in voice_files():
+        if (file_size(directory + "/" + x.0) iferror -1) != x.1:
+            return true
+    return false
+
+func download_voice(): # Original Supertonic 3 distribution.
+    directory := voice_folder()
+    print(tr("Supertonic 3 by Supertone is licensed under OpenRAIL-M (see ","La voz es Supertonic 3, de Supertone, con licencia OpenRAIL-M (queda en "), directory, "/LICENSE)")
+    for x in voice_files():
+        filename := heap(directory + "/" + x.0)
+        if (file_size(filename) iferror -1) == x.1:
+            continue
+        _ = make_dir(file_dir(filename))
+        print("  ", x.0, "  ", fixed(f64(x.1) / 1e6, 1), " MB")
+        exited := run(ptr(["curl", "-fL", "--retry", "3", "--progress-bar", "-o", filename + ".parte", VOICE + x.0]))
+        if exited is FsError or exited != 0 or (file_size(filename + ".parte") iferror -1) != x.1:
+            abort_with_error(tr("Could not download ","no se pudo bajar ") + x.0 + tr("; check your connection and retry to resume","; revisá la conexión y probá de nuevo: sigue desde donde quedó"))
+        _ = rename_file(filename + ".parte", filename)
+    print(tr("Voice ready","voz lista"))
+
+# Speech models
+
+type Speaker:
+    engine: *Engine
+    duration_s: Model
+    content: Model
+    draw: Model
+    pronounce: Model
+    indices: &list[i64]
+    style: &list[f32] # 50 x 256
+    pace: &list[f32] # 8 x 16
+
+func open_speaker(dll: &strview, models: &strview) -> *Speaker:
+    m := open_engine(dll)
+    if m is LoadError:
+        panic("" + m)
+    l := heap(Speaker{engine = m, indices = heap([]), style = heap([]), pace = heap([])})
+    l.duration_s = open_model(m, models + "/onnx/duration_predictor.onnx")
+    l.content = open_model(m, models + "/onnx/text_encoder.onnx")
+    l.draw = open_model(m, models + "/onnx/vector_estimator.onnx")
+    l.pronounce = open_model(m, models + "/onnx/vocoder.onnx")
+    d := parse_json(view(trust read_file(models + "/onnx/unicode_indexer.json")))
+    if d is Json:
+        for v in d.nodes[1:]:
+            append(l.indices, parse_int(v.text) ifnull -1)
+    e := parse_json(view(trust read_file(models + "/voice_styles/"+lang.voice+".json")))
+    if e is Json:
+        for v in Value(e["style_ttl"]["data"]).nodes:
+            if v.kind is Number:
+                append(l.style, f32(parse_float(v.text) ifnull 0.0))
+                if l.style.len == 50 * 256:
+                    break
+        for v in Value(e["style_dp"]["data"]).nodes:
+            if v.kind is Number:
+                append(l.pace, f32(parse_float(v.text) ifnull 0.0))
+                if l.pace.len == 8 * 16:
+                    break
+    assert l.style.len == 50 * 256 and l.pace.len == 8 * 16
+    return l
+
+# Supertonic indexes decomposed letters. The table lists letters below U+3100
+# whose Unicode canonical decomposition differs from their spelling.
+priv context speech_text:
+    decomposed: &map[u32,&strview] = heap({})
+
+priv func decompose_letter(s: *&list[u32], n: u32) -> bool:
+    if n < 128:
+        return false
+    if n >= 0xac00 and n <= 0xd7a3: # Hangul syllables
+        index := n-0xac00
+        append(s,0x1100+index/588)
+        append(s,0x1161+(index%588)/28)
+        if index%28 != 0:
+            append(s,0x11a7+index%28)
+        return true
+    if speech_text.decomposed.len == 0:
+        for entry in words(view(@embed("../lexicon/nfd.txt"))):
+            key := first_code(entry) ifnull continue
+            cut := find(entry,":") ifnull continue
+            speech_text.decomposed[key] = entry[cut+1:]
+    value := speech_text.decomposed[n] ifnull return false
+    for letter in value:
+        append(s,first_code(letter) ifnull 32)
+    return true
+
+priv func letters_of(spoken: &strview) -> &list[u32]: # The model expects combining accents separate from base letters.
+    s: &list[u32] = heap([])
+    for c in ("<"+lang.speech+">"):
+        append(s, u32(c[0]))
+    for c in spoken:
+        n := first_code(c) ifnull 32
+        if lang.speech != "es" and decompose_letter(ptr(s),n):
+            continue
+        letter_id: u32 = n
+        tilde: u32 = 0
+        switch n:
+        case 0xe1, 0xe9, 0xed, 0xf3, 0xfa:
+            letter_id = u32("aeiou"[0 if n == 0xe1 else 1 if n == 0xe9 else 2 if n == 0xed else 3 if n == 0xf3 else 4])
+            tilde = 0x301
+        case 0xc1, 0xc9, 0xcd, 0xd3, 0xda:
+            letter_id = u32("AEIOU"[0 if n == 0xc1 else 1 if n == 0xc9 else 2 if n == 0xcd else 3 if n == 0xd3 else 4])
+            tilde = 0x301
+        case 0xf1:
+            letter_id = 'n'
+            tilde = 0x303
+        case 0xd1:
+            letter_id = 'N'
+            tilde = 0x303
+        case 0xfc:
+            letter_id = 'u'
+            tilde = 0x308
+        case 0x2013, 0x2014, 0x2212:
+            letter_id = '-'
+        case 0x201c, 0x201d, 0xab, 0xbb:
+            letter_id = '"'
+        case 0x2018, 0x2019:
+            letter_id = '\''
+        case '_', '[', ']', '|', '/', '#':
+            letter_id = ' '
+        case 0x2026:
+            append(s, '.')
+            append(s, '.')
+            letter_id = '.'
+        case:
+            pass
+        append(s, letter_id)
+        if tilde != 0:
+            append(s, tilde)
+    for c in ("</"+lang.speech+">"):
+        append(s, u32(c[0]))
+    return s
+
+priv func zeros(n: i64) -> &list[f32]:
+    return filled(n, f32(0.0))
+
+func record_audio(l: *Speaker, batch: &listview[Sentence], directory: &strview): # Synthesize together and save each sentence separately.
+    m := l.engine
+    n := batch.len
+    texts: &list[&list[u32]] = heap([])
+    extent := 0
+    for o in batch:
+        append(texts, letters_of(o.spoken))
+        extent = max(extent, texts[texts.len - 1].len)
+    ids := filled(n * extent, i64(0))
+    stencil_mask := zeros(n * extent)
+    style: &list[f32] = heap([])
+    pace: &list[f32] = heap([])
+    for k in 0..n:
+        for j, c in texts[k]:
+            ids[k * extent + j] = max(l.indices[c], 0) if i64(c) < l.indices.len else 0
+            stencil_mask[k * extent + j] = 1.0
+        append(style, l.style)
+        append(pace, l.pace)
+        free(texts[k])
+    t_ids := tensor(m, ids, ptr([n, extent]))
+    t_mask := tensor(m, stencil_mask, ptr([n, 1, extent]))
+    t_style := tensor(m, style, ptr([n, 50, 256]))
+    t_rate := tensor(m, pace, ptr([n, 8, 16]))
+    durations := execute(l.duration_s, ptr([cstr("text_ids"), "style_dp", "text_mask"]), ptr([t_ids, t_rate, t_mask]), "duration")
+    pronounced := execute(l.content, ptr([cstr("text_ids"), "style_ttl", "text_mask"]), ptr([t_ids, t_style, t_mask]), "text_emb")
+    CHUNK_SIZE := 512 * 6
+    audio_samples: &list[i64] = heap([])
+    step_list := 0
+    for k in 0..n:
+        s := i64(((durations.data_buf + 4 * k) as *f32).* / f32(SPEED) * 44100.0)
+        append(audio_samples, s)
+        step_list = max(step_list, (s + CHUNK_SIZE - 1) / CHUNK_SIZE)
+    noise := zeros(n * 144 * step_list)
+    valid := zeros(n * step_list)
+    for k, o in batch: # Seed from text so a sentence sounds the same in any batch.
+        # Keep the original synthesis seed independent of the cache format.
+        random_state := voice_hash(lang.voice+" 0.9 9 v1|"+("" if lang.speech == "es" else lang.speech+"|")+o.spoken) or 1
+        own_count := (audio_samples[k] + CHUNK_SIZE - 1) / CHUNK_SIZE
+        for p in 0..own_count:
+            valid[k * step_list + p] = 1.0
+            for d in 0..144:
+                u: array[f64, 2]
+                for j in 0..2:
+                    random_state = random_state xor (random_state << 13)
+                    random_state = random_state xor (random_state >> 7)
+                    random_state = random_state xor (random_state << 17)
+                    u[j] = (f64(random_state >> 11) + 1.0) / 9007199254740993.0
+                noise[(k * 144 + d) * step_list + p] = f32(sqrt(-2.0 * log(u[0])) * cos(6.283185307179586 * u[1]))
+    t_valid := tensor(m, valid, ptr([n, 1, step_list]))
+    total := filled(n, f32(STEP_COUNT))
+    increment := zeros(n)
+    t_total := tensor(m, total, ptr([n]))
+    current_time := tensor(m, noise, ptr([n, 144, step_list]))
+    for p in 0..STEP_COUNT:
+        for k in 0..n:
+            increment[k] = f32(p)
+        t_step := tensor(m, increment, ptr([n]))
+        follows := execute(l.draw, ptr([cstr("noisy_latent"), "text_emb", "style_ttl", "latent_mask", "text_mask", "current_step", "total_step"]), ptr([current_time, pronounced, t_style, t_valid, t_mask, t_step, t_total]), "denoised_latent")
+        release(m, current_time)
+        release(m, t_step)
+        current_time = follows
+    wave := execute(l.pronounce, ptr([cstr("latent")]), ptr([current_time]), "wav_tts")
+    interval := wave.total / n
+    for k, o in batch:
+        if not save_voice(wave.data_buf + 4 * interval * k, min(audio_samples[k], interval), directory + "/" + hex(o.lookup_key, 16) + ".i16"):
+            abort_with_error(lang.voice+tr(": silent recording: ",": grabación sin sonido: ")+o.spoken)
+    for t in [t_ids, t_mask, t_style, t_rate, durations, pronounced, t_valid, t_total, current_time, wave]:
+        release(m, t)
+    for x in [stencil_mask, style, pace, noise, valid, total, increment]:
+        y := x
+        free(y)
+    free(ids)
+
+priv func shortest(a: Sentence, b: Sentence) -> bool:
+    return a.spoken.len < b.spoken.len
+
+func supertonic(remaining: &list[Sentence], directory: &strview):
+    dll := file_dir(program_path())+"lib"
+    models := voice_folder()
+    if missing_voice(models):
+        print(tr("Downloading missing voice files (up to 400 MB, once)","falta la voz; la bajo una sola vez (400 MB)"))
+        download_voice()
+    sort(remaining, shortest) # Batch sentences of similar length.
+    l := open_speaker(dll, models)
+    k := 0
+    while k < remaining.len:
+        end_value := min(k + BATCH_SIZE, remaining.len)
+        with scratch():
+            record_audio(l, remaining[k:end_value], directory)
+        k = end_value
