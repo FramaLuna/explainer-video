@@ -17,7 +17,7 @@ You feed in some data and out comes an {answer}answer. In between are {knobs}num
     @knobs paint d.b data, text t = "The *knobs* are numbers" below top
 
 How many knobs? A network from {one}nineteen ninety-eight that could read checks had sixty thousand. {two}<GPT-2|G P T two> had one and a half billion. {three}<GPT-3|G P T three> had a hundred and seventy-five billion.
-    @one bars b = "LeNet, 1998" 0.06 "GPT-2, 2019" 1500 "GPT-3, 2020" 175000 unit "millions" bottom one-by-one
+    @one bars b = "LeNet, 1998" 0.06 "GPT-2, 2019" 1500 "GPT-3, 2020" 175000 unit "million" bottom one-by-one
     @two next b
     @three next b
 

@@ -76,8 +76,8 @@ Hagamos la cuenta con ritmo cero coma uno. {arranca}Arrancamos en tres: la pendi
 
 ¿Y si el paso es enorme? {salta}Se pasa de largo, y cae del otro lado, {alto}más arriba que antes. {explota}Cada paso empeora. Por eso el ritmo es el número que más se ajusta a mano.
     @ grafico g = x -3..3 y -0.5..9
-        curva c = g "x^2" azul, texto t = "ritmo = 1,1" abajo
-        punto p = c 1 rosa
+        curva c = g "x^2" azul durante 0.35, texto t = "ritmo = 1,1" abajo durante 0.35
+        punto p = c 1 rosa durante 0.3
     @salta p -> -1.2 durante 0.6
     @alto p -> 1.44 durante 0.6
     @explota p -> -1.73 durante 0.5

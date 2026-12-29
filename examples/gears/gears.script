@@ -19,7 +19,7 @@ Let's zoom in on {zoom}the spot where the gears meet. One orange tooth fits into
     @push pair.turns -> 0.083333 for 2
 
 {next}Here comes the next tooth, and the next. {centers}Now look at the centers. The same upward motion happens on the right of one wheel and the left of the other. {spin}That's why they turn in opposite directions.
-    @next pair.turns -> 0.25 for 3 linear
+    @next pair.turns -> 0.25 for 2 linear
     @centers pair.detail -> 0 for 2
     @spin pair.turns -> 1 for 4 linear
 

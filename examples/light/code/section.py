@@ -21,7 +21,8 @@ def draw(progress=0, direction=0, combine=0, cell=0, enter=1):
         arrow(-1.4 + f * 0.5, 7.5 + i - slope * 0.5, -0.5 + f * 0.5, 7.5 + i, color="#ffcb70", width=4, alpha=enter * sway(f))
     if 0 < progress < WIDTH:
         line(progress, 0, progress, HEIGHT, color="green", width=5, glow=16)
-        text(progress, 14.5, f"columna {int(progress) + 1}" if language == "es" else f"column {int(progress) + 1}", size=34, color="green")
+        if cell == 0:
+            text(progress, 14.5, f"columna {int(progress) + 1}" if language == "es" else f"column {int(progress) + 1}", size=34, color="green")
     x, y = 4, 6                                          # where a cell gets its light
     if True:
         with group("vecinas" if language == "es" else "neighbors"), opacity(cell):

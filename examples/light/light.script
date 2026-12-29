@@ -12,7 +12,7 @@ Here's a room with a window and two benches. {light}Light streams in through the
 
 Now the room is a grid. {cell}Each cell looks at two neighbors in the previous column {half}and takes half the light from each one. That's the whole rule.
     @ drawing c = section progress 0
-        c.progress -> 6 for 1.6 linear
+        c.progress -> 6 for 0.8 linear
     @cell c.cell -> 1 for 0.6, zoom c.neighbors for 1.2
     @half flash c.neighbors
 
