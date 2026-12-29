@@ -1,6 +1,6 @@
 # Explainer video
 
-Use this skill when someone would rather watch a short narrated explanation than read a long answer. Start with their question. What do they already understand, and which step is hard to picture? Use their code, data or project when it helps. Make the graphics and motion show that step clearly.
+Use this skill when someone would rather watch a narrated explanation than read a long answer. Start with their question. What do they already understand, and which step is hard to picture? Use their code, data or project when it helps. Make the graphics and motion show that step clearly.
 
 Write a `.script` file describing what they hear and see. Run `video` in the skill root (`video.exe` on Windows) to draw the animation, render formulas and add narration and subtitles. Use the full path to that executable wherever the commands below say `video`. You have two ways to put things on screen.
 
@@ -11,8 +11,8 @@ Use the engine for all animation. Skip Manim and external image generators. The 
 
 ## Five steps
 
-1. **Pin down the question.** Identify what the person wants to understand and choose an example they know. Check the facts by running the code, taking measurements or consulting the source. Say what you couldn't verify in the video. Aim for 3 to 5 minutes unless the user specifies a length or wants more detail. Allow about 150 words per minute.
-2. **Write the whole script** in `~/Videos/<topic>/<topic>.script` unless asked to use another folder. Put drawings and code to display in `code/` beside it. For each idea, imagine the real thing in front of you. Draw what would move.
+1. **Pin down the question.** Identify what the person wants to understand and choose an example they know. Check the facts by running the code, taking measurements or consulting the source. Say what you couldn't verify in the video. Match the length they ask for, whether that is one minute or one hour. If they don't say, take the time the explanation needs and don't cut steps to keep it short. Allow about 150 words per minute.
+2. **Write the whole script** in `~/Videos/<topic>/<topic>.script` unless asked to use another folder. Put drawings and code to display in `code/` beside it. For each idea, imagine the real thing in front of you. Draw what would move. For a long video, outline the chapters first, then add and check one chapter at a time in the same script. Give each chapter its own examples and drawings. Reach the requested length with more depth, not repetition.
 3. **Check it** with `video topic.script -check`. It takes a moment. Fix all errors, `!` warnings and `?` pronunciations in one pass, then check again until clean.
 4. **Render** with `video topic.script topic.mp4 -sheet sheet.png`. The recorded voice shifts timings slightly. Resolve any new warnings.
 5. **Inspect `sheet.png`** for the final frame of each page and paragraph and the midpoint of long animations. Longer videos continue on `sheet-2.png`. Inspect a particular motion with `video topic.script -check -frames scene 3 9 6 strip.png` (six frames from seconds 3 to 9). Look for blank screens, crowded layouts and mismatches with the narration. Fix them and repeat step 4. The engine reuses recorded speech.

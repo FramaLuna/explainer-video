@@ -2,11 +2,12 @@
 
 # Video explicativo
 
-Con esta skill, tu IA te responde con un video corto y narrado en vez de darte un texto largo para leer. Los gráficos y las animaciones están hechos para tu pregunta.
+Con esta skill, tu IA te responde con un video narrado en vez de darte un texto largo para leer. Los gráficos y las animaciones están hechos para tu pregunta. Pedilo del largo que quieras, desde un resumen de un minuto hasta una clase de una hora.
 
 - «Explicame con un video por qué hay dos mareas altas por día».
 - «Explicame con un video por qué este código es lento».
 - «Mostrame cómo funciona esta parte de mi proyecto».
+- «Haceme un video de una hora que me enseñe paso a paso cómo funcionan las redes neuronales».
 
 ![Contenedores, una neurona, la luz en una sala y engranajes, animados](docs/muestra.webp)
 

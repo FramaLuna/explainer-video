@@ -1,6 +1,6 @@
 ---
 name: explainer-video
-description: Use when someone wants a short narrated video instead of a long answer. Usala cuando alguien prefiera una explicación en video a una respuesta larga. Explain the topic with custom graphics and 2D or 3D animation, using their code, data or project when relevant. Use for requests to make or revise a video explanation, including "show me in a video why this code is slow", "haceme un video que explique…", "explicame esto con un video" and "mostrame cómo funciona esta parte de mi proyecto".
+description: Use when someone wants a narrated video of any length instead of a long written answer. Usala cuando alguien prefiera una explicación en video, del largo que pida, a una respuesta larga en texto. Explain the topic with custom graphics and 2D or 3D animation, using their code, data or project when relevant. Use for requests to make or revise a video explanation, including "show me in a video why this code is slow", "haceme un video que explique…", "explicame esto con un video" and "mostrame cómo funciona esta parte de mi proyecto".
 ---
 
 Choose one guide below and follow its five steps. Elegí una de las guías y seguí sus cinco pasos.

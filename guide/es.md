@@ -1,6 +1,6 @@
 # Video explicativo
 
-Usá esta skill cuando alguien prefiera ver una explicación breve y narrada a leer una respuesta larga. Empezá por su pregunta. ¿Qué sabe ya y qué paso le cuesta imaginar? Usá su código, sus datos o su proyecto cuando ayuden. Hacé que los gráficos y el movimiento muestren ese paso con claridad.
+Usá esta skill cuando alguien prefiera ver una explicación narrada a leer una respuesta larga. Empezá por su pregunta. ¿Qué sabe ya y qué paso le cuesta imaginar? Usá su código, sus datos o su proyecto cuando ayuden. Hacé que los gráficos y el movimiento muestren ese paso con claridad.
 
 Escribís un `.guion` (lo que se dice y qué se ve) y el programa `video`, que está en la raíz de la skill (`video.exe` en Windows), hace la voz, las fórmulas, el dibujo y los subtítulos. Usá la ruta completa al ejecutable donde los comandos de esta guía dicen `video`. Hay dos formas de mostrar algo:
 
@@ -11,8 +11,8 @@ No uses Manim ni generes imágenes con otro programa: una serie de fotos no es u
 
 ## Rápido: cinco pasos
 
-1. **Entendé la pregunta.** Identificá qué quiere entender la persona y elegí un ejemplo que conozca. Comprobá los datos con el código, con mediciones o con la fuente original. Lo que no se pudo comprobar se dice así en el video. Si el pedido no aclara el largo: 3 a 5 minutos, o más si piden detalle (unas 150 palabras por minuto).
-2. **Escribí todo de una vez** en `~/Videos/<tema>/<tema>.guion`, salvo que pidan otra carpeta. Los dibujos y el código que se muestra van en `codigo/` ahí mismo. Para cada idea preguntate qué se movería si la tuvieras adelante, y dibujá eso.
+1. **Entendé la pregunta.** Identificá qué quiere entender la persona y elegí un ejemplo que conozca. Comprobá los datos con el código, con mediciones o con la fuente original. Lo que no se pudo comprobar se dice así en el video. Respetá el largo que pidan, sea un minuto o una hora. Si no lo aclaran, usá el tiempo que la explicación necesite y no saltees pasos para acortarla. Calculá unas 150 palabras por minuto.
+2. **Escribí todo de una vez** en `~/Videos/<tema>/<tema>.guion`, salvo que pidan otra carpeta. Los dibujos y el código que se muestra van en `codigo/` ahí mismo. Para cada idea preguntate qué se movería si la tuvieras adelante, y dibujá eso. Si el video es largo, armá primero la lista de capítulos y después agregá y revisá de a un capítulo en el mismo guion. Dale a cada uno sus propios ejemplos y dibujos. Llegá al largo pedido con más profundidad, sin repetir.
 3. **Revisá**, es instantáneo: `video tema.guion -revisa`. Arreglá juntos todos los errores, los avisos `!` y las palabras `?`, hasta que no quede ninguno.
 4. **Hacelo:** `video tema.guion tema.mp4 -hoja hoja.png`. Con la voz de verdad los tiempos cambian un poco: si aparece un aviso nuevo, arreglalo.
 5. **Mirá `hoja.png`**: es el video entero en una imagen, con la pantalla al final de cada página y de cada párrafo, y en el medio de las animaciones largas (si es largo sigue en `hoja-2.png`). Para ver un movimiento de cerca: `video tema.guion -revisa -cuadros escena 3 9 6 fila.png` (6 cuadros entre los segundos 3 y 9). Buscá pantallas vacías, cosas apretadas o que no coinciden con lo que se dice. Corregí y repetí el paso 4: la voz ya hecha no se vuelve a grabar.

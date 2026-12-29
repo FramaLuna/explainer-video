@@ -1,4 +1,4 @@
 interface:
   display_name: "Explainer Video"
-  short_description: "See your question explained in a short narrated video"
-  default_prompt: "Use $explainer-video to show me how this works in a short narrated video."
+  short_description: "See your question explained in a narrated video"
+  default_prompt: "Use $explainer-video to show me how this works in a narrated video."

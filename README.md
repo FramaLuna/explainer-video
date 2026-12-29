@@ -2,11 +2,12 @@
 
 # Explainer Video
 
-This skill lets your AI explain things in a short narrated video instead of giving you a long answer to read. It creates graphics and animations for your question.
+This skill lets your AI explain things in a narrated video instead of giving you a long answer to read. It creates graphics and animations for your question. Ask for any length, from a one-minute summary to an hour-long lesson.
 
 - “Explain with a video why there are two high tides a day.”
 - “Show me in a video why this code is slow.”
 - “Show me how this part of my project works.”
+- “Make a one-hour video that teaches me how neural networks work, step by step.”
 
 ![Animated scenes of container shipping, a neuron, light and gears](docs/demo.webp)
 
