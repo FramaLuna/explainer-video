@@ -45,6 +45,11 @@ video() {
         r=$(ffprobe -v error -show_entries stream=codec_name,width,height,duration -of csv=p=0 $T/light$f.mp4 2>&1 | tr -d '\r' | tr '\n' ' ')
         if grep -qE "h264,480,270,1[0-9]\." <<< "$r" && grep -qE "aac,1[0-9]\." <<< "$r"; then ok; else no "MP4 $f" "$r"; fi
     done
+    # Four threads share one 3D device. Repeat to catch lost readback callbacks.
+    for k in 1 2 3 4; do
+        r=$("$V" examples/circles/circles.script $T/threads3.mp4 -scene edge -no-voice -height 90 -fps 6 -threads 4 2>&1) || break
+    done
+    if [ -n "$r" ] && grep -q "frames encoded" <<< "$r"; then ok; else no "3D with four threads" "$r"; fi
 }
 
 voice() { # Fetch the voice if missing and check for audible output.

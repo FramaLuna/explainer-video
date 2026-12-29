@@ -5,7 +5,7 @@ use math
 use image
 use typeface
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 HELP = "video [-lang en|es] -get-voice | -version
 video -voices | -try-voice name out.wav [text]
 video -library [keyword or sheet.png]

@@ -378,7 +378,7 @@ where not @windows():
         (u as **byte).* = p
 
     export func map_ready3(state_at: u32,msg: WStringView,u: *byte,v: *byte):
-        (u as *u32).* = state_at
+        set((u as *atomic[u32]).*,state_at)
 
     type GPU3:
         api: Api3
@@ -670,11 +670,17 @@ where not @windows():
         while destination.len < s.w*s.h:
             append(destination.*,0)
         a := ptr(g.api)
-        state_at: u32 = 0
+        state_at: atomic[u32]
         cb := WBufferMapCallbackInfo{mode=3,callback=map_ready3 as *byte,userdata1=ptr(state_at) as *byte}
         _ = (a.BufferMapAsync)(s.resource,1,0,total,cb)
-        _ = (a.DevicePoll)(g.dev,1,0 as *byte)
-        if state_at != 1:
+        # Threads share the device, so another thread's poll may collect this
+        # callback and still be about to run it when our own poll returns.
+        limit := clock()+60.0
+        while get(state_at) == 0 and clock() < limit:
+            _ = (a.DevicePoll)(g.dev,1,0 as *byte)
+            if get(state_at) == 0:
+                sleep(0.0005)
+        if get(state_at) != 1:
             panic(tr("Could not read the 3D frame from wgpu","No se pudo leer el cuadro 3D de wgpu"))
         data_buf := (a.BufferGetConstMappedRange)(s.resource,0,total)
         for j in 0..s.h:

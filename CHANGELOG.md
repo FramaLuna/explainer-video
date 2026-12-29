@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.1
+
+- Fixed a crash on Linux and macOS that could stop a recording with 3D drawings with “Could not read the 3D frame”.
+
+**Español**
+
+Se corrigió un error en Linux y Mac que a veces cortaba la grabación de un video con dibujos en 3D.
+
 ## 1.1.0
 
 - Renamed the skill to `explainer-video`.
