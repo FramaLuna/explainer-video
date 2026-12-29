@@ -116,6 +116,7 @@ jobs:
       - run: ./test.sh video
       - run: ./test.sh voices
       - run: ./test.sh voice
+      - run: VIDEO_VOICE_CPU=1 ./test.sh voice
       - if: always()
         uses: actions/upload-artifact@v7
         with:

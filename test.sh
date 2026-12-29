@@ -48,9 +48,14 @@ video() {
 }
 
 voice() { # Fetch the voice if missing and check for audible output.
-    printf '# voz\nHola, esta es una prueba de la voz.\n    @ texto t = "Hola" grande\n' > $T/voice.guion
-    r=$("$V" $T/voice.guion $T/voice.mp4 -alto 360 -fps 30 2>&1) || { no "voice" "$r"; return; }
-    r=$(ffmpeg -hide_banner -i $T/voice.mp4 -af volumedetect -f null - 2>&1 | grep -o "max_volume: [-0-9.]*" | cut -d' ' -f2)
+    local dir
+    dir=$(mktemp -d "$T/voice-XXXXXXXX") || { no "voice directory" "$T"; return; }
+    printf 'idioma: es\nvoz: M3\n# voz\nHola, esta es una prueba de la voz. Hay tres frases. Esta es la última.\n    @ texto t = "Hola" grande\n' > "$dir/voice.guion"
+    r=$("$V" "$dir/voice.guion" "$dir/voice.mp4" -alto 360 -fps 30 -hilos 1 2>&1) || { no "voice" "$r"; return; }
+    echo "$r" | grep 'voz: '
+    if [[ "$r" != *"voz: 3 "* ]]; then no "missing device report" "$r"; return; fi
+    if [ "$VIDEO_VOICE_CPU" = 1 ] && [[ "$r" != *"(CPU)"* ]]; then no "forced CPU" "$r"; return; fi
+    r=$(ffmpeg -hide_banner -i "$dir/voice.mp4" -af volumedetect -f null - 2>&1 | grep -o "max_volume: [-0-9.]*" | cut -d' ' -f2)
     if [ -n "$r" ] && awk "BEGIN{exit !($r > -20)}"; then ok; echo "voice: peak $r dB"; else no "silent narration" "peak $r"; fi
 }
 
