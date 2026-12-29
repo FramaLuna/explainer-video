@@ -103,13 +103,12 @@ func local_options(options: &strview) -> &strview:
     return result
 
 func library_folder() -> &strview:
-    folder := file_dir(program_path())
-    return folder+"library/" if path_exists(folder+"library") else folder+"biblioteca/"
+    return file_dir(program_path())+"library/"
 
 func drawing_file(folder: &strview, name: &strview) -> &strview:
     root := file_dir(program_path())
     en := canonical("library",name)
-    for prefix in [folder+"code/",folder+"codigo/",root+"library/",root+"biblioteca/"]:
+    for prefix in [folder+"code/",folder+"codigo/",root+"library/"]:
         for base in [name,en,translated("es","library",en)]:
             path := prefix+base+".py"
             if path_exists(path):

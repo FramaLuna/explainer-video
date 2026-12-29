@@ -28,13 +28,13 @@ Compose shapes, paths, text, formulas, images and heatmaps with transforms and c
 
 In 3D, z points up. `camera` sets the viewpoint and projection. Primitives, meshes, sampled surfaces, OBJ models and batches of cubes share materials and lighting. `cut3` reveals an interior and `floor3` receives shadows. Use `project3` to project points back into `view` coordinates for 2D overlays. Keep labels readable as the camera moves.
 
-## Languages and compatibility
+## Languages
 
 English is the engine vocabulary. [lang/es.txt](lang/es.txt) maps it to Spanish by context. The same word can refer to a drawing function, a script verb or a parameter. Resolve identifiers in context and respect user-defined names. Normalize keywords before execution, leaving quoted labels and user data intact. A script may mix languages. The narration language controls speech, number formatting and translated labels. `-lang` overrides the language of diagnostics.
 
 The Spanish dictionary ships embedded. Additional dictionaries live beside it as `lang/<code>.txt`. Drawing entries pair parameters by position. Library entries map modules, imported functions and groups. Pronunciation overrides live in `lexicon/<code>.txt`. A vocabulary file alone cannot teach the speech model a new language.
 
-Preserve the original Spanish scripts and their rendered frames. Check vocabulary against both guides with `python3 guide/check.py ./video`. Test both the translated examples and the original fixtures. Compare rendered output as well as successful parsing.
+Check vocabulary against both guides with `python3 guide/check.py ./video`. Test examples and fixtures in both languages. Compare rendered output as well as successful parsing.
 
 ## Engineering priorities
 

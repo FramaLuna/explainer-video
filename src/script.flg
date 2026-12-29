@@ -1323,7 +1323,7 @@ func create_drawing(g: *Scene,p: *Piece,direct: &strview = "") -> f64|ScriptErro
     library_dir := library_folder()
     filepath := direct if direct != "" else drawing_file(g.directory,identifier)
     if filepath == "":
-        return ScriptError{g.source_line,tr("Could not find ","no encontré ")+identifier+tr(".py in code/ or library/",".py en codigo/ ni en biblioteca/")}
+        return ScriptError{g.source_line,tr("Could not find ","no encontré ")+identifier+tr(".py in code/ or library/",".py en codigo/ ni en library/")}
     a := heap(Arena{})
     compiled,error := load_drawing(a,filepath,library_dir)
     if error != "":

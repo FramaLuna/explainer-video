@@ -568,20 +568,17 @@ priv func test_drawing(filepath: &strview):
     frame_strip(e,start_value,end_value,n,lang.arguments[6])
 
 priv func show_library(filter_mode: &strview):
-    root := file_dir(program_path())
     directory := library_folder()
     filenames: &list[&strview] = heap([])
     seen: &list[&strview] = heap([])
-    for folder in [root+"library/",root+"biblioteca/"]:
-        entries := list_dir(folder)
-        if entries is FsError:
-            continue
+    entries := list_dir(directory)
+    if entries is &listview[&strview]:
         for file in entries:
             if ends_with(file,".py") and not starts_with(file,"_"):
                 key := canonical("library",file[:-3])
                 if not contains(seen,key):
                     append(seen,heap(key))
-                    append(filenames,heap(folder+file))
+                    append(filenames,heap(directory+file))
     if filenames.len == 0:
         abort_with_error(tr("Could not open ","no pude abrir ")+directory)
     views: &list[Thumbnail] = heap([])
