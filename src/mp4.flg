@@ -1,4 +1,4 @@
-# Escribe un MP4 con H.264 y AAC. En Windows lo hace el sistema con la placa; en Linux y Mac, o si no se puede, ffmpeg.
+# MP4 with native H.264/AAC on Windows and macOS, or a separate FFmpeg process.
 use os
 use fs
 
@@ -7,6 +7,7 @@ type error ErrorDeVideo:
     codigo: i32
 
 type Mp4:
+    apple: AppleWriter
     escritor: *byte # IMFSinkWriter
     video: u32
     audio: u32
@@ -29,6 +30,15 @@ priv shared context salida_de_video:
     por_tubo: bool
 
 func crea_mp4(archivo: &strview, w: i64, h: i64, fps: i64, calidad: u32, hz: i64, con_ffmpeg: bool) -> Mp4|ErrorDeVideo:
+    salida_de_video.por_tubo = false
+    where @macos():
+        if not con_ffmpeg:
+            m := apple_writer(archivo, w, h, fps, hz)
+            if m is Mp4:
+                return m
+            if ffmpeg() == "":
+                return m
+            print(m.paso, tr(", trying FFmpeg", ", sigue con FFmpeg"))
     where @windows():
         if not con_ffmpeg:
             m := crea_mf(archivo, w, h, fps, calidad, hz)
@@ -36,7 +46,7 @@ func crea_mp4(archivo: &strview, w: i64, h: i64, fps: i64, calidad: u32, hz: i64
                 return m
             if ffmpeg() == "":
                 return m
-            print("  Windows no pudo codificar (", m.paso, "); sigue con ffmpeg")
+            print(m.paso, tr(", trying FFmpeg", ", sigue con FFmpeg"))
     salida_de_video.por_tubo = true
     return crea_tubo(archivo, w, h, fps, hz)
 
@@ -50,6 +60,9 @@ func escribe_cuadro(m: *Mp4, p: Pedazo, desde: f64, dura: f64) -> ErrorDeVideo?:
     where @windows():
         if not salida_de_video.por_tubo:
             return cuadro_mf(m, p, desde, dura)
+    where @macos():
+        if not salida_de_video.por_tubo:
+            return apple_frame(m, p, desde, dura)
     manda(m, 1, desde, p.datos, p.largo)
     if m.ultimo.largo > 0:
         free(m.ultimo.datos)
@@ -63,6 +76,9 @@ func escribe_sonido(m: *Mp4, muestras: &listview[i16], desde: i64) -> ErrorDeVid
     where @windows():
         if not salida_de_video.por_tubo:
             return sonido_mf(m, muestras, desde)
+    where @macos():
+        if not salida_de_video.por_tubo:
+            return apple_sound(m, muestras, desde)
     manda(m, 2, f64(desde) / f64(m.hz), ptr(muestras.*) as *byte, muestras.len * 2)
     return fallo_del_tubo(m)
 
@@ -70,12 +86,15 @@ func termina(m: *Mp4) -> ErrorDeVideo?:
     where @windows():
         if not salida_de_video.por_tubo:
             return termina_mf(m)
+    where @macos():
+        if not salida_de_video.por_tubo:
+            return apple_finish(m)
     if m.ultimo.largo > 0:
         manda(m, 1, m.hasta - 1.0 / f64(m.fps), m.ultimo.datos, m.ultimo.largo)
     close(m.tubo.input)
     codigo := wait(ptr(m.tubo))
     if codigo != 0:
-        return ErrorDeVideo{"ffmpeg no pudo cerrar el archivo", codigo}
+        return ErrorDeVideo{tr("FFmpeg could not finalize the file", "ffmpeg no pudo cerrar el archivo"), codigo}
     return null
 
 # --- ffmpeg ---
@@ -110,7 +129,7 @@ priv func codificador(programa: &strview) -> &listview[&strview]: # el mejor de 
 priv func crea_tubo(archivo: &strview, w: i64, h: i64, fps: i64, hz: i64) -> Mp4|ErrorDeVideo:
     programa := ffmpeg()
     if programa == "":
-        return ErrorDeVideo{"falta ffmpeg (Mac: brew install ffmpeg; Linux: sudo apt install ffmpeg, o el de tu sistema)", 0}
+        return ErrorDeVideo{tr("FFmpeg was not found", "No se encontró FFmpeg"), 0}
     orden: &list[&strview] = heap([programa, "-hide_banner", "-loglevel", "error", "-y", "-f", "matroska", "-i", "pipe:0", "-c:v"])
     for x in codificador(programa):
         append(orden, x)
@@ -157,7 +176,7 @@ priv func manda(m: *Mp4, pista: i64, cuando: f64, datos: *byte, largo: i64):
 
 priv func fallo_del_tubo(m: *Mp4) -> ErrorDeVideo?:
     if flush_file(m.tubo.input) is FsError:
-        return ErrorDeVideo{"ffmpeg se corto (arriba dice por que)", 0}
+        return ErrorDeVideo{tr("FFmpeg stopped (see error above)", "ffmpeg se corto (arriba dice por que)"), 0}
     return null
 
 priv func pone_largo(s: *&str, n: i64): # siempre en 8 bytes

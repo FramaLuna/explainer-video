@@ -99,7 +99,7 @@ where @windows():
         codigo := MFCreateSinkWriterFromURL(wstr(archivo), 0 as *byte, opciones, ptr(m.escritor))
         suelta(opciones)
         if codigo < 0:
-            return ErrorDeVideo{"no se puede crear el archivo", codigo}
+            return ErrorDeVideo{tr("Cannot create output file", "no se puede crear el archivo"), codigo}
         ajustes := 0 as *byte
         _ = MFCreateAttributes(ptr(ajustes), 4)
         numero(ajustes, RATE_CONTROL, 3) # calidad pareja
@@ -112,7 +112,7 @@ where @windows():
         codigo = agrega(m, salida, formato_de_video(NV12, w, h, fps), ajustes, ptr(m.video))
         suelta(ajustes)
         if codigo < 0:
-            return ErrorDeVideo{"la placa no acepta el video", codigo}
+            return ErrorDeVideo{tr("Video format rejected by encoder", "la placa no acepta el video"), codigo}
         if hz > 0:
             aac := formato(AUDIO, AAC)
             pcm := formato(AUDIO, PCM)
@@ -125,10 +125,10 @@ where @windows():
             numero(pcm, BLOCK, 2)
             codigo = agrega(m, aac, pcm, 0 as *byte, ptr(m.audio))
             if codigo < 0:
-                return ErrorDeVideo{"no se puede codificar el sonido", codigo}
+                return ErrorDeVideo{tr("Cannot encode audio", "no se puede codificar el sonido"), codigo}
         codigo = (metodo(m.escritor, 5) as extern func(*byte) -> i32)(m.escritor) # BeginWriting
         if codigo < 0:
-            return ErrorDeVideo{"no se puede empezar", codigo}
+            return ErrorDeVideo{tr("Cannot start recording", "no se puede empezar"), codigo}
         return m
 
     type Cuentas: # MF_SINK_WRITER_STATISTICS
@@ -162,7 +162,7 @@ where @windows():
     func cuadro_mf(m: *Mp4, p: Pedazo, desde: f64, dura: f64) -> ErrorDeVideo?:
         codigo := escribe(m, m.video, p, i64(desde * 1e7 + 0.5), i64(dura * 1e7 + 0.5))
         if codigo < 0:
-            return ErrorDeVideo{"no se pudo escribir un cuadro", codigo}
+            return ErrorDeVideo{tr("Cannot write video frame", "no se pudo escribir un cuadro"), codigo}
         c := Cuentas{size = u32(@sizeof(Cuentas))}
         while true: # sin esto los cuadros se amontonan en la memoria
             codigo = (metodo(m.escritor, 13) as extern func(*byte, u32, *Cuentas) -> i32)(m.escritor, m.video, ptr(c)) # GetStatistics
@@ -177,12 +177,12 @@ where @windows():
         _ = memcpy(p.datos, ptr(muestras.*) as *byte, muestras.len * 2)
         codigo := escribe(m, m.audio, p, desde * 10_000_000 / m.hz, muestras.len * 10_000_000 / m.hz)
         if codigo < 0:
-            return ErrorDeVideo{"no se pudo escribir el sonido", codigo}
+            return ErrorDeVideo{tr("Cannot write audio", "no se pudo escribir el sonido"), codigo}
         return null
 
     func termina_mf(m: *Mp4) -> ErrorDeVideo?:
         codigo := (metodo(m.escritor, 11) as extern func(*byte) -> i32)(m.escritor) # Finalize
         suelta(m.escritor)
         if codigo < 0:
-            return ErrorDeVideo{"no se pudo cerrar el archivo", codigo}
+            return ErrorDeVideo{tr("Cannot finalize output file", "no se pudo cerrar el archivo"), codigo}
         return null

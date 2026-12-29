@@ -1,0 +1,233 @@
+# AVAssetWriter accepts uncompressed, timed Core Media samples on both inputs.
+use objc
+use os
+use fs
+
+where not @macos():
+    type AppleWriter:
+        unused: bool
+
+where @macos():
+    priv type MediaTime:
+        value: i64
+        scale: i32
+        flags: u32 = 1
+        epoch: i64
+
+    priv type Timing:
+        duration: MediaTime
+        presentation: MediaTime
+        decode: MediaTime = MediaTime{flags = 0}
+
+    priv type PCMFormat:
+        rate: f64
+        format: u32 = 0x6c70636d # lpcm
+        flags: u32 = 12 # signed integer, packed
+        packet_bytes: u32 = 2
+        packet_frames: u32 = 1
+        frame_bytes: u32 = 2
+        channels: u32 = 1
+        bits: u32 = 16
+        reserved: u32
+
+    type AppleWriter:
+        pool: *byte
+        video: *byte
+        audio: *byte
+        pcm: *byte
+        width: i64
+        height: i64
+        audio_failed: bool
+
+    priv extern "AVFoundation.framework":
+        AVFileTypeMPEG4: **byte
+        AVMediaTypeVideo: **byte
+        AVMediaTypeAudio: **byte
+        AVVideoCodecKey: **byte
+        AVVideoCodecTypeH264: **byte
+        AVVideoWidthKey: **byte
+        AVVideoHeightKey: **byte
+        AVVideoColorPropertiesKey: **byte
+        AVVideoColorPrimariesKey: **byte
+        AVVideoColorPrimaries_ITU_R_709_2: **byte
+        AVVideoTransferFunctionKey: **byte
+        AVVideoTransferFunction_ITU_R_709_2: **byte
+        AVVideoYCbCrMatrixKey: **byte
+        AVVideoYCbCrMatrix_ITU_R_709_2: **byte
+        AVVideoCompressionPropertiesKey: **byte
+        AVVideoAverageBitRateKey: **byte
+        AVVideoMaxKeyFrameIntervalKey: **byte
+        AVVideoAllowFrameReorderingKey: **byte
+
+    priv extern "AVFAudio.framework":
+        AVFormatIDKey: **byte
+        AVSampleRateKey: **byte
+        AVNumberOfChannelsKey: **byte
+        AVEncoderBitRateKey: **byte
+
+    priv extern "CoreFoundation.framework":
+        func CFRelease(obj: *byte)
+        kCFAllocatorDefault: **byte
+
+    priv extern "CoreVideo.framework":
+        func CVPixelBufferCreate(allocator: *byte, width: i64, height: i64, format: u32, attributes: *byte, result: **byte) -> i32
+        func CVPixelBufferLockBaseAddress(buf: *byte, flags: i64) -> i32
+        func CVPixelBufferUnlockBaseAddress(buf: *byte, flags: i64) -> i32
+        func CVPixelBufferGetBaseAddressOfPlane(buf: *byte, plane: i64) -> *byte
+        func CVPixelBufferGetBytesPerRowOfPlane(buf: *byte, plane: i64) -> i64
+
+    priv extern "CoreMedia.framework":
+        func CMVideoFormatDescriptionCreateForImageBuffer(a: *byte, image: *byte, result: **byte) -> i32
+        func CMSampleBufferCreateReadyWithImageBuffer(a: *byte, image: *byte, format: *byte, timing: *Timing, result: **byte) -> i32
+        func CMAudioFormatDescriptionCreate(a: *byte, pcm: *PCMFormat, layout_size: i64, layout: *byte, cookie_size: i64, cookie: *byte, extensions: *byte, result: **byte) -> i32
+        func CMBlockBufferCreateWithMemoryBlock(a: *byte, data: *byte, size: i64, allocator: *byte, source: *byte, offset: i64, length: i64, flags: u32, result: **byte) -> i32
+        func CMBlockBufferReplaceDataBytes(source: *byte, buf: *byte, offset: i64, count: i64) -> i32
+        func CMSampleBufferCreateReady(a: *byte, buf: *byte, format: *byte, count: i64, times: i64, timing: *Timing, sizes: i64, size: *i64, result: **byte) -> i32
+
+    priv func av_class(name: cstr) -> *byte:
+        return objc_getClass(name) as *byte
+
+    priv func av_get(obj: *byte, name: cstr) -> *byte:
+        return (objc_msgSend as extern func(*byte, SEL) -> *byte)(obj, sel_registerName(name))
+
+    priv func av_call(obj: *byte, name: cstr):
+        (objc_msgSend as extern func(*byte, SEL))(obj, sel_registerName(name))
+
+    priv func av_number(n: i64) -> *byte:
+        return (objc_msgSend as extern func(*byte, SEL, i64) -> *byte)(av_class("NSNumber"), sel_registerName("numberWithLongLong:"), n)
+
+    priv func av_set(dict: *byte, key: **byte, value: *byte):
+        (objc_msgSend as extern func(*byte, SEL, *byte, *byte))(dict, sel_registerName("setObject:forKey:"), value, key.*)
+
+    priv func av_time(writer: *byte, name: cstr, t: MediaTime):
+        (objc_msgSend as extern func(*byte, SEL, MediaTime))(writer, sel_registerName(name), t)
+
+    priv func av_input(writer: *byte, media: *byte, settings: *byte) -> *byte:
+        input := (objc_msgSend as extern func(*byte, SEL, *byte, *byte) -> *byte)(av_class("AVAssetWriterInput"), sel_registerName("assetWriterInputWithMediaType:outputSettings:"), media, settings)
+        if input != (0 as *byte) and (objc_msgSend as extern func(*byte, SEL, *byte) -> bool)(writer, sel_registerName("canAddInput:"), input):
+            (objc_msgSend as extern func(*byte, SEL, *byte))(writer, sel_registerName("addInput:"), input)
+            return input
+        return 0 as *byte
+
+    func apple_writer(path: &strview, w: i64, h: i64, fps: i64, hz: i64) -> Mp4|ErrorDeVideo:
+        pool := av_get(av_class("NSAutoreleasePool"), "new")
+        name := (objc_msgSend as extern func(*byte, SEL, cstr) -> *byte)(av_class("NSString"), sel_registerName("stringWithUTF8String:"), cstr(path))
+        url := (objc_msgSend as extern func(*byte, SEL, *byte) -> *byte)(av_class("NSURL"), sel_registerName("fileURLWithPath:"), name)
+        _ = remove_file(path)
+        writer := (objc_msgSend as extern func(*byte, SEL, *byte, *byte, **byte) -> *byte)(av_class("AVAssetWriter"), sel_registerName("assetWriterWithURL:fileType:error:"), url, AVFileTypeMPEG4.*, 0 as **byte)
+        (objc_msgSend as extern func(*byte, SEL, bool))(writer, sel_registerName("setShouldOptimizeForNetworkUse:"), true)
+        dict := av_class("NSMutableDictionary")
+        color := av_get(dict, "dictionary")
+        av_set(color, AVVideoColorPrimariesKey, AVVideoColorPrimaries_ITU_R_709_2.*)
+        av_set(color, AVVideoTransferFunctionKey, AVVideoTransferFunction_ITU_R_709_2.*)
+        av_set(color, AVVideoYCbCrMatrixKey, AVVideoYCbCrMatrix_ITU_R_709_2.*)
+        compression := av_get(dict, "dictionary")
+        av_set(compression, AVVideoAverageBitRateKey, av_number(max(2_000_000, w * h * 6)))
+        av_set(compression, AVVideoMaxKeyFrameIntervalKey, av_number(fps * 2))
+        av_set(compression, AVVideoAllowFrameReorderingKey, av_number(0))
+        v := av_get(dict, "dictionary")
+        av_set(v, AVVideoCodecKey, AVVideoCodecTypeH264.*)
+        av_set(v, AVVideoWidthKey, av_number(w))
+        av_set(v, AVVideoHeightKey, av_number(h))
+        av_set(v, AVVideoColorPropertiesKey, color)
+        av_set(v, AVVideoCompressionPropertiesKey, compression)
+        a := av_get(dict, "dictionary")
+        av_set(a, AVFormatIDKey, av_number(0x61616320)) # aac
+        av_set(a, AVSampleRateKey, av_number(hz))
+        av_set(a, AVNumberOfChannelsKey, av_number(1))
+        av_set(a, AVEncoderBitRateKey, av_number(96000))
+        state := AppleWriter{pool = pool, width = w, height = h}
+        state.video = av_input(writer, AVMediaTypeVideo.*, v)
+        state.audio = av_input(writer, AVMediaTypeAudio.*, a)
+        pcm := PCMFormat{rate = f64(hz)}
+        code := CMAudioFormatDescriptionCreate((0 as *byte), ptr(pcm), 0, (0 as *byte), 0, (0 as *byte), (0 as *byte), ptr(state.pcm))
+        if code != 0 or state.video == (0 as *byte) or state.audio == (0 as *byte) or not (objc_msgSend as extern func(*byte, SEL) -> bool)(writer, sel_registerName("startWriting")):
+            if state.pcm != (0 as *byte):
+                CFRelease(state.pcm)
+            av_call(pool, "drain")
+            return ErrorDeVideo{tr("Cannot start AVAssetWriter", "No se pudo iniciar AVAssetWriter"), code}
+        av_time(writer, "startSessionAtSourceTime:", MediaTime{scale = 1})
+        return Mp4{escritor = writer, apple = state, fps = fps, hz = hz}
+
+    priv func av_append(writer: *byte, input: *byte, sample: *byte) -> bool:
+        defer CFRelease(sample)
+        for i in 0..30000:
+            if (objc_msgSend as extern func(*byte, SEL) -> bool)(input, sel_registerName("isReadyForMoreMediaData")):
+                return (objc_msgSend as extern func(*byte, SEL, *byte) -> bool)(input, sel_registerName("appendSampleBuffer:"), sample)
+            if (objc_msgSend as extern func(*byte, SEL) -> i64)(writer, sel_registerName("status")) != 1:
+                return false
+            sleep(0.001)
+        return false
+
+    priv func frame_time(t: f64, fps: i64) -> MediaTime:
+        return MediaTime{value = i64(t * f64(fps) + 0.5), scale = i32(fps)}
+
+    func apple_frame(m: *Mp4, p: Pedazo, start: f64, duration: f64) -> ErrorDeVideo?:
+        defer free(p.datos)
+        pool := av_get(av_class("NSAutoreleasePool"), "new")
+        defer av_call(pool, "drain")
+        w := m.apple.width
+        h := m.apple.height
+        image: *byte = (0 as *byte)
+        failure := tr("Cannot write video frame", "No se pudo escribir un cuadro")
+        code := CVPixelBufferCreate((0 as *byte), w, h, 0x34323076, (0 as *byte), ptr(image)) # 420v, video range
+        if code != 0:
+            return ErrorDeVideo{failure, code}
+        defer CFRelease(image)
+        code = CVPixelBufferLockBaseAddress(image, 0)
+        if code != 0:
+            return ErrorDeVideo{failure, code}
+        source := p.datos
+        for plane in 0..2:
+            row := CVPixelBufferGetBaseAddressOfPlane(image, plane)
+            stride := CVPixelBufferGetBytesPerRowOfPlane(image, plane)
+            for y in 0..(h / (plane + 1)):
+                _ = memcpy(row, source, w)
+                source += w
+                row += stride
+        _ = CVPixelBufferUnlockBaseAddress(image, 0)
+        format: *byte = (0 as *byte)
+        code = CMVideoFormatDescriptionCreateForImageBuffer((0 as *byte), image, ptr(format))
+        if code != 0:
+            return ErrorDeVideo{failure, code}
+        defer CFRelease(format)
+        timing := Timing{duration = frame_time(duration, m.fps), presentation = frame_time(start, m.fps)}
+        sample: *byte = (0 as *byte)
+        code = CMSampleBufferCreateReadyWithImageBuffer((0 as *byte), image, format, ptr(timing), ptr(sample))
+        if code != 0 or not av_append(m.escritor, m.apple.video, sample):
+            return ErrorDeVideo{failure, code}
+        m.hasta = start + duration
+        return null
+
+    func apple_sound(m: *Mp4, samples: &listview[i16], start: i64) -> ErrorDeVideo?:
+        pool := av_get(av_class("NSAutoreleasePool"), "new")
+        defer av_call(pool, "drain")
+        m.apple.audio_failed = true
+        failure := tr("Cannot write audio", "No se pudo escribir el sonido")
+        block: *byte = (0 as *byte)
+        n := samples.len * 2
+        code := CMBlockBufferCreateWithMemoryBlock((0 as *byte), (0 as *byte), n, kCFAllocatorDefault.*, (0 as *byte), 0, n, 1, ptr(block))
+        if code != 0:
+            return ErrorDeVideo{failure, code}
+        defer CFRelease(block)
+        code = CMBlockBufferReplaceDataBytes(ptr(samples.*) as *byte, block, 0, n)
+        if code != 0:
+            return ErrorDeVideo{failure, code}
+        size := i64(2)
+        timing := Timing{duration = MediaTime{value = 1, scale = i32(m.hz)}, presentation = MediaTime{value = start, scale = i32(m.hz)}}
+        sample: *byte = (0 as *byte)
+        code = CMSampleBufferCreateReady((0 as *byte), block, m.apple.pcm, samples.len, 1, ptr(timing), 1, ptr(size), ptr(sample))
+        if code != 0 or not av_append(m.escritor, m.apple.audio, sample):
+            return ErrorDeVideo{failure, code}
+        m.apple.audio_failed = false
+        return null
+
+    func apple_finish(m: *Mp4) -> ErrorDeVideo?:
+        defer av_call(m.apple.pool, "drain")
+        defer CFRelease(m.apple.pcm)
+        av_time(m.escritor, "endSessionAtSourceTime:", frame_time(m.hasta, m.fps))
+        av_call(m.apple.video, "markAsFinished")
+        av_call(m.apple.audio, "markAsFinished")
+        if not (objc_msgSend as extern func(*byte, SEL) -> bool)(m.escritor, sel_registerName("finishWriting")) or m.apple.audio_failed:
+            return ErrorDeVideo{tr("Cannot finish MP4", "No se pudo cerrar el MP4"), 0}
+        return null

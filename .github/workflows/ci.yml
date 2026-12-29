@@ -79,6 +79,13 @@ jobs:
           key: librerias-${{ matrix.sistema }}-${{ hashFiles('librerias.sh') }}
       - run: ./librerias.sh ${{ matrix.sistema }}
       - run: src/compila.sh
+      - name: Record without FFmpeg on PATH
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p salida/prueba
+          PATH=/usr/bin:/bin ./video ejemplos/luz/luz.guion salida/prueba/native.mp4 -escena entrada -sin-voz -alto 270 -fps 10 2>&1 | tee salida/record.log
+          if grep -i ffmpeg salida/record.log; then exit 1; fi
+          ffprobe -v error -select_streams v -show_entries stream=codec_name,color_range,color_space,color_transfer,color_primaries -of csv=p=0 salida/prueba/native.mp4 | grep 'h264,tv,bt709,bt709,bt709'
       - if: matrix.sistema == 'linux-x86_64'
         run: find ejemplos src/prueba -path '*cache/tex*' -type f -delete
       - run: ./prueba.sh rapida
