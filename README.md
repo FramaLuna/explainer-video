@@ -25,7 +25,7 @@ Or install it by hand: download the package for your operating system and CPU fr
 
 ### Voice and platforms
 
-The built-in voice (Supertonic 3) is the default and needs no setup. On first use it downloads about 400 MB and supports 31 languages and ten voices, using a DirectX 12 GPU on compatible Windows systems and the CPU elsewhere. Release packages include everything needed to record MP4 files.
+The built-in voice (Supertonic 3) is the default and needs no setup. On first use it downloads about 400 MB and supports 31 languages and ten voices. Release packages include everything needed to record MP4 files.
 
 You can also use any other text-to-speech program or service, including for languages the built-in voice lacks. A small text file tells the engine which program to run without recompiling, and using only custom voices skips the 400 MB download. Ask your agent to set one up (for example, *"Use Piper for the narration"*) or follow [guide/voices.md](guide/voices.md); [voices/](voices/) has examples for Piper (free, runs on your computer), servers compatible with the OpenAI speech API and ElevenLabs.
 
@@ -33,7 +33,8 @@ You can also use any other text-to-speech program or service, including for lang
 |---|---|---|---|
 | Recording | Media Foundation | AVFoundation (macOS 11+) | Bundled minimal FFmpeg |
 | Formulas (optional) | [MiKTeX](https://miktex.org/download) | `brew install --cask mactex-no-gui` | `sudo apt install texlive-latex-extra dvisvgm` |
-| 3D drawings | Built in | Built in | Vulkan driver, or `sudo apt install mesa-vulkan-drivers` for software rendering |
+| 3D drawings | GPU | GPU | GPU with a Vulkan driver, or `sudo apt install mesa-vulkan-drivers` to use the CPU |
+| Built-in voice | GPU with DirectX 12, or CPU | CPU | CPU |
 
 ## How it works
 

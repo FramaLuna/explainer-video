@@ -25,7 +25,7 @@ También podés instalarla a mano: bajá el paquete para tu sistema y procesador
 
 ### Voz y sistemas
 
-La voz integrada (Supertonic 3) viene por defecto y no requiere configuración. La primera vez baja unos 400 MB y admite 31 idiomas y diez voces; en Windows usa la placa de video si es compatible con DirectX 12 y en Mac, Linux o Windows sin DirectX 12 usa el procesador. Los paquetes ya traen todo lo necesario para grabar el MP4.
+La voz integrada (Supertonic 3) viene por defecto y no requiere configuración. La primera vez baja unos 400 MB y admite 31 idiomas y diez voces. Los paquetes ya traen todo lo necesario para grabar el MP4.
 
 También podés usar cualquier otro programa o servicio de voz, incluso para idiomas que la voz integrada no tiene. Un archivo de texto simple le indica al motor qué programa ejecutar sin recompilarlo, y si usás solo voces propias no hace falta la descarga de 400 MB. Pedile a tu agente que configure una (por ejemplo, *«Usá Piper para la narración»*) o seguí [guide/voces.md](guide/voces.md); en [voices/](voices/) hay ejemplos listos para copiar de Piper (gratis, corre en tu computadora), servidores compatibles con la API de voz de OpenAI y ElevenLabs.
 
@@ -33,7 +33,8 @@ También podés usar cualquier otro programa o servicio de voz, incluso para idi
 |---|---|---|---|
 | Grabar el video | Media Foundation | AVFoundation (macOS 11+) | FFmpeg mínimo incluido |
 | Fórmulas (opcional) | [MiKTeX](https://miktex.org/download) | `brew install --cask mactex-no-gui` | `sudo apt install texlive-latex-extra dvisvgm` |
-| Dibujos 3D | incluido | incluido | un controlador de Vulkan; sin placa, `sudo apt install mesa-vulkan-drivers` |
+| Dibujos 3D | placa de video | placa de video | placa de video con controlador de Vulkan, o `sudo apt install mesa-vulkan-drivers` para usar el procesador |
+| Voz integrada | placa de video con DirectX 12, o procesador | procesador | procesador |
 
 ## Cómo funciona
 
