@@ -989,13 +989,11 @@ func path_py(m: *VM, identifier: &strview) -> &strview:
     library := m.p.library_dir
     if library == "":
         library = file_dir(program_path())+"library"
-    parent := file_dir(library)
-    legacy := translated("es","library",file[:-3])+".py" if ends_with(file,".py") else translated("es","files",file)
-    for folder in [library,parent+"library",parent+translated("es","files","library")]:
-        for item in [file,identifier,legacy]:
-            path := folder+item if ends_with(folder,"/") else folder+"/"+item
-            if path_exists(path):
-                return arena(m.mem,path)
+    spanish := translated("es","library",file[:-3])+".py" if ends_with(file,".py") else translated("es","files",file)
+    for item in [file,identifier,spanish]:
+        path := library+item if ends_with(library,"/") else library+"/"+item
+        if path_exists(path):
+            return arena(m.mem,path)
     return arena(m.mem,local)
 
 func strip_bom(s: &strview) -> &strview:
