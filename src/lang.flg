@@ -1,0 +1,77 @@
+# canonical("drawing", "mide") -> "measure"; canonical("measure", "tam") -> "size".
+# local_word(section, english) uses the UI language. Unknown names pass through.
+use fs
+use os
+
+shared context lang:
+    ui: &strview = "en"
+    speech: &strview = "es"
+    voice: &strview = "M3"
+    names: &map[(&strview,&strview),&strview] = heap({})
+    translations: &map[(&strview,&strview,&strview),&strview] = heap({})
+    ready: bool
+
+func tr(en: &strview, es: &strview) -> &strview:
+    return es if lang.ui == "es" else en
+
+priv func register_word(code: &strview, section: &strview, en: &strview, word: &strview):
+    if lang.names[{section,word}] is null:
+        lang.names[{section,word}] = en
+    lang.names[{section,en}] = en
+    if lang.translations[{code,section,en}] is null:
+        lang.translations[{code,section,en}] = word
+
+priv func read_language(code: &strview, data: &strview):
+    section := ""
+    for raw in split(data,"\n"):
+        line := trim(raw)
+        if starts_with(line,"[") and ends_with(line,"]"):
+            section = line[1:-1]
+            continue
+        eq := find(line,"=")
+        if eq is null or starts_with(line,"#"):
+            continue
+        left := trim(line[:eq])
+        right := trim(line[eq+1:])
+        opening := find(left,"(")
+        if opening is null:
+            for word in split(right,","):
+                register_word(code,section,left,trim(word))
+            continue
+        name := trim(left[:opening])
+        params := split(left[opening+1:-1],",")
+        for alias in split(right,")"):
+            start := find(alias,"(")
+            if start is null:
+                continue
+            register_word(code,section,name,trim(trim(alias[:start])[1:]) if starts_with(trim(alias),",") else trim(alias[:start]))
+            for i, param in split(alias[start+1:],","):
+                if i < params.len and trim(param) != "":
+                    register_word(code,name,trim(params[i]),trim(param))
+
+func init_lang():
+    if lang.ready:
+        return
+    read_language("es",view(@embed("../lang/es.txt")))
+    folder := file_dir(program_path())+"lang/"
+    files := list_dir(folder)
+    if files is &listview[&strview]:
+        for file in files:
+            if ends_with(file,".txt") and file != "es.txt":
+                data := read_file(folder+file)
+                if not (data is FsError):
+                    read_language(heap(file[:-4]),heap(view(data)))
+    lang.ready = true
+
+func canonical(section: &strview, word: &strview) -> &strview:
+    if not lang.ready:
+        init_lang()
+    return lang.names[{section,word}] ifnull word
+
+func translated(code: &strview, section: &strview, en: &strview) -> &strview:
+    if not lang.ready:
+        init_lang()
+    return lang.translations[{code,section,en}] ifnull en
+
+func local_word(section: &strview, en: &strview) -> &strview:
+    return translated(lang.ui,section,en)
