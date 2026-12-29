@@ -107,6 +107,15 @@ values = valores
 file = archivo
 brightness = brillo
 
+[network]
+layer = capa
+between = entre
+
+[math]
+sin = sen
+sqrt = raiz
+sigmoid = sigmoide
+
 [colors]
 orange = naranja
 green = verde
