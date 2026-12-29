@@ -9,7 +9,7 @@ VERSION = "1.0.0"
 HELP = "video [-lang en|es] -get-voice | -version
 video -library [keyword or sheet.png]
 video drawing.py -frames start end count row.png [parameter start end ...]
-video script.guion [output.mp4]
+video script.script [output.mp4]
   -lang en|es     language for messages; use language: en and voice: F2 in the script for narration
   -height 1080    video height
   -fps 60         frames per second
@@ -20,23 +20,23 @@ video script.guion [output.mp4]
   -sheets folder  one sheet per scene showing every action
   -no-voice       use estimated silence for missing recordings
   -threads 4      rendering threads
-  -ffmpeg         use ffmpeg for recording"
+  -ffmpeg         prefer the installed FFmpeg for recording"
 
-USO = "video -baja-voz | -version
-video -biblioteca [palabra o lamina.png]
-video dibujo.py -cuadros desde hasta cuantos fila.png [parametro inicio fin ...]
+USO = "video [-lang en|es] -baja-voz | -version
+video -biblioteca [palabra o lámina.png]
+video dibujo.py -cuadros desde hasta cuantos fila.png [parámetro inicio fin ...]
 video archivo.guion [salida.mp4]
   -lang en|es     idioma de los mensajes; para la narración usá idioma: es y voz: F2 en el guion
   -alto 1080      alto del video
   -fps 60         cuadros por segundo
   -escena nombre  solo esa escena
   -revisa         no hace el video: dice los errores y los avisos, en un instante
-  -hoja h.png     todo el video en una imagen: fin de pagina y de parrafo, y medio de animaciones largas
+  -hoja h.png     todo el video en una imagen: fin de página y de párrafo, y medio de animaciones largas
   -cuadros escena desde hasta cuantos h.png   fila de cuadros con sus segundos, sin grabar
-  -hojas carpeta  una imagen por escena, con la pantalla despues de cada accion
+  -hojas carpeta  una imagen por escena, con la pantalla después de cada acción
   -sin-voz        silencios del largo estimado donde falte la voz
   -hilos 4
-  -ffmpeg         en Windows, graba con ffmpeg en lugar del sistema"
+  -ffmpeg         da prioridad al FFmpeg instalado para grabar"
 
 VOZ = "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/"
 DE_LA_VOZ: array[(&strview, i64), 7] = [{"LICENSE", 15007}, {"onnx/tts.json", 8253}, {"onnx/unicode_indexer.json", 277676}, {"onnx/duration_predictor.onnx", 3700147},
