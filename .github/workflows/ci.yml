@@ -114,6 +114,7 @@ jobs:
           python3 tests/bilingual.py ./video
           python3 tests/drawing_languages.py ./video
       - run: ./test.sh video
+      - run: ./test.sh voices
       - run: ./test.sh voice
       - if: always()
         uses: actions/upload-artifact@v7

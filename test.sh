@@ -1,5 +1,5 @@
 #!/bin/bash
-# Test a built engine. Usage: ./test.sh [quick|video|voice|all]. Outputs go to build/tests/.
+# Test a built engine. Usage: ./test.sh [quick|video|voice|voices|all]. Outputs go to build/tests/.
 cd "$(dirname "$0")"; X=; case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) X=.exe;; esac
 V=${VIDEO:-./video$X}; T=${TEST_DIR:-build/tests}; suite=${1:-all}; failed=0; passed=0
 mkdir -p $T/codigo
@@ -54,11 +54,19 @@ voice() { # Fetch the voice if missing and check for audible output.
     if [ -n "$r" ] && awk "BEGIN{exit !($r > -20)}"; then ok; echo "voice: peak $r dB"; else no "silent narration" "peak $r"; fi
 }
 
+voices() {
+    local python_cmd=python3
+    [ -n "$X" ] && python_cmd=python
+    r=$("$python_cmd" tests/voices.py "$V" 2>&1) && ok || no "custom voices" "$r"
+    r=$("$python_cmd" tests/voices.py "$V" --http 2>&1) && ok || no "HTTP voices" "$r"
+}
+
 case $suite in
     quick) quick;;
     video) video;;
     voice) voice;;
-    all) quick; video; voice;;
-    *) echo "Usage: ./test.sh [quick|video|voice|all]" >&2; exit 2;;
+    voices) voices;;
+    all) quick; video; voices; voice;;
+    *) echo "Usage: ./test.sh [quick|video|voice|voices|all]" >&2; exit 2;;
 esac
 echo "$passed passed, $failed failed"; [ $failed = 0 ]
