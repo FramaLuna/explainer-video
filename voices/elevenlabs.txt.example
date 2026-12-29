@@ -1,0 +1,3 @@
+about: ElevenLabs
+languages: en es
+command: python3 -I speech.py elevenlabs https://api.elevenlabs.io/v1 eleven_multilingual_v2 JBFqnCBsd6RMkjVDRZzb {output}

@@ -1,0 +1,3 @@
+about: Piper, Lessac (US English)
+languages: en
+command: piper --model en_US-lessac-medium.onnx --input-file {text_file} --output-file {output}
