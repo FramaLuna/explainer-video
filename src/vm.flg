@@ -682,6 +682,11 @@ priv func expr_py(l: *PyParser, minimum: i64 = 1):
                 _ = emit_value(l, Subscript)
             require_py(l, "]")
         elif minimum == 1 and accept_py(l, "if"):
+            # Close chained comparisons before relocating the true branch.
+            # Otherwise a pending ShortAnd jumps back into unrelated bytecode.
+            for j in comparisons:
+                destination(l,j)
+            clear(comparisons)
             # Evaluate the condition first and execute only the selected branch.
             initial := l.r.code_block.len
             # The true branch starts at the first instruction of this expression.
@@ -1409,6 +1414,9 @@ priv func run_py(m: *VM, r: *Routine, frame_data: *PyFrame) -> PyValue:
             _ = fail_py(m, tr("instruction limit reached, check the loops", "se agotó el límite de instrucciones; revisá los bucles"))
             break
         n := stack.len
+        if n > 16384:
+            _ = fail_py(m,tr("expression stack too large", "expresi?n demasiado grande"))
+            break
         switch q.op:
         case Literal:
             append(stack, q.v)
