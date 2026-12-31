@@ -6,7 +6,7 @@ Watch the sum on the right. The first number is missing from the cache. {back}We
     @back g.tick -> 6
     @add g.tick -> 7
 
-The next seven are already here. {edge}At the edge of the line, watch the red bar grow again. {run}We spend six ticks waiting for every eight additions. Those times are made up to show the cost.
+The next seven are already here. {edge}At the edge of the line, watch the red bar grow again. {run}We spend six ticks waiting for every eight additions. This is a simplified model. We made up the timings to show the cost.
     @ g.tick -> 14
     @edge g.tick -> 20
     @run g.tick -> 56
@@ -19,3 +19,43 @@ Same numbers, same memory speed. We still wait for the first line. {early}This t
 Did you see it arrive before we needed it? {race}The blue trips now happen while we add. We finish in thirty eight ticks instead of fifty six. That only works when we guess the right line early enough.
     @ g.tick -> 17
     @race g.tick -> 38
+
+# capacity
+Back to the four. This time the cache has room for just one line. See the zero on the right? That's the position we asked for, counting from zero. {rise}Here comes the whole line. Four brings its seven neighbors along.
+    @ drawing g = stream mode 1 fullscreen, g.tick -> 2
+    @rise g.tick -> 7
+
+What about position one? {jump}Eight comes straight out. Now jump to position eight. That's just one step beyond the edge. {out}Watch what happens to four as three comes up. The first line loses its spot. Look down at memory. The four is still there. We threw away the copy, so we can always fetch it again.
+    @ g.tick -> 8
+    @jump g.tick -> 10
+    @out g.tick -> 15
+
+Ask for four again. Did you expect a hit because we just used it? Look down. The red bar grows again. {alternate}Eight, zero. Every time we switch rows we throw out the very line we'll need next. Watch the six tiles on the right. Green is a hit. Red is a trip to memory. Only that second tile is green. Six reads, five trips. With two slots both lines would fit.
+    @ g.tick -> 22
+    @alternate g.tick -> 36
+
+# order
+Keep just one slot. The gray bar below shows how long we took before. We'll read the same six positions, including the repeats. But this time we'll group them by row. {first}That first trip still costs six ticks of waiting.
+    @ drawing g = stream mode 2 fullscreen, g.tick -> 2
+    @first g.tick -> 7
+
+Look at the eight and the two fours coming out. Three hits in a row. {switch}Now we switch rows. Compare the colors above the bar with the last run. Only the first read of each row is red. It's safe to throw out those fours. We're done with them.
+    @ g.tick -> 10
+    @switch g.tick -> 16
+
+Three comes out twice. Eighteen ticks instead of thirty six. This works when we can change the order of the reads without changing the result.
+    @ g.tick -> 18
+
+# sharing
+What if a second core needs the same four? Each core has its own cache. The top one reads first. {copy}Now the bottom one reads. Follow that second copy. Here it comes from memory too. Look at the first square in each row. Both cores agree on the value. As long as they only read it, both copies can stay.
+    @ drawing g = stream mode 3 fullscreen, g.tick -> 7
+    @copy g.tick -> 14
+
+Up top we replace four with nine. Watch the bottom row. {gone}The whole copy disappears. That keeps the second core from using the old four. In this machine the write updates memory as well.
+    @ g.tick -> 17
+    @gone g.tick -> 20
+
+The second core wants the eight next door. That number didn't even change! {neighbor}We still have to fetch the whole line because the entire copy was invalidated. Look who comes back with eight. {new}Now read the first position. There's the nine.
+    @ g.tick -> 22
+    @neighbor g.tick -> 27
+    @new g.tick -> 28
