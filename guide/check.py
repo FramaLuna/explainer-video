@@ -34,8 +34,8 @@ def dictionary():
 
 # These are example identifiers, paths and placeholders, independent of the engine.
 LOCAL = set(zip(
-    "script topic sheet scene strip up room progress lamp cell other wall coasts shared type data position size part end row2 row column layer2 life photo customer amount something cue folder down light width turn through".split(),
-    "guion tema hoja escena fila sube sala avance lampara celda otro pared costas cuarto clase datos lugar tamaño parte fin fila2 fila columna capa2 vida foto cliente monto algo marca carpeta baja luz ancho giro entra".split(),
+    "script topic sheet scene strip up room progress lamp cell other wall coasts shared type data position size part end row2 row column layer2 life photo customer amount something cue folder down light width turn through flow fast".split(),
+    "guion tema hoja escena fila sube sala avance lampara celda otro pared costas cuarto clase datos lugar tamaño parte fin fila2 fila columna capa2 vida foto cliente monto algo marca carpeta baja luz ancho giro entra flujo rapido".split(),
     strict=True,
 ))
 
@@ -67,7 +67,7 @@ def compare(en, es):
         ("pieces", r"(?:^|, |@\w*\s+)(\w+) \w+ = "),
     ):
         for pair in zip(re.findall(pattern, en), re.findall(pattern, es), strict=True):
-            if pair[0] in {"int", "range", "exp", "cos", "sin", "type"} and section == "drawing":
+            if pair[0] in {"str", "events.append", "int", "range", "exp", "cos", "sin", "type"} and section == "drawing":
                 assert pair[0] == pair[1]
                 continue
             if section == "pieces" and pair == ("type", "clase"):
@@ -77,13 +77,15 @@ def compare(en, es):
 
 def read(lang):
     doc = (ROOT / f"guide/{lang}.md").read_text(encoding="utf8")
+    assert len(doc.split()) <= 900
+    doc += "\n" + (ROOT / f"guide/reference-{lang}.md").read_text(encoding="utf8")
     blocks = FENCE.findall(doc)
     # The getting-started example in the README should run exactly as tested here.
     readme = ROOT / ("README.md" if lang == "en" else "README.es.md")
     demo = FENCE.findall(readme.read_text(encoding="utf8"))
     # The installation prompt also uses a text fence. Match the script beside its drawing.
     drawing = next(i for i, (kind, _) in enumerate(demo) if kind == "python")
-    assert demo[drawing - 1:drawing + 1] == [blocks[2], blocks[1]], f"{readme.name} no longer matches the guide"
+    assert demo[drawing - 1:drawing + 1] == [blocks[4], blocks[3]], f"{readme.name} no longer matches the guide"
     plain = FENCE.sub("", doc)
     headings = re.findall(r"^(#+) (.+)", plain, re.M)
     assert re.findall(r"^(\d)\. ", plain, re.M) == list("12345")
@@ -100,10 +102,13 @@ def run(engine, lang, blocks):
     en = lang == "en"
     for i, (kind, body) in enumerate(blocks):
         if kind == "python":
-            path = folder / ("code/room.py" if en else "codigo/sala.py")
+            path = folder / (("code/flow.py" if en else "codigo/flujo.py") if i == 0 else
+                             ("code/room.py" if en else "codigo/sala.py"))
             path.parent.mkdir(exist_ok=True)
             args = ["-frames" if en else "-cuadros", "0", "4", "6", folder / "strip.png",
                     "progress" if en else "avance", "0", "24", "turn" if en else "giro", "0", "40"]
+            if i == 0:
+                args = args[:5] + ["t", "0", "6"]
         else:
             path = folder / (f"{i}.script" if en else f"{i}.guion")
             args = ["-check" if en else "-revisa"]
@@ -146,7 +151,7 @@ for en, es in zip(snippets, examples, strict=True):
         compare(en.replace("-lang en", "-lang es").replace("/en.txt", "/es.txt"), es)
     except (ValueError, AssertionError) as error:
         raise SystemExit(f"Guide mismatch in `{en}` / `{es}`: {error}")
-assert [k for k, _ in blocks] == ["text", "python", "text"]
+assert [k for k, _ in blocks] == ["python", "text", "text", "python", "text"]
 for (kind, en), (other, es) in zip(blocks, translated, strict=True):
     assert kind == other
     if kind == "python":

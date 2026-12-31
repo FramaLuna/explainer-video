@@ -10,7 +10,9 @@ The `drawing s = room progress 0` action looks for `code/room.py` beside the scr
 
 `s.progress -> 24 for 4 linear` animates one parameter at constant speed. `s -> progress 3 turn 90 for 2` changes several together. Interpolate numbers and lists, blend colors and switch strings. A `meanwhile` action leaves the timeline free for other changes. Parameters called `enter` and `exit` let the author control the drawing's appearance and disappearance.
 
-The example in [the guide](guide/en.md#custom-drawings-in-motion) calculates a light field once, then draws successive columns and rotates an arrow. Named groups expose parts of a drawing to the script. For instance, `flash s.lamp` highlights just the lamp. The [light example](examples/light/) builds on the same idea with a 3D room and a cross section.
+On an update, `until arrival linear` ends at the same recorded word time as `@arrival`. The next spoken marker after the action starts defines `until next`, falling back to the paragraph end. Use `until end` to reach the end directly. Existing default durations still apply without a timing suffix.
+
+The example in [the reference](guide/reference-en.md#custom-drawings-in-motion) calculates a light field once, then draws successive columns and rotates an arrow. Named groups expose parts of a drawing to the script. For instance, `flash s.lamp` highlights just the lamp. The [light example](examples/light/) builds on the same idea with a 3D room and a cross section.
 
 ## Deterministic drawing programs
 
@@ -24,9 +26,15 @@ Run module-level code once and freeze its state. Each frame depends on the drawi
 
 A `view` maps the author's coordinates to the available rectangle, preserving proportions with y pointing up. Geometry, including corner radii, uses those coordinates. Stroke widths, font sizes, glows and shadows use pixels at 1080p. `px(0.5, minimum=34)` converts half a world unit into pixels with a lower bound for legibility.
 
-Compose shapes, paths, text, formulas, images and heatmaps with transforms and clipping. Scope changes with `with` so a transformation affects only its children. Use `phase` to schedule several movements from one parameter, `lerp` for interpolation and `morph` to transition between shapes.
+Compose shapes, paths, text, formulas, images and heatmaps with transforms and clipping. Scope changes with `with` so a transformation affects only its children. Use `phase` to follow an event in a precomputed simulation, `lerp` for interpolation and `morph` to transition between shapes.
 
 In 3D, z points up. `camera` sets the viewpoint and projection. Primitives, meshes, sampled surfaces, OBJ models and batches of cubes share materials and lighting. `cut3` reveals an interior and `floor3` receives shadows. Use `project3` to project points back into `view` coordinates for 2D overlays. Keep labels readable as the camera moves.
+
+## Checking motion
+
+At four samples per second, reuse validation geometry. Compare projected 3D bounds, 2D bounds and path landmarks before script camera transforms. Ignore text, tint, fades, centered pulses and isolated dots. A displacement of five pixels and roughly 1,100 square pixels swept at 1080p exclude small drift while counting moving values. The estimate misses some motion inside fixed bounds and can mispair shapes when a loop changes length. Review strips for the meaning of the movement.
+
+Warn below 30% moving samples in scenes of at least eight seconds, after ten seconds still, or for four equal short steps separated by pauses. These are diagnostics, not a quality score. Scale and coverage suggestions stay separate. Track overlapping labels over consecutive samples so crossing paths remain usable.
 
 ## Languages
 
@@ -63,6 +71,7 @@ Build with Flag 0.9.0 and a C compiler. `./libraries.sh` prepares the runtime li
 |---|---|
 | `main.flg` | Command line, orchestration, preview sheets and parallel rendering |
 | `lang.flg` | Dictionaries, language detection and translations |
+| `theme.flg` | Per-scene palette, headings and font selection |
 | `script.flg` | Script parsing, page layout, scene construction and checks |
 | `pieces.flg` | Piece measurement, creation and actions |
 | `scene.flg` | Shapes, animation and one painter per worker |
