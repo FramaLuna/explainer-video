@@ -20,7 +20,7 @@ func compose2(m: Affine2, n: Affine2) -> Affine2:
     q := project2(m, n.x, n.y)
     return Affine2{m.a*n.a+m.c*n.b, m.b*n.a+m.d*n.b, m.a*n.c+m.c*n.d, m.b*n.c+m.d*n.d, q.x, q.y}
 
-priv func inverse2(m: Affine2) -> Affine2:
+func inverse2(m: Affine2) -> Affine2:
     t := m.a*m.d - m.b*m.c
     if abs(t) < 1e-15:
         return Affine2{0,0,0,0,0,0}

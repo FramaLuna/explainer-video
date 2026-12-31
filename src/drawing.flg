@@ -14,6 +14,8 @@ type DrawingText:
 # Lightweight geometry kept only during validation. Path landmarks catch
 # rotation and deformation even when the outer bounds stay fixed.
 type Pose:
+    transform: Affine2
+    thin: bool
     source: i64
     box_shape: bool
     box: Box
