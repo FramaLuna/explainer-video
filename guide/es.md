@@ -2,13 +2,13 @@
 
 ## Primero armá lo que se va a ver
 
-Escribir párrafos y después ilustrar cada uno es la receta para hacer diapositivas. Empezá por algo que la persona podría predecir mal. Verificá la respuesta con una fuente, el código o una medición.
+Antes de narrar, hacé un experimento que valga la pena mirar. ¿Qué podría predecir mal la persona? Verificá la respuesta con código, mediciones o una fuente. Ilustrar párrafos produce diapositivas.
 
-1. **Armá un modelo que funcione antes de escribir la narración.** Si podés, usá los datos o el programa de la persona. Simulá lo que pasa. Seguí los pedidos, los valores que cambian de manos y el costo que se acumula. Elegí una estética que destaque lo activo. Trabajá en `$HOME/Videos/<tema>/codigo/` salvo que te pidan otra carpeta. Usá la ruta completa a `video` en la raíz de la skill (`video.exe` en Windows).
-2. **Miralo sin sonido.** Probá `video codigo/flujo.py -cuadros 0 6 12 fila.png t 0 6`. ¿Se entiende qué pasó y por qué? Mejorá el modelo hasta que se entienda. Un reloj que avanza un paso por párrafo y espera después de cada gesto sigue siendo una presentación.
-3. **Hacé experimentos con ese mismo modelo.** Anticipá el resultado, cambiá una cosa, acercate y repetí. Un video más largo pide más experimentos. Recién ahora escribí `tema.guion`. Comentá lo que acaba de pasar y dónde mirar después. Evitá las placas numeradas y los carteles que repiten la voz.
-4. **Revisá los tiempos** con `video tema.guion -revisa -hoja hoja.png`. Cada fila muestra una escena. El rojo indica quietud y el verde, movimiento. Mirá todas las hojas. Donde domina el rojo, mostrá el trabajo que falta. Corregí las escenas congeladas antes de grabar. Las sugerencias son opcionales.
-5. **Grabá** con `video tema.guion tema.mp4 -hoja hoja.png`. Volvé a mirar con la voz grabada. Revisá sincronización, pronunciación y legibilidad. Corregí y grabá de nuevo. Entregá el video incrustado, el enlace al MP4 y en Windows la ruta para pegar. Borrá las hojas temporales.
+1. **Simulá** el programa o proceso. Seguí pedidos, valores y costos. Conservá el fondo negro salvo que te pidan otro. Evitá repetir una barra de título. Trabajá en `$HOME/Videos/<tema>/codigo/` salvo otra indicación. Usá la ruta completa a `video` de la skill (`video.exe` en Windows).
+2. **Miralo sin sonido** con `video codigo/flujo.py -cuadros 0 6 12 fila.png t 0 6`. Mejoralo hasta que se entiendan la causa y el efecto. Exigí esa calidad en cada experimento.
+3. **Cambiá una cosa y repetí.** Un video largo merece proporcionalmente más trabajo. Antes que agregar una placa, recortá un tema. Recién ahora escribí `tema.guion` contando qué pasó y dónde mirar después.
+4. **Revisá** cada fila de `video tema.guion -revisa -hoja hoja.png`. Rojo significa quietud. Para grabar, las escenas de ocho segundos o más necesitan 45 % de movimiento de los propios objetos, sin largos congelamientos ni ráfagas repetidas. Mover la cámara o un indicador no alcanza. Resolvé cada bloqueo. Las sugerencias son opcionales.
+5. **Grabá** con `video tema.guion tema.mp4 -hoja hoja.png`. Mirá todas las hojas sin sonido. Anotá qué se entiende de cada escena. Identificá la más floja, rehacela y grabá de nuevo. Volvé a mirar y revisá sincronización, pronunciación y legibilidad antes de entregar. Incrustá el MP4, enlazalo, incluí la ruta para pegar en Windows y borrá las hojas temporales.
 
 Acá el primer envío tarda y demora a los demás. Simulá una vez en `codigo/flujo.py`. El reloj reproduce los eventos.
 

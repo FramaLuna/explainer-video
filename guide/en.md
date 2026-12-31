@@ -2,13 +2,13 @@
 
 ## Build the world before the voice
 
-Writing paragraphs first and illustrating each one is how slide decks get made. Start with a question the viewer might get wrong. Verify the answer against a source, code or a measurement.
+Build one experiment worth watching before writing narration. Predict a mistake the viewer might make. Verify the answer with code, measurements or a source. Illustrating paragraphs makes slides.
 
-1. **Build one working model before writing narration.** Use the person's data or program when possible. Simulate it. Let requests travel, values change hands and costs add up. Pick a look that makes the active part easy to follow. Work in `$HOME/Videos/<topic>/code/` unless asked otherwise. Use the full path to `video` in the skill root (`video.exe` on Windows).
-2. **Watch it silent.** Try `video code/flow.py -frames 0 6 12 strip.png t 0 6`. Can you see what happened and why? Improve the model until you can. A clock that advances one step per paragraph and waits after every gesture is still a slide show.
-3. **Run experiments on that same model.** Predict the outcome, change one thing, zoom in and replay. A longer video means more experiments. Only now write `topic.script`. Comment on what just happened and what to watch next. Skip numbered cards and captions that repeat the voice.
-4. **Check time** with `video topic.script -check -sheet sheet.png`. Each row samples one scene. Red means still, green means moving. Look at every page. Where red dominates, show the missing work. Fix frozen scenes before rendering. Suggestions are optional.
-5. **Render** with `video topic.script topic.mp4 -sheet sheet.png`. Review again with the recorded voice. Check sync, pronunciation and legibility. Correct and render again. Embed the result, link the MP4 and include a pasteable path on Windows. Remove temporary sheets.
+1. **Simulate** the program or process. Follow requests, values and costs. Keep the black background unless asked otherwise. Skip recurring title bars. Work in `$HOME/Videos/<topic>/code/` unless directed elsewhere. Use the skill's full path to `video` (`video.exe` on Windows).
+2. **Watch silently** with `video code/flow.py -frames 0 6 12 strip.png t 0 6`. Improve it until the cause and effect are clear. Make this the standard for every experiment.
+3. **Change one thing and replay.** Longer videos deserve proportionally more work. Cut a topic before adding a card. Now write `topic.script` about what just happened and where to look next.
+4. **Inspect** every row of `video topic.script -check -sheet sheet.png`. Red means still. Recording requires 45% motion from the objects themselves in scenes of eight seconds or longer, without long freezes or repeated bursts. Camera moves and indicators alone won't do. Fix every block. Suggestions are optional.
+5. **Render** with `video topic.script topic.mp4 -sheet sheet.png`. Watch all sheets silently. Write what a viewer learns from each scene. Name the weakest, rebuild it and render again. Look again and check sync, pronunciation and legibility before delivering. Embed and link the MP4, include a pasteable Windows path and remove temporary sheets.
 
 Here a slow first delivery holds up the others. Simulate once in `code/flow.py`. The clock plays the events back.
 
