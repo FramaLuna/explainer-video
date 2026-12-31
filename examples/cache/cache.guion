@@ -3,22 +3,22 @@ paleta: #ffb454 #45bea5 #99b8ff #ef6b80
 # espera
 Mirá la suma a la derecha. El primer número falta en la caché. {vuelve}Pedimos el cuatro, pero de la memoria vuelve una línea entera de ocho números. {suma}Ahora sí, sumamos el cuatro.
     @ dibujo g = stream pantalla, g.tick -> 2
-    @vuelve g.tick -> 6
+    @vuelve g.tick -> 6 durante 2
     @suma g.tick -> 7
 
 Los siete que siguen ya están acá. {borde}Cuando se termina la línea, fijate cómo vuelve a crecer la barra roja. {corre}Cada ocho sumas esperamos seis pulsos. Usamos un modelo simplificado. Los tiempos son inventados para que se vea el costo.
-    @ g.tick -> 14
-    @borde g.tick -> 20
-    @corre g.tick -> 56
+    @ g.tick -> 14 durante 2
+    @borde g.tick -> 20 durante 2
+    @corre g.tick -> 56 hasta actualizar
 
 # anticipo
 Mismos números, misma velocidad de memoria. La primera línea la esperamos igual. {antes}Esta vez, apenas empezamos la segunda suma, pedimos la próxima línea por adelantado.
     @ dibujo g = stream ahead 1 pantalla, g.tick -> 7
-    @antes g.tick -> 14
+    @antes g.tick -> 14 durante 2
 
 ¿Viste que llegó antes de que hiciera falta? {viaje}Los viajes azules ocurren mientras sumamos. Terminamos en treinta y ocho pulsos en vez de cincuenta y seis. Eso funciona si acertamos a tiempo qué línea vamos a usar.
     @ g.tick -> 17
-    @viaje g.tick -> 38
+    @viaje g.tick -> 38 hasta actualizar
 
 # capacidad
 Volvamos al cuatro. Esta vez le dejamos a la caché lugar para una sola línea. Mirá el cero de la derecha. Es la posición que pedimos, contando desde cero. {sube}Ahí viene la línea entera. El cuatro se lleva a sus siete vecinos.
@@ -28,11 +28,11 @@ Volvamos al cuatro. Esta vez le dejamos a la caché lugar para una sola línea. 
 ¿Y la posición uno? {salta}El ocho sale directo. Ahora saltamos a la posición ocho. Es apenas un paso más allá del borde. {sale}Fijate qué le pasa al cuatro mientras llega el tres. La primera línea pierde su lugar. Abajo, en la memoria, el cuatro sigue ahí. Perdimos la copia. Podemos volver a buscarlo.
     @ g.tick -> 8
     @salta g.tick -> 10
-    @sale g.tick -> 15
+    @sale g.tick -> 15 durante 2
 
 Volvé a pedir el cuatro. ¿Esperabas un acierto porque recién lo usamos? Mirá abajo. La barra roja vuelve a crecer. {alterna}Ocho, cero. Cada vez que cambiamos de fila expulsamos justo la línea que vamos a necesitar. Mirá las seis fichas de la derecha. Verde si acertamos, rojo si fuimos a la memoria. Solo la segunda quedó verde. Seis lecturas, cinco viajes. Con dos lugares habrían entrado las dos.
-    @ g.tick -> 22
-    @alterna g.tick -> 36
+    @ g.tick -> 22 durante 2
+    @alterna g.tick -> 36 durante 6
 
 # orden
 Dejemos un solo lugar. Abajo quedó en gris lo que tardamos antes. Vamos a leer las mismas seis posiciones, con las mismas repeticiones. Pero esta vez las agrupamos por fila. {primera}El primer viaje sigue costando seis pulsos de espera.
@@ -41,21 +41,21 @@ Dejemos un solo lugar. Abajo quedó en gris lo que tardamos antes. Vamos a leer 
 
 Mirá cómo salen el ocho y los dos cuatros. Tres aciertos seguidos. {cambio}Ahora sí, cambiamos de fila. Compará los colores con la vuelta anterior. Solo se pinta de rojo la primera lectura de cada fila. Podemos perder esos cuatros sin problema. Ya terminamos con ellos.
     @ g.tick -> 10
-    @cambio g.tick -> 16
+    @cambio g.tick -> 16 durante 2
 
 Dos veces el tres. Dieciocho pulsos en vez de treinta y seis. Esto sirve si podemos cambiar el orden de lectura sin alterar el resultado.
     @ g.tick -> 18
 
 # compartir
 ¿Y si otro núcleo necesita el mismo cuatro? Cada uno tiene su propia caché. Primero lee el de arriba. {copia}Ahora lee el de abajo. Seguí la segunda copia. En este modelo también la trae de la memoria. Fijate en el primer casillero de cada fila. Los dos núcleos ven lo mismo. Mientras se limiten a leer, pueden conservar las dos copias.
-    @ dibujo g = stream mode 3 pantalla, g.tick -> 7
-    @copia g.tick -> 14
+    @ dibujo g = stream mode 3 pantalla, g.tick -> 7 durante 2.8
+    @copia g.tick -> 14 durante 2
 
 Arriba cambiamos el cuatro por un nueve. Mirá abajo. {borra}Desaparece la copia entera. Así evitamos que el segundo núcleo siga usando el cuatro viejo. Acá la escritura también actualiza la memoria.
     @ g.tick -> 17
-    @borra g.tick -> 20
+    @borra g.tick -> 20 durante 2
 
 El segundo núcleo pide el ocho de al lado. ¡Ese número ni siquiera cambió! {vecino}Igual hay que recuperar toda la línea porque se invalidó en bloque. Mirá quién vuelve con el ocho. {nuevo}Ahora leemos la primera posición. Ahí está el nueve.
-    @ g.tick -> 22
-    @vecino g.tick -> 27
+    @ g.tick -> 22 durante 2
+    @vecino g.tick -> 27 durante 2
     @nuevo g.tick -> 28

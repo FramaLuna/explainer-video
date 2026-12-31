@@ -79,13 +79,13 @@ To try an example yourself, run the executable from the skill folder with the pa
 ./video -library
 ```
 
-Set `language: en` (or another supported code such as `pt`) and `voice: F2` (or a custom voice such as `voice: piper`; built-in voices are `F1`–`F5` and `M1`–`M5`, default `M3`) to pick a language or voice. Pass `-ffmpeg` to prefer an installed FFmpeg. See the [English guide](guide/en.md) for the full language and workflow, and [examples](examples/) for English `.script` and Spanish `.guion` files.
+Set `language: en` for English or another supported code such as `pt` for Portuguese. If you omit the voice, the engine uses your configured voice or defaults to M3 at 0.9×. You can choose another built-in voice (`F1`–`F5` and `M1`–`M5`) or a custom voice such as `voice: piper`. Pass `-ffmpeg` to prefer an installed FFmpeg. See the [technical reference](guide/reference-en.md) for the full language, and [examples](examples/) for English `.script` and Spanish `.guion` files.
 
 ## Drawing library
 
-Scripts can use any of the 51 built-in animated drawings directly or import them into custom drawings.
+Scripts can use any of the 53 built-in animated drawings directly or import them into custom drawings.
 
-![The 51 library drawings with their names](docs/library.jpg)
+![The library drawings with their names](docs/library.jpg)
 
 ## Build from source
 

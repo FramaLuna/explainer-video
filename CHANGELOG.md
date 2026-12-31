@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.0
+
+- The shorter English and Spanish guides help authors write for the viewer’s level and choose optional techniques when a step is hard to explain. They keep the configured voice and pace by default.
+- Animation timing can follow a spoken cue, the end of a paragraph or the next update. The checker still flags layout problems and lets authors decide when the picture should stay still.
+- Set colors, title styles and local fonts per scene. The bilingual examples cover cache behavior and binary search, and the drawing library includes transit and time bar helpers.
+- Fixed conditional jumps in the drawing interpreter and added a stack limit.
+
+**Español**
+
+- Las guías breves en español e inglés ayudan a adaptar el guion a lo que sabe el espectador. Incluyen técnicas opcionales para aclarar pasos difíciles y conservan la voz y el ritmo configurados.
+- Las animaciones se pueden sincronizar con una palabra, el final de un párrafo o la próxima actualización. El revisor avisa sobre problemas de composición y deja a criterio del autor cuándo mantener quieta la imagen.
+- Cada escena admite colores, títulos y fuentes locales propios. Hay ejemplos bilingües de caché y búsqueda binaria, y la biblioteca incorpora recursos para animar traslados y barras de tiempo.
+- Se corrigieron los saltos condicionales en el intérprete de dibujos y se agregó un límite para la pila.
+
 ## 1.1.1
 
 - Fixed a crash on Linux and macOS that could stop a recording with 3D drawings with “Could not read the 3D frame”.

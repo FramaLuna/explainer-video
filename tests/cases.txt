@@ -9,9 +9,9 @@ grid g = 2 2 ;; g.1.1 -> 1 extra | 1 | :4: .*extra
 space e = no-axes ;; rotate e 20 extra | 1 | :4: .*extra
 chart g = x 0..1 alpha 1 | 1 | alpha.*x y
 text t = "A" ;; wait 2 | 0 | 0 warnings
-text t = "A" ;; wait 8 | 0 | sparse screen.*zoom
-text t = "A" ;; t -> "B" ;; t -> "C" ;; t -> "D" | 0 | slideshow
-text t = "A phrase with multiple words" | 0 | motion 0%
+text t = "A" ;; wait 8 | 0 | 0 warnings
+text t = "A" ;; t -> "B" ;; t -> "C" ;; t -> "D" | 0 | 0 warnings
+text t = "A phrase with multiple words" | 0 | 0 warnings
 text t = "A" ;; text b = "B" below ;; text c = "C" below ;; text d = "D" below | 0 | 0 warnings
 text t = "A" for 0 | 1 | positive seconds
 diagram d = a -> | 1 | source -> target
@@ -23,8 +23,8 @@ def draw(): text(-120,0,"edge") ==> wait 1 | 0 | off screen
 def draw(): text(900,500,"shade",size=12) ==> wait 1 | 0 | small text
 def draw(): circle(1,1,1) ==> wait 1 | 0 | suggestion .*scale
 def draw(x=0): rect(0,0,1/(x-1),1) ==> d.x -> 2 for 1 linear | 1 | case.py:1: division by zero
-def draw(): rect(0,0,1200,800) ==> wait 1 | 0 | motion 0%
-def draw(): rect(time,0,1200,800) ==> wait 1 | 0 | motion 0%
+def draw(): rect(0,0,1200,800) ==> wait 1 | 0 | 0 warnings
+def draw(): rect(time,0,1200,800) ==> wait 1 | 0 | 0 warnings
 text t = "A" ;; flsh t | 1 | did you mean "?flash
 text limpia = "A" ;; limpia -> "B" | 0 | 0 warnings
 texto clear = "A" ;; clear -> "B" ;; paint clear verde | 0 | 0 warnings
@@ -32,13 +32,14 @@ def draw(progress=0, time=0): rect(time+progress,0,1200,800) ==> d.progress -> 1
 def draw(time=0): rect(time,0,1200,800) ==> d.time -> 1 | 0 | 1 scene, .* 0 warnings
 def draw(tiempo=0): rect(tiempo,0,1200,800) ==> wait 1 | 0 | 1 scene, .* 1 warning;
 def draw(time=0): rect(time,0,1200,800) ==> d.time -> 0 | 0 | Parameter 'time' hides the built-in clock
-def draw(): rect(500+sin(time)*2,100,600,700) ==> wait 12 | 0 | Mostly still
-def draw(): circle(800+300*sin(time),500+300*cos(time),120) ==> wait 12 | 0 | Mostly still
-def draw(): circle(800,500,240+50*sin(time)) ==> wait 12 | 0 | Mostly still
-def draw(): rect(400,200,800,600,color=mix("blue","orange",sin(time)**2)) ==> wait 12 | 0 | Mostly still
-def draw(p=0): rect(200+p*150,100,300,500) ==> d.p -> 1 for 0.7 ;; wait 1 ;; d.p -> 2 for 0.7 ;; wait 1 ;; d.p -> 3 for 0.7 ;; wait 1 ;; d.p -> 4 for 0.7 | 0 | Repeated short steps
+def draw(): rect(500+sin(time)*2,100,600,700) ==> wait 12 | 0 | 0 warnings
+def draw(): circle(800+300*sin(time),500+300*cos(time),120) ==> wait 12 | 0 | 0 warnings
+def draw(): circle(800,500,240+50*sin(time)) ==> wait 12 | 0 | 0 warnings
+def draw(): rect(400,200,800,600,color=mix("blue","orange",sin(time)**2)) ==> wait 12 | 0 | 0 warnings
+def draw(p=0): rect(200+p*150,100,300,500) ==> d.p -> 1 for 0.7 ;; wait 1 ;; d.p -> 2 for 0.7 ;; wait 1 ;; d.p -> 3 for 0.7 ;; wait 1 ;; d.p -> 4 for 0.7 | 0 | 0 warnings
 def draw(p=0):\n    rect(300,200,1000,600)\n    text(800,500,"Center")\n    text(300+p,500,"Passing") ==> d.p -> 1000 for 2 linear | 0 | 0 warnings
-def draw():\n    with move(time*60,60), rotate(time*12), scale(1+time*0.05):\n        for i in range(6): rect(50*i,100,40,50) ==> wait 12 | 0 | blocks recording.*45% required.*longest still
-def draw(): rect(200,400,100+time*90,14) ==> wait 12 | 0 | blocks recording
-def draw(): line(100,500,200+time*90,500,width=6) ==> wait 12 | 0 | blocks recording
+def draw():\n    with move(time*60,60), rotate(time*12), scale(1+time*0.05):\n        for i in range(6): rect(50*i,100,40,50) ==> wait 12 | 0 | 0 warnings
+def draw(): rect(200,400,100+time*90,14) ==> wait 12 | 0 | 0 warnings
+def draw(): line(100,500,200+time*90,500,width=6) ==> wait 12 | 0 | 0 warnings
 def draw():\n    with move(time*10,60):\n        for i in range(6): rect(50*i,100,40,50)\n        rect(20+time*85,300,180,140) ==> wait 12 | 0 | 0 warnings
+text t = "A" ;; hold 0 | 1 | positive duration

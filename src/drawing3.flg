@@ -149,8 +149,6 @@ func flush_3d(m: *VM):
         else:
             b = bounds3(q,r.smaller,r.larger,w,h)
             b = Box{b.x0+z.x0,b.y0+z.y0,b.x1+z.x0,b.y1+z.y0}
-            if d.validate and not empty(b) and r.appearance.opacity > 0.15:
-                append(d.output_data.poses,Pose{box=b})
         if d.validate:
             d.output_data.box = union_box(d.output_data.box,b)
         for identifier in r.group_names:

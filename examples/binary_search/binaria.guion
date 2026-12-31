@@ -3,7 +3,7 @@ paleta: #f7be55 #a4d77c #85aafa
 # lineal
 Busquemos el veinticinco. Empezamos por la izquierda y comparamos de a uno. {mas}La barra cuenta las comparaciones. Aunque los números están ordenados, descartamos uno por vez. {listo}Ahí está, en la comparación número once.
     @ dibujo g = probes pantalla, g.step -> 2
-    @mas g.step -> 10
+    @mas g.step -> 10 durante 4
     @listo g.step -> 11
 
 # binaria

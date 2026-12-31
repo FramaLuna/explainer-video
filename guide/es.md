@@ -1,44 +1,27 @@
 # Video explicativo
 
-## Primero armá lo que se va a ver
+Hacé una explicación animada y narrada. Tomá como referencia a Core Dumped para el guion y a 3Blue1Brown para lo visual.
 
-Antes de narrar, hacé un experimento que valga la pena mirar. ¿Qué podría predecir mal la persona? Verificá la respuesta con código, mediciones o una fuente. Ilustrar párrafos produce diapositivas.
+## Guion
 
-1. **Simulá** el programa o proceso. Seguí pedidos, valores y costos. Conservá el fondo negro salvo que te pidan otro. Evitá repetir una barra de título. Trabajá en `$HOME/Videos/<tema>/codigo/` salvo otra indicación. Usá la ruta completa a `video` de la skill (`video.exe` en Windows).
-2. **Miralo sin sonido** con `video codigo/flujo.py -cuadros 0 6 12 fila.png t 0 6`. Mejoralo hasta que se entiendan la causa y el efecto. Exigí esa calidad en cada experimento.
-3. **Cambiá una cosa y repetí.** Un video largo merece proporcionalmente más trabajo. Antes que agregar una placa, recortá un tema. Recién ahora escribí `tema.guion` contando qué pasó y dónde mirar después.
-4. **Revisá** cada fila de `video tema.guion -revisa -hoja hoja.png`. Rojo significa quietud. Para grabar, las escenas de ocho segundos o más necesitan 45 % de movimiento de los propios objetos, sin largos congelamientos ni ráfagas repetidas. Mover la cámara o un indicador no alcanza. Resolvé cada bloqueo. Las sugerencias son opcionales.
-5. **Grabá** con `video tema.guion tema.mp4 -hoja hoja.png`. Mirá todas las hojas sin sonido. Anotá qué se entiende de cada escena. Identificá la más floja, rehacela y grabá de nuevo. Volvé a mirar y revisá sincronización, pronunciación y legibilidad antes de entregar. Incrustá el MP4, enlazalo, incluí la ruta para pegar en Windows y borrá las hojas temporales.
+Antes de escribir, pensá qué sabe el espectador y qué querés que entienda al terminar. Elegí cómo llevarlo de un punto al otro. Al revisar el guion, completá los pasos clave que el espectador tendría que adivinar.
 
-Acá el primer envío tarda y demora a los demás. Simulá una vez en `codigo/flujo.py`. El reloj reproduce los eventos.
+### Técnicas opcionales
 
-```python
-events = []
-clock = 0
-for value, cost in [(8, 4), (5, 1), (3, 1)]:
-    events.append((clock, clock + cost, value))
-    clock += cost
+Antes de elegir una técnica, evaluá qué dificultad concreta le resolvería al espectador. Podés adaptar estas ideas, usar otras o ninguna. Si una explicación directa es más clara, preferila.
 
-def dibuja(t=0):
-    vista(0, 16, 0, 9)
-    for a, b, value in events:
-        u = tramo(t, a, b)
-        color = "acento" if a == 0 else "secundario"
-        x = entre(2, 14, u)
-        y = 7 - (8 - value) * 0.8
-        rect(x-0.7, y-0.7, 1.4, 1.4, color=color, radio=0.2)
-        texto(x, y, str(value), color="negro", tam=58)
-        rect(2+2*a, 1, 2*(b-a)*u, 0.6, color=color)
-```
+| Qué puede costar entender | Qué podría ayudar |
+| --- | --- |
+| Por qué hace falta una solución | Probar la alternativa más intuitiva y ver dónde se queda corta. |
+| Por qué el resultado sorprende | Comparar lo esperado con lo que ocurre hasta encontrar el paso en que se separan. |
+| Qué provocó un cambio | Repetir el mismo ejemplo variando una sola condición. |
+| Cómo se relacionan varias acciones simultáneas | Seguir un mismo elemento y ver cómo lo afecta cada acción. |
+| Cómo funciona algo que tiene muchas partes | Darle un nombre a un mecanismo ya entendido y usarlo como una sola pieza. |
 
-```text
-idioma: es
-# envio
-El primer valor tarda cuatro pulsos en llegar. {rapido}Los dos que siguen tardan apenas un pulso cada uno.
-    @ dibujo g = flujo, g.t -> 4
-    @rapido g.t -> 6
-```
+## Producción
 
-Cada parámetro sigue hasta su próximo cambio, incluso entre párrafos y pausas. La velocidad cambia de a poco. El último tramo termina con la voz de la escena. Para frenar antes usá `hasta rapido`, `hasta siguiente` (próxima marca de este párrafo), `hasta fin` (fin del párrafo) o `durante 2` (segundos). Agregá `lineal` para mantener la velocidad constante.
+Conservá la voz y el ritmo configurados salvo que te pidan cambiarlos. El motor ya usa M3 a 0,9× por defecto.
 
-Abrí la [referencia](reference-es.md) cuando necesites sintaxis, estilos, dibujos de biblioteca, 3D, voces o soluciones a problemas. En [caché](../examples/cache/) hay una simulación más larga.
+`video tema.guion tema.mp4` genera el video y los subtítulos. El ejecutable está en la raíz de la skill (`video.exe` en Windows).
+
+[Referencia técnica](reference-es.md) · [Ejemplos](../examples/)

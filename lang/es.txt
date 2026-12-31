@@ -79,6 +79,7 @@ for = durante
 meanwhile = mientras
 linear = lineal
 until = hasta
+update = actualizar
 next = siguiente
 end = fin
 top = arriba

@@ -5,8 +5,8 @@ use fs
 use math
 
 type Theme:
-    paper: u32 = 0xff121116
-    bottom: u32 = 0xff121116
+    paper: u32 = 0xff000000
+    bottom: u32 = 0xff000000
     panel: u32 = 0xff1d1e26
     border: u32 = 0xff363842
     ink: u32 = 0xfff4f1ea

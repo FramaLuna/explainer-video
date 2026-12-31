@@ -90,21 +90,15 @@ type Scene: # One scene in the script.
     upcoming: i64 # Piece created by the next creation action.
     graph: SceneGraph
     holds: &list[(f64,f64)] = heap([])
-    rhythm: &list[i64] = heap([]) # 0 still, 1 moving, 2 deliberate pause
-    blocks: &list[&strview] = heap([])
-    longest: f64
-    active_motion: f64
     warnings: &list[&strview] = heap([])
     suggestions: &list[&strview] = heap([])
-    plates: &list[(f64, i64, i64)] = heap([]) # Time, zone and source line.
     measure_only: bool
     small_type: bool
     drawing_labels: &list[(Box,i64,&strview,i64)] = heap([])
-    motion: f64
-    occupancy: f64
     t: f64
     linear: bool
     during: f64 # Requested duration or zero.
+    until_update: bool
     source_line: i64
     current: i64 = -1 # Piece under construction.
 
@@ -901,7 +895,12 @@ func assemble(g: *Scene) -> ScriptError?:
                 if g.linear:
                     t = t[:t.len-1]
                 g.during = 0.0
-                if cue_duration(t):
+                has_cue := cue_duration(t)
+                # A named marker in the paragraph takes precedence over "update".
+                g.until_update = has_cue and canonical("words",t[t.len-1].content) == "update" and not contains(v.markers,t[t.len-1].content)
+                if g.until_update:
+                    t = t[:t.len-2]
+                elif has_cue:
                     target := t[t.len-1].content
                     word := canonical("words",target)
                     stop := v.start_value + f64(v.audio_samples.len) / f64(HZ)
@@ -939,8 +938,8 @@ func assemble(g: *Scene) -> ScriptError?:
                     continue
                 if canonical("verbs",t[0].content) == "hold" and not is_change(t):
                     length := (parse_float(t[1].content) ifnull 0.0) if t.len == 2 else 0.0
-                    if length <= 0 or length > 4 or g.during > 0:
-                        return ScriptError{a.source_line,tr("Use hold followed by up to 4 seconds","Usá pausa con un máximo de 4 segundos")}
+                    if length <= 0 or g.during > 0:
+                        return ScriptError{a.source_line,tr("Use hold followed by a positive duration in seconds","Usá pausa con una duración positiva en segundos")}
                     append(g.holds,{g.t,g.t+length})
                     span = max(span,length)
                     continue
@@ -1025,7 +1024,7 @@ func validate(g: *Scene): # Layout diagnostics
                     if intersects(m, s[X0], s[Y0], s[X0] + (s[X1] - s[X0]) * s[PROGRESS], s[Y0] + (s[Y1] - s[Y0]) * s[PROGRESS]):
                         lines[pair_id] = true
                         append(g.warnings, heap(where_at + tr("A line from script line ","una línea del renglón ") + q.source_line + tr(" covers text at second "," tapa un texto en el segundo ") + fixed(t, 1) + tr("; separate the pieces or use small","; separá las piezas o usá chico")))
-    check_pacing(g)
+    check_layout_samples(g)
     for d in e.drawings:
         instants: &list[f64] = heap([])
         defer free(instants)
@@ -1038,7 +1037,6 @@ func validate(g: *Scene): # Layout diagnostics
         for t in instants:
             _ = check_at(g,d,t)
         d.labels = []
-        d.poses = []
         free(d.collisions)
         d.subparts = []
         free(d.check_memory)
@@ -1069,149 +1067,19 @@ func check_letter(g: *Scene, size_hint: f32, source_line: i64, source_pos: &strv
         g.small_type = true
         append(g.warnings, heap(tr("line ","renglón ") + source_line + ": " + source_pos + tr("small text (","letra chica (") + fixed(size_hint, 1) + tr(" px at 1080p); increase the font size or use fewer columns"," px a 1080p); agrandá la letra o usá menos columnas")))
 
-# Compare adjacent poses in scene coordinates, before camera zoom. Ignore
-# subpixel drift, breathing in place and isolated dots. Approximate swept
-# area from the distance moved by each edge, capped by the shape area.
-priv func visible_motion(before: &listview[Pose], after: &listview[Pose]) -> bool:
-    # Majority vote on the pair of brush transforms. A fixed background or
-    # HUD can sit outside the moving view. Verify the vote before using it.
-    count := min(before.len,after.len)
-    votes := 0
-    old := Affine2{}
-    now := Affine2{}
-    for i in 0..count:
-        if votes == 0:
-            old = before[i].transform
-            now = after[i].transform
-        votes += 1 if old == before[i].transform and now == after[i].transform else -1
-    if old != now:
-        votes = 0
-        for i in 0..count:
-            if old == before[i].transform and now == after[i].transform:
-                votes += 1
-    compensate := old != now and votes*2 > count and count >= 2
-    camera := compose2(now,inverse2(old))
-    area := 0
-    weak := 0
-    dots := 0
-    moving_dots := 0
-    for i in 0..count:
-        if before[i].source != after[i].source:
-            continue
-        a := before[i].box
-        b := after[i].box
-        if b.x1 < 0 or b.y1 < 0 or b.x0 > 1920 or b.y0 > 1080:
-            continue
-        w := clamp(b.x1-b.x0,0,1920)
-        h := clamp(b.y1-b.y0,0,1080)
-        dx := max(abs(b.x0-a.x0),abs(b.x1-a.x1))
-        dy := max(abs(b.y0-a.y0),abs(b.y1-a.y1))
-        shared := compensate and old == before[i].transform and now == after[i].transform
-        if shared:
-            dx = 0
-            dy = 0
-            for j in 0..4:
-                u := before[i].points[j]
-                v := after[i].points[j]
-                predicted := project2(camera,u.x,u.y)
-                dx = max(dx,i64(abs(predicted.x-v.x)))
-                dy = max(dy,i64(abs(predicted.y-v.y)))
-            if dx+dy < 5:
-                continue
-        if after[i].box_shape and abs(b.x0+b.x1-a.x0-a.x1)+abs(b.y0+b.y1-a.y0-a.y1) < 4:
-            continue
-        if after[i].round_shape:
-            if abs(b.x0+b.x1-a.x0-a.x1)+abs(b.y0+b.y1-a.y0-a.y1) < 12:
-                continue
-        elif not after[i].box_shape and not shared:
-            for j in 0..4:
-                u := before[i].points[j]
-                v := after[i].points[j]
-                dx = max(dx,i64(abs(u.x-v.x)))
-                dy = max(dy,i64(abs(u.y-v.y)))
-        if dx+dy < 5:
-            continue
-        swept := min(w*h,dx*h+dy*w)
-        # A travelling label among many fixed cells, or a thin indicator,
-        # contributes evidence only alongside other changes.
-        bar := h < 54 and w > 4*h and dy < 3 and abs(b.x0-a.x0) < 3
-        marker := after[i].thin or after[i].box_shape and (min(w,h)<30 or bar)
-        if after[i].box_shape and h<110 and w<320 and w>h and dy<5 and abs(w-(a.x1-a.x0))+abs(h-(a.y1-a.y0)) <= 3:
-            peers := 0
-            for k in max(0,i-48)..min(count,i+49):
-                if after[k].source == after[i].source and after[k].box_shape and abs(after[k].box.y1-after[k].box.y0-h)<8:
-                    peers += 1
-                    if peers >= 6:
-                        marker = true
-                        break
-        if marker:
-            weak += min(swept,180 if after[i].box_shape and min(w,h)<12 else 570)
-        elif after[i].round_shape:
-            dots += swept
-            moving_dots += 1
-        else:
-            area += swept
-        if area+weak >= 1100 or (area >= 180 or moving_dots >= 3 or weak >= 500) and area+dots+min(weak,900) >= 1400:
-            return true
-    return false
-
-priv func clicks(d: *ScriptDrawing) -> bool:
-    run := 0
-    last := -1
-    delta := 0.0
-    stop := 0.0
-    for c in d.changeset:
-        if c.prior_value.value_type != PyNumber or c.after.value_type != PyNumber:
-            continue
-        step := c.after.n-c.prior_value.n
-        if c.idx == last and step != 0 and abs(step-delta) < 0.001 and c.start_value-stop >= 0.45 and c.end_value-c.start_value <= 1.25:
-            run += 1
-            if run >= 3:
-                return true
-        else:
-            run = 0
-        last = c.idx
-        delta = step
-        stop = c.end_value
-    return false
-
-priv func check_pacing(g: *Scene):
+# Sample between cues to catch clipping and sustained overlaps in drawings.
+priv func check_layout_samples(g: *Scene):
     e := ptr(g.graph)
     final_state := max(0.01, e.span - 0.5)
     sample_count := i64(ceil(final_state * 4.0))
-    last_item: array[i64, 5]
-    series_name: array[i64, 5]
-    first_item: array[i64, 5]
-    plate := 0
-    plus := 0
-    initial := 0
-    sparse := 0
-    poor := 0
-    narrow := false
-    worst := 0
-    previous := 0
-    where_at := g.first_line
-    source_line := where_at
-    when_at := 0.0
+    source_line := g.first_line
     no_pieces := 0
-    still := 0
-    held := 0
     blank := false
-    unchanged := false
-    before: &list[Pose] = heap([])
-    after: &list[Pose] = heap([])
-    defer free(before)
-    defer free(after)
     for j in 0..sample_count:
-        clear(after)
         t := (f64(j) + 0.5) * final_state / f64(sample_count)
         cam := state_at(e, 0, t)
         clear(g.drawing_labels)
         has_any := false
-        moving := false
-        # Count visible area on a 30-pixel grid without double counting overlaps.
-        used: array[bool, 2304]
-        total := 0
         for f, q in e.figures:
             if f == 1 and g.title.len > 0:
                 continue
@@ -1228,116 +1096,18 @@ priv func check_pacing(g: *Scene):
             z := cam[SCALE_FACTOR]
             if m.x1 < cam[X0] - 960.0 / z or m.x0 > cam[X0] + 960.0 / z or m.y1 < cam[Y0] - 540.0 / z or m.y0 > cam[Y0] + 540.0 / z:
                 continue
-            if q.shape is Drawing:
-                for pose in e.drawings[q.category].poses:
-                    append(after,pose)
-            elif not q.shape is TextShape|ValueLabel:
-                if q.shape is PointOn:
-                    chart := e.plots[q.plot]
-                    x := plot_x(chart,f64(s[X0]))
-                    y := plot_y(chart,elevation(e,q.ref[0],t,f64(s[X0])))
-                    m = Bounds{x-s[Y1],y-s[Y1],x+s[Y1],y+s[Y1]}
-                elif q.shape is FunctionPlot:
-                    m.x1 = m.x0 + (m.x1-m.x0)*s[PROGRESS]
-                append(after,Pose{source= -f,box=Box{i64(m.x0),i64(m.y0),i64(m.x1),i64(m.y1)},round_shape=q.shape is Circle,box_shape=q.shape is Rectangle})
             if not has_any:
                 source_line = q.source_line
             has_any = true
-            subparts := e.drawings[q.category].subparts.len if q.shape is Drawing else 1
-            for i in 0..subparts:
-                if q.shape is Drawing:
-                    b := e.drawings[q.category].subparts[i]
-                    m = Bounds{f32(b.x0),f32(b.y0),f32(b.x1),f32(b.y1)}
-                x0 := clamp(i64((m.x0 - cam[X0]) * z / 30.0 + 32.5), 0, 64)
-                x1 := clamp(i64((m.x1 - cam[X0]) * z / 30.0 + 32.5), 0, 64)
-                y0 := clamp(i64((m.y0 - cam[Y0]) * z / 30.0 + 18.5), 0, 36)
-                y1 := clamp(i64((m.y1 - cam[Y0]) * z / 30.0 + 18.5), 0, 36)
-                for y in y0..y1:
-                    for x in x0..x1:
-                        if not used[y * 64 + x]:
-                            used[y * 64 + x] = true
-                            total += 1
             if not g.small_type and (q.shape is ValueLabel or q.shape is TextShape and q.end_value > q.start_value and e.letters[q.start_value].font_id >= 0):
                 size_hint := q.radius if q.shape is ValueLabel else -q.box.y0 / 0.7
                 if q.shape is ValueLabel and q.dash < 0.0:
                     size_hint = min(size_hint, q.box.x1 * 3.0 / f32(i32(max(temporary_number(s[X1]).len, 1))))
                 check_letter(g, size_hint * z, q.source_line)
-        moving = visible_motion(before,after)
-        tmp := before
-        before = after
-        after = tmp
-        if moving:
-            g.motion += 1.0
-            for z in 0..5:
-                series_name[z] = 0
-        while plate < g.plates.len and g.plates[plate].0 <= t:
-            second_at, z, line_text := g.plates[plate]
-            plate += 1
-            if series_name[z] == 0:
-                first_item[z] = line_text
-            if series_name[z] == 0 or last_item[z] != line_text:
-                series_name[z] += 1
-            last_item[z] = line_text
-            if series_name[z] > plus:
-                plus = series_name[z]
-                initial = first_item[z]
-        usage_flags := f64(total) / 2304.0
-        g.occupancy += usage_flags
         no_pieces = 0 if has_any else no_pieces + 1
-        deliberate := false
-        for h in g.holds:
-            if t >= h.0 and t < h.1 and not moving:
-                deliberate = true
-        append(g.rhythm,2 if deliberate else 1 if moving else 0)
-        if deliberate:
-            held += 1
-        still = 0 if moving or deliberate else still + 1
-        g.longest = max(g.longest,f64(still)*final_state/f64(sample_count))
-        if source_line != previous:
-            poor = 0
-            sparse = 0
-        previous = source_line
-        poor = poor + 1 if has_any and not moving and usage_flags < 0.025 else 0
-        sparse = sparse + 1 if has_any and not moving and usage_flags < 0.07 else 0
-        if poor > worst or sparse >= 52 and sparse > worst:
-            narrow = poor >= sparse or sparse < 52
-            worst = poor if narrow else sparse
-            where_at = source_line
-            when_at = max(0.0, t - f64(worst - 1) / 4.0)
         if no_pieces >= 7 and not blank:
             append(g.warnings, heap(tr("line ","renglón ") + source_line + tr(": blank screen around ",": pantalla vacía cerca de ") + fixed(t, 1) + tr(" s; show something with @ or combine clear with the new content"," s; mostrá algo con @ o juntá limpia con lo nuevo")))
             blank = true
-        if still > 40 and t < final_state - PARAGRAPH_GAP and not unchanged and has_any:
-            append(g.blocks, heap(tr("line ","renglón ") + source_line + tr(": over 10 s still from ",": más de 10 s sin movimiento desde ") + fixed(t - 10.0, 1) + tr(" s; show the process running through this passage"," s; mostrá el proceso en marcha durante este pasaje")))
-            unchanged = true
-    g.active_motion = g.motion / f64(max(1,sample_count-held))
-    g.motion /= f64(sample_count)
-    g.occupancy /= f64(sample_count)
-    if final_state >= 8 and g.active_motion < 0.45:
-        append(g.blocks,heap(tr("Mostly still. Show the process running as you explain it","Casi toda la escena está quieta. Hacé correr el proceso mientras hablás y mostrá qué cambia")))
-    for d in e.drawings:
-        if clicks(d):
-            append(g.blocks,heap(tr("Repeated short steps with gaps. Remove short durations so each change runs to the next one","Pasos cortos con pausas repetidas. Sacá las duraciones cortas para que cada cambio llegue al siguiente")))
-            break
-    # Detect bursts followed by dead time regardless of the parameter names.
-    bursts := 0
-    for k,v in g.voices:
-        a := i64(v.start_value*4)
-        b := min(sample_count,i64(g.voices[k+1].start_value*4)) if k+1 < g.voices.len else sample_count
-        first := 0
-        tail := 0
-        for j in a..b:
-            if g.rhythm[j] == 1 and j < (a+b)/2:
-                first += 1
-            tail = tail+1 if g.rhythm[j] == 0 else 0
-        bursts = bursts+1 if first >= 2 and tail >= max(9,(b-a)/3) else 0
-        if bursts >= 3:
-            append(g.blocks,heap(tr("Motion stops early in successive paragraphs. Keep the process running through the explanation","El movimiento se corta en varios párrafos seguidos. Hacé correr el proceso durante la explicación")))
-            break
-    if plus >= 4:
-        append(g.blocks, heap(tr("line ","renglón ") + initial + tr(": slideshow (",": diapositivas (") + plus + tr(" consecutive images or texts without motion); show what changes in the same objects"," imágenes o textos seguidos sin movimiento); mostrá qué cambia en los mismos objetos")))
-    if worst >= 28 and (plus < 4 or where_at != initial) and (not unchanged or narrow):
-        append(g.suggestions, heap(tr("line ","renglón ") + where_at + tr(": sparse screen from ",": pantalla pobre desde ") + fixed(when_at, 1) + tr(" s (less than "," s (menos del ") + (tr("2.5%","2,5%") if narrow else "7%") + tr(" without motion for "," sin movimiento durante ") + fixed(f64(worst) / 4.0, 1) + tr(" s); use zoom or animate the mechanism"," s); usá acerca o animá el mecanismo")))
 
 func excess(source_line: i64, word_text: &strview, opts: &strview) -> ScriptError:
     hint_text: &strview = ""
@@ -1388,7 +1158,6 @@ type ScriptDrawing:
     initials: &list[PyValue]
     changeset: &list[ParameterChange]
     check_memory: Arena
-    poses: &listview[Pose] = []
     collisions: &map[&str,(f64,f64,Box,Box)] = heap({})
     labels: &listview[DrawingText] = []
     error: &strview = ""
@@ -1549,7 +1318,7 @@ func assign_drawing(g: *Scene,d: *ScriptDrawing,t: &listview[Token],only: &strvi
                 for item in prev_item.obj.v:
                     if item.value_type != PyNumber:
                         return ScriptError{g.source_line,tr("Only lists of numbers can be interpolated","solo se interpolan listas de números")}
-            change_parameter(g,d,k,v,span,"",g.during == 0)
+            change_parameter(g,d,k,v,span,"",g.until_update)
     return null
 
 func create_drawing(g: *Scene,p: *Piece,direct: &strview = "") -> f64|ScriptError:
@@ -1579,8 +1348,6 @@ func create_drawing(g: *Scene,p: *Piece,direct: &strview = "") -> f64|ScriptErro
     e.figures[f].category = e.drawings.len
     if background:
         append(e.backgrounds,f)
-    elif not p.stacked:
-        append(g.plates,{g.t,p.zone,g.source_line})
     h := Box{i64(p.x),i64(p.y),i64(p.x+p.w),i64(p.y+p.h)}
     d := arena(a,ScriptDrawing{compiled=compiled,figure=f,initial=g.t,viewport_box=h,fullscreen=background,identifiers=parameters_py(compiled),initials=arena(a,[]),changeset=arena(a,[])})
     append(e.drawings,d)
@@ -1781,7 +1548,6 @@ priv func check_at(g: *Scene,d: *ScriptDrawing,t: f64,compare_values: bool = fal
         d.last_item = r.box
         d.subparts = r.subparts
         d.labels = r.texts
-        d.poses = r.poses
         if r.error != "":
             if d.error == "":
                 d.error = heap(""+fixed(t,2)+" s: "+r.error)

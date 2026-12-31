@@ -9,9 +9,9 @@ grilla g = 2 2 ;; g.1.1 -> 1 extra | 1 | :4: .*extra
 espacio e = sin-ejes ;; gira e 20 extra | 1 | :4: .*extra
 grafico g = x 0..1 alfa 1 | 1 | alfa.*x y
 texto t = "A" ;; espera 2 | 0 | 0 avisos
-texto t = "A" ;; espera 8 | 0 | pantalla pobre.*acerca
-texto t = "A" ;; t -> "B" ;; t -> "C" ;; t -> "D" | 0 | diapositivas
-texto t = "Una frase de varias palabras" | 0 | movimiento 0%
+texto t = "A" ;; espera 8 | 0 | 0 avisos
+texto t = "A" ;; t -> "B" ;; t -> "C" ;; t -> "D" | 0 | 0 avisos
+texto t = "Una frase de varias palabras" | 0 | 0 avisos
 texto t = "A" ;; texto b = "B" debajo ;; texto c = "C" debajo ;; texto d = "D" debajo | 0 | 0 avisos
 texto t = "A" durante 0 | 1 | segundos positivos
 diagrama d = a -> | 1 | origen -> destino
@@ -23,9 +23,10 @@ def dibuja(): texto(-120,0,"borde") ==> espera 1 | 0 | sale de la pantalla
 def dibuja(): texto(900,500,"matiz",tam=12) ==> espera 1 | 0 | letra chica
 def dibuja(): circulo(1,1,1) ==> espera 1 | 0 | sugerencia .*escala
 def dibuja(x=0): rect(0,0,1/(x-1),1) ==> d.x -> 2 durante 1 lineal | 1 | caso.py:1: división por cero
-def dibuja(): rect(0,0,1200,800) ==> espera 1 | 0 | movimiento 0%
-def dibuja(): rect(tiempo,0,1200,800) ==> espera 1 | 0 | movimiento 0%
+def dibuja(): rect(0,0,1200,800) ==> espera 1 | 0 | 0 avisos
+def dibuja(): rect(tiempo,0,1200,800) ==> espera 1 | 0 | 0 avisos
 def dibuja(avance=0, tiempo=0): rect(tiempo+avance,0,1200,800) ==> d.avance -> 1 | 0 | renglón 3, .*El parámetro 'tiempo' oculta el reloj
 def dibuja(tiempo=0): rect(tiempo,0,1200,800) ==> d.tiempo -> 1 | 0 | 1 escena, .* 0 avisos
 def dibuja(time=0): rect(time,0,1200,800) ==> espera 1 | 0 | 1 escena, .* 1 aviso;
-def dibuja(): rect(0,0,1200,800) ==> espera 13 | 0 | más de 10 s.*mostrá el proceso
+def dibuja(): rect(0,0,1200,800) ==> espera 13 | 0 | 0 avisos
+texto t = "A" ;; pausa 0 | 1 | duración positiva

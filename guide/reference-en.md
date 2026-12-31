@@ -1,16 +1,19 @@
 ## Writing a script
 
-An optional `background: #121116` (add a second color for a vertical gradient), `palette: #ffb454 #49bca4 #82aff0 #ee6379 #b59ce5`, `font: sans "Book.ttf"` and `title: 44 bold center accent` go above the first scene or just below a scene heading for that scene alone. The five slots are `accent secondary blue alert violet` in pieces and drawings. Use `ink dim panel paper` for neutrals. Put TTF or OTF files beside the script and choose a slot with `sans mono bold`. Omit the pipe and title or use `title: 0` to hide it. An untimed drawing update runs until the next change to that parameter across paragraphs, or until narration ends. To override it use `until next`, `until end` or `until fast linear` for a named marker. Use `for 2` for two seconds.
+`video topic.script -check -sheet sheet.png` checks the script and shows six frames per scene. `video topic.script -frames scene 0 4 6 strip.png` shows six frames from the first four seconds of a scene. Durations are estimates until narration is recorded.
 
-Start with the narration language and optionally a voice. Choose from `F1` through `F5` and `M1` through `M5` (default `M3`). For Portuguese, for example, set `language: pt` and write the narration and labels in Portuguese. You can mix English and Spanish engine keywords. Use `-lang en` for English messages.
+An optional `background: #121116` (add a second color for a vertical gradient), `palette: #ffb454 #49bca4 #82aff0 #ee6379 #b59ce5`, `font: sans "Book.ttf"` and `title: 44 bold center accent` go above the first scene or just below a scene heading for that scene alone. The five slots are `accent secondary blue alert violet` in pieces and drawings. Use `ink dim panel paper` for neutrals. Put TTF or OTF files beside the script and choose a slot with `sans mono bold`. Omit the pipe and title or use `title: 0` to hide it.
 
-Run `video -voices` to list installed voices or `video -try-voice F2 sample.wav` to hear one. For other models and languages see [Add a narration voice](voices.md).
+Drawing parameter changes take 1.1 seconds by default. `for 2` specifies seconds. `until next` targets the next marker in the paragraph, `until end` its end and `until fast linear` a named marker at constant speed. `until update` runs in the background until the parameter changes again or the scene narration ends. `hold 2` stops those changes and waits two seconds.
+
+Start with the narration language. Omit `voice` to use the configured voice. If the user requests a change, the built-in voices are `F1` through `F5` and `M1` through `M5`. For Portuguese, for example, set `language: pt` and write the narration and labels in Portuguese. You can mix English and Spanish engine keywords. Use `-lang en` for English messages.
+
+Run `video -voices` to list installed voices or `video -try-voice M3 sample.wav` to hear M3. For other models and languages see [Add a narration voice](voices.md).
 
 The 31 built-in language codes are `ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi`. For languages other than English and Spanish, spell out ambiguous numbers in the narration.
 
 ```text
 language: en
-voice: F2
 
 # gradient | Down the mountain
 

@@ -79,11 +79,11 @@ Para probarlo a mano, corré el ejecutable desde la carpeta de la skill con la r
 ./video -biblioteca
 ```
 
-Poné `idioma: es` (u otro código admitido, como `pt`) y `voz: F2` (o una voz propia como `voz: piper`; las integradas son `F1`–`F5` y `M1`–`M5`, con `M3` por defecto) para cambiar de idioma o de voz. Con `-ffmpeg` le das prioridad al FFmpeg instalado en tu sistema. La [guía en español](guide/es.md) explica el lenguaje completo y los cinco pasos, y en [ejemplos](examples/) hay archivos `.guion` en español y `.script` en inglés.
+Poné `idioma: es` para narrar en español u otro código admitido, como `pt` para portugués. Si no indicás una voz, el motor usa la que tengas configurada o M3 a 0,9× por defecto. Podés elegir otra voz integrada (`F1`–`F5` y `M1`–`M5`) o una propia como `voz: piper`. Con `-ffmpeg` le das prioridad al FFmpeg instalado en tu sistema. La [referencia técnica](guide/reference-es.md) explica el lenguaje, y en [ejemplos](examples/) hay archivos `.guion` en español y `.script` en inglés.
 
 ## Biblioteca de dibujos
 
-Los guiones pueden usar directo cualquiera de los 51 dibujos animados incluidos, o importarlos dentro de un dibujo propio.
+Los guiones pueden usar cualquiera de los 53 dibujos animados incluidos o importarlos dentro de un dibujo propio.
 
 ![Los dibujos de la biblioteca con sus nombres](docs/biblioteca.jpg)
 

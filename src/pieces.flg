@@ -568,8 +568,6 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
     p.on_screen = true
     if p.category == "drawing":
         return create_drawing(g,p)
-    if not p.stacked and (p.category == "text" or p.category == "image"):
-        append(g.plates, {g.t, p.zone, p.source_line})
     k := p.k
     midpoint := p.x + p.w / 2.0
     switch p.category:
@@ -1807,7 +1805,9 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
         d := e.drawings[e.figures[p.base].category]
         split_at := find(t[0].content,".") ifnull t[0].content.len
         try assign_drawing(g,d,t[2:],t[0].content[min(split_at+1,t[0].content.len):],span)
-        return g.during
+        return 0.0 if g.until_update else span
+    if g.until_update:
+        return excess(source_line,local_word("words","update"),tr("until update for a drawing parameter","hasta actualizar para un parámetro de dibujo"))
     if g.linear:
         return excess(source_line,"linear",tr("linear when animating a drawing","lineal al animar un dibujo"))
     if p.category == "value" and e.figures[p.base].category != 0:
@@ -1930,7 +1930,6 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
     case "value":
         animate(g, p.base, X1, f32(parse_float(replacement) ifnull return ScriptError{source_line, tr("Use: value -> 12","se escribe: valor -> 12")}), span)
     case "text":
-        append(g.plates, {g.t, p.zone, source_line})
         for f in p.figures:
             if e.figures[f].final_state[ALPHA] > 0.0:
                 animate(g, f, ALPHA, 0.0, 0.3)

@@ -10,7 +10,7 @@ The `drawing s = room progress 0` action looks for `code/room.py` beside the scr
 
 `s.progress -> 24 for 4 linear` animates one parameter at constant speed. `s -> progress 3 turn 90 for 2` changes several together. Interpolate numbers and lists, blend colors and switch strings. A `meanwhile` action leaves the timeline free for other changes. Parameters called `enter` and `exit` let the author control the drawing's appearance and disappearance.
 
-On an update, `until arrival linear` ends at the same recorded word time as `@arrival`. The next spoken marker after the action starts defines `until next`, falling back to the paragraph end. Use `until end` to reach the end directly. An untimed drawing update runs in the background until that parameter changes again or the scene narration ends. Resolve these tracks after placing the paragraphs. Numeric tracks use monotone cubic interpolation with a common velocity at each join. Explicit durations retain their previous behavior.
+On an update, `until arrival linear` ends at the same recorded word time as `@arrival`. The next spoken marker after the action starts defines `until next`, falling back to the paragraph end. Use `until end` to reach the end directly. A drawing update defaults to 1.1 seconds. Use `until update` to follow the parameter until its next change or the end of the scene narration. Resolve these tracks after placing the paragraphs. Numeric tracks use monotone cubic interpolation with a common velocity at each join. Explicit durations retain their previous behavior.
 
 The example in [the reference](guide/reference-en.md#custom-drawings-in-motion) calculates a light field once, then draws successive columns and rotates an arrow. Named groups expose parts of a drawing to the script. For instance, `flash s.lamp` highlights just the lamp. The [light example](examples/light/) builds on the same idea with a 3D room and a cross section.
 
@@ -30,11 +30,9 @@ Compose shapes, paths, text, formulas, images and heatmaps with transforms and c
 
 In 3D, z points up. `camera` sets the viewpoint and projection. Primitives, meshes, sampled surfaces, OBJ models and batches of cubes share materials and lighting. `cut3` reveals an interior and `floor3` receives shadows. Use `project3` to project points back into `view` coordinates for 2D overlays. Keep labels readable as the camera moves.
 
-## Checking motion
+## Layout checks
 
-At four samples per second, reuse validation geometry. Compare projected 3D bounds, 2D bounds and path landmarks before script camera transforms. Ignore text, tint, fades, centered pulses and isolated dots. If a majority of shapes share a changing brush transform, project their previous landmarks into the new view and measure only the residual motion. Cap the contribution of thin lines, bars and moving labels among repeated cells. These heuristics can miss hand-coded camera moves or nested transforms. A displacement of five pixels and roughly 1,100 square pixels swept at 1080p exclude small drift while counting moving values. The estimate misses some motion inside fixed bounds and can mispair shapes when a loop changes length. Review strips for the meaning of the movement.
-
-Stop MP4 creation below 45% moving samples in scenes of at least eight seconds, after ten seconds still, or for four equal short steps separated by pauses. Also stop after three consecutive paragraphs with movement in the first half and a still tail lasting at least a third of the paragraph and over two seconds. A local `hold 2` ends running automatic tracks and reserves up to four seconds for reading. Count those samples separately. A check can always generate a sheet. Each row has six equally spaced frames and a timeline of all samples, green for motion, red for stillness and gray for declared pauses. Scale and coverage suggestions stay separate. Track overlapping labels over consecutive samples so crossing paths remain usable.
+Sample the scene four times per second to check for blank frames, small text, clipping and sustained label overlaps. The overview shows six frames per scene with captions. Timing and pauses are the author's choice. A `hold` ends any open parameter tracks before the pause.
 
 ## Languages
 

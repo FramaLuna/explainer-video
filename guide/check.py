@@ -85,10 +85,9 @@ def read(lang):
     demo = FENCE.findall(readme.read_text(encoding="utf8"))
     # The installation prompt also uses a text fence. Match the script beside its drawing.
     drawing = next(i for i, (kind, _) in enumerate(demo) if kind == "python")
-    assert demo[drawing - 1:drawing + 1] == [blocks[4], blocks[3]], f"{readme.name} no longer matches the guide"
+    assert demo[drawing - 1:drawing + 1] == [blocks[2], blocks[1]], f"{readme.name} no longer matches the guide"
     plain = FENCE.sub("", doc)
     headings = re.findall(r"^(#+) (.+)", plain, re.M)
-    assert re.findall(r"^(\d)\. ", plain, re.M) == list("12345")
     # The action list starts with each verb and its example arguments.
     # Validate these as verbs even if the same name is a drawing function.
     action_list = next(line for line in plain.splitlines() if line.startswith(("`flash x`", "`señala x`")))
@@ -102,13 +101,10 @@ def run(engine, lang, blocks):
     en = lang == "en"
     for i, (kind, body) in enumerate(blocks):
         if kind == "python":
-            path = folder / (("code/flow.py" if en else "codigo/flujo.py") if i == 0 else
-                             ("code/room.py" if en else "codigo/sala.py"))
+            path = folder / ("code/room.py" if en else "codigo/sala.py")
             path.parent.mkdir(exist_ok=True)
             args = ["-frames" if en else "-cuadros", "0", "4", "6", folder / "strip.png",
                     "progress" if en else "avance", "0", "24", "turn" if en else "giro", "0", "40"]
-            if i == 0:
-                args = args[:5] + ["t", "0", "6"]
         else:
             path = folder / (f"{i}.script" if en else f"{i}.guion")
             args = ["-check" if en else "-revisa"]
@@ -128,7 +124,9 @@ for pair in zip(verbs, actions, strict=True):
     assert pair in names['verbs'], pair
 sections = [
     ("Explainer video", "Video explicativo"),
-    ("Build the world before the voice", "Primero armá lo que se va a ver"),
+    ("Script", "Guion"),
+    ("Optional techniques", "Técnicas opcionales"),
+    ("Production", "Producción"),
     ("Writing a script", "Cómo se escribe un guion"),
     ("Custom drawings in motion", "Dibujos: lo que quieras, moviéndose"),
     ("Built-in pieces with", "Las piezas hechas:"),
@@ -150,7 +148,7 @@ for en, es in zip(snippets, examples, strict=True):
         compare(en.replace("-lang en", "-lang es").replace("/en.txt", "/es.txt"), es)
     except (ValueError, AssertionError) as error:
         raise SystemExit(f"Guide mismatch in `{en}` / `{es}`: {error}")
-assert [k for k, _ in blocks] == ["python", "text", "text", "python", "text"]
+assert [k for k, _ in blocks] == ["text", "python", "text"]
 for (kind, en), (other, es) in zip(blocks, translated, strict=True):
     assert kind == other
     if kind == "python":

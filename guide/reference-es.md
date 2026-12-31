@@ -1,16 +1,19 @@
 ## Cómo se escribe un guion
 
-Podés poner `fondo: #121116` (agregá otro color para un degradado vertical), `paleta: #ffb454 #49bca4 #82aff0 #ee6379 #b59ce5`, `fuente: sans "Book.ttf"` y `titulo: 44 negrita centro acento` antes de la primera escena o debajo del encabezado de una escena para cambiar solo esa. Los cinco colores son `acento secundario azul alerta violeta` en piezas y dibujos. Para los neutros usá `tinta tenue panel fondo`. Guardá los archivos TTF u OTF junto al guion y elegí entre `sans mono negrita`. Omití la barra y el título o usá `titulo: 0` para ocultarlo. Sin duración, cada parámetro avanza hasta su próximo cambio aunque cambie el párrafo, o hasta que termine la voz de la escena. Para elegir otro momento usá `hasta siguiente`, `hasta fin` o `hasta rapido lineal` para una marca concreta. Con `durante 2` dura dos segundos.
+`video tema.guion -revisa -hoja hoja.png` verifica el guion y muestra seis cuadros por escena. `video tema.guion -cuadros escena 0 4 6 fila.png` muestra seis cuadros de los primeros cuatro segundos de una escena. Las duraciones son estimaciones hasta que se graba la voz.
 
-Empezá con el idioma de la narración y, si querés, la voz. Elegí una voz de `F1` a `F5` o de `M1` a `M5` (por defecto `M3`). Para portugués, por ejemplo, poné `idioma: pt` y escribí la narración y los rótulos en portugués. Podés mezclar las palabras del motor en español e inglés. Con `-lang es` pedís los mensajes en español.
+Podés poner `fondo: #121116` (agregá otro color para un degradado vertical), `paleta: #ffb454 #49bca4 #82aff0 #ee6379 #b59ce5`, `fuente: sans "Book.ttf"` y `titulo: 44 negrita centro acento` antes de la primera escena o debajo del encabezado de una escena para cambiar solo esa. Los cinco colores son `acento secundario azul alerta violeta` en piezas y dibujos. Para los neutros usá `tinta tenue panel fondo`. Guardá los archivos TTF u OTF junto al guion y elegí entre `sans mono negrita`. Omití la barra y el título o usá `titulo: 0` para ocultarlo.
 
-Usá `video -voces` para ver las voces instaladas o `video -proba-voz F2 muestra.wav` para escuchar una. Para otros modelos e idiomas, consultá [Cómo agregar una voz](voces.md).
+Los cambios de parámetros duran 1,1 segundos por defecto. `durante 2` indica segundos. `hasta siguiente` usa la próxima marca del párrafo, `hasta fin` su final y `hasta rapido lineal` una marca concreta con velocidad constante. `hasta actualizar` sigue de fondo hasta el próximo cambio del parámetro o el final de la narración de la escena. `pausa 2` detiene esos cambios y espera dos segundos.
+
+Empezá con el idioma de la narración. Omití `voz` para usar la voz configurada. Si te piden cambiarla, las voces integradas son `F1` a `F5` y `M1` a `M5`. Para portugués, por ejemplo, poné `idioma: pt` y escribí la narración y los rótulos en portugués. Podés mezclar las palabras del motor en español e inglés. Con `-lang es` pedís los mensajes en español.
+
+Usá `video -voces` para ver las voces instaladas o `video -proba-voz M3 muestra.wav` para escuchar M3. Para otros modelos e idiomas, consultá [Cómo agregar una voz](voces.md).
 
 Los 31 códigos de idioma de las voces incluidas son `ar bg cs da de el en es et fi fr hi hr hu id it ja ko lt lv nl pl pt ro ru sk sl sv tr uk vi`. Salvo en inglés y español, escribí en letras los números ambiguos de la narración.
 
 ```text
 idioma: es
-voz: F2
 
 # gradiente | Bajar la montaña
 

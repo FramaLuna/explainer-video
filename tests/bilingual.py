@@ -46,56 +46,67 @@ One two three four {{start}}five six seven eight {{arrive}}nine ten eleven.
                 assert b"0 warnings" in result.stdout, result
 
 
-def continuous(folder):
-    # An unrelated cue and a paragraph gap must not stop the first track.
+def timing(folder):
     (folder / "code" / "track.py").write_text("""def draw(t=0, other=0):
     view(0, 16, 0, 9)
     rect(t, 3, 2, 3, color="orange")
 """, encoding="utf8")
     script = folder / "timing.script"
-    body = """language: en
-# motion
-One two three {other}four five six seven eight nine ten.
-    @ drawing g = track fullscreen
-    @ g.t -> 7
-    @other g.other -> 1
+    sheet = folder / "frames.png"
 
-One two three {again}four five six seven eight nine ten.
-    @again g.t -> 14
-"""
-    durations = []
-    for moving in (True, False):
-        script.write_text(body if moving else re.sub(r"^    @.*?g\..*$", "", body, flags=re.M),
-                          encoding="utf8")
-        out = subprocess.check_output([VIDEO, script, "-check"], encoding="utf8", timeout=10)
-        durations.append(re.search(r"motion  ([0-9.]+) s", out)[1])
-        if moving:
-            assert int(re.search(r"motion (\d+)%", out)[1]) > 80, out
-    assert durations[0] == durations[1], durations
+    def frames(timing):
+        script.write_text(f"""language: en
+# track
+One two three four five six seven eight nine ten.
+    @ drawing g = track fullscreen, g.t -> 7{timing} linear
+
+One two three four five six seven eight nine ten.
+    @ g.other -> 1
+""", encoding="utf8")
+        out = subprocess.check_output([VIDEO, script, "-check", "-frames", "track", "0", "4",
+                                       "6", sheet], timeout=15)
+        assert b"0 warnings" in out, out
+        return sheet.read_bytes()
+
+    # Short transitions keep their duration regardless of paragraph length.
+    # Following a parameter across speech and unrelated cues is opt-in.
+    default = frames("")
+    assert default == frames(" for 1.1")
+    follow = frames(" until update")
+    assert follow == frames(" hasta actualizar")
+    assert follow != default and follow != frames(" until end")
+
+    # An author may use "update" as a marker, too.
+    script.write_text("""language: en
+# marker
+One two three {update}four five six seven eight nine ten.
+    @ drawing g = track fullscreen, g.t -> 7 until update
+    @update g.t -> 14
+""", encoding="utf8")
+    subprocess.run([VIDEO, script, "-check"], check=True, timeout=10, stdout=subprocess.DEVNULL)
 
 
 def pacing(folder):
-    script = folder / "timing.script"
-    target = folder / "blocked.mp4"
+    script = folder / "pause.script"
+    target = folder / "still.mp4"
     sheet = folder / "review.png"
     script.write_text("""language: en
-# frozen
+# reading
 A.
     @ drawing g = track fullscreen
     wait 12
 """, encoding="utf8")
-    result = subprocess.run([VIDEO, script, target, "-no-voice", "-sheet", sheet],
-                            capture_output=True, timeout=15)
-    assert result.returncode and b"Render stopped" in result.stdout + result.stderr, result
-    assert sheet.exists() and not target.exists()
+    out = subprocess.check_output([VIDEO, script, target, "-no-voice", "-sheet", sheet,
+                                   "-height", "180", "-fps", "2", "-threads", "1"], timeout=20)
+    assert b"0 warnings" in out and target.stat().st_size and sheet.exists(), out
     for hold in ("hold", "pausa"):
         script.write_text(f"""language: en
 # reading
 A.
     @ drawing g = track fullscreen
-    g.t -> 7 for 3 linear
-    {hold} 3
-    g.t -> 14 for 3 linear
+    g.t -> 7 for 1 linear
+    {hold} 8
+    g.t -> 14 for 1 linear
 """, encoding="utf8")
         out = subprocess.check_output([VIDEO, script, "-check"], timeout=10)
         assert b"0 warnings" in out, out
@@ -104,7 +115,7 @@ A.
         + ("    @ drawing g = track fullscreen, " if i == 0 else "    @ ")
         + f"g.t -> {value} for 3 linear\n" for i, value in enumerate([12, 1, 14])), encoding="utf8")
     out = subprocess.check_output([VIDEO, script, "-check"], timeout=10)
-    assert b"Motion stops early" in out, out
+    assert b"0 warnings" in out and b"motion " not in out, out
 
 
 def styles(folder):
@@ -166,7 +177,7 @@ with tempfile.TemporaryDirectory() as temp:
     cases(folder, "es", "es/cases.txt", "caso")
     cases(folder, "en", "cases.txt", "case")
     cues(folder)
-    continuous(folder)
+    timing(folder)
     pacing(folder)
     print("Both sets of diagnostics passed")
     if "--cases" not in sys.argv:

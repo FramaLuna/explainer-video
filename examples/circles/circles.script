@@ -24,7 +24,7 @@ Both hands start out pointing right. {spin}In the time it takes the blue hand to
 
 {height}Look how far the blue tip has risen above the center line. The pink tip has dropped just as far. {test}Try another angle. The two hands are mirror images, so those vertical distances always cancel.
     @height g.parts -> 1 for 1.1
-    @test g.turns -> 2.64
+    @test g.turns -> 2.64 for 4
 
 # addition | One hand rides on the other
 

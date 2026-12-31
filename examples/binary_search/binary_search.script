@@ -3,7 +3,7 @@ palette: #f7be55 #a4d77c #85aafa
 # linear
 Find twenty five. Starting on the left, we compare one number at a time. {more}The bar counts comparisons. Even though the numbers are sorted, we only cross off one at a time. {found}There it is, on comparison eleven.
     @ drawing g = probes fullscreen, g.step -> 2
-    @more g.step -> 10
+    @more g.step -> 10 for 4
     @found g.step -> 11
 
 # binary
