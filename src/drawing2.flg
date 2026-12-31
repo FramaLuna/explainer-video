@@ -456,7 +456,14 @@ priv func geometry_py(m: *VM,d: *DrawingFrame,identifier: &strview,a: &listview[
             return draw_photo(m,d,x,y,w,h,string_py(m,a[4]),e)
         else:
             arc2(s,x,y,w,h)
-    return paint2(p,s,e) if m.error == "" else Box{}
+    c := paint2(p,s,e) if m.error == "" else Box{}
+    if d.validate and e.opacity > 0.15 and not empty(c):
+        pose := Pose{box=extent2(p,c),round_shape=identifier == "circle" or identifier == "ellipse"}
+        if not pose.round_shape and s.pts.len > 0 and identifier != "rect":
+            for j in 0..4:
+                pose.points[j] = s.pts[j*(s.pts.len-1)/3]
+        append(d.output_data.poses,pose)
+    return c
 
 # Shift consecutive positional arguments only. Named arguments after
 # a gap keep their original signature indices.
@@ -510,6 +517,8 @@ priv func draw_2d(m: *VM,identifier: &strview,args: &listview[PyValue],leaving: 
     else:
         c = geometry_py(m,d,identifier,a[:n],e,option2(m,b[4]))
     if m.error == "":
+        if d.validate and e.opacity > 0.15 and not empty(c) and (identifier == "heatmap" or identifier == "image" or identifier == "dots" or identifier == "segments"):
+            append(d.output_data.poses,Pose{box=extent2(p,c)})
         touch_py(d,extent2(p,c))
     return none_py()
 

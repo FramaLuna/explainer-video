@@ -24,8 +24,8 @@ def dibuja(): texto(900,500,"matiz",tam=12) ==> espera 1 | 0 | letra chica
 def dibuja(): circulo(1,1,1) ==> espera 1 | 0 | usa menos
 def dibuja(x=0): rect(0,0,1/(x-1),1) ==> d.x -> 2 durante 1 lineal | 1 | caso.py:1: división por cero
 def dibuja(): rect(0,0,1200,800) ==> espera 1 | 0 | movimiento 0%
-def dibuja(): rect(tiempo,0,1200,800) ==> espera 1 | 0 | movimiento 100%
+def dibuja(): rect(tiempo,0,1200,800) ==> espera 1 | 0 | movimiento 0%
 def dibuja(avance=0, tiempo=0): rect(tiempo+avance,0,1200,800) ==> d.avance -> 1 | 0 | renglón 3, .*El parámetro 'tiempo' oculta el reloj
 def dibuja(tiempo=0): rect(tiempo,0,1200,800) ==> d.tiempo -> 1 | 0 | 1 escena, .* 0 avisos
 def dibuja(time=0): rect(time,0,1200,800) ==> espera 1 | 0 | 1 escena, .* 1 aviso;
-def dibuja(): rect(0,0,1200,800) ==> espera 13 | 0 | más de 10 s.*agregá una marca
+def dibuja(): rect(0,0,1200,800) ==> espera 13 | 0 | más de 10 s.*mostrá el proceso

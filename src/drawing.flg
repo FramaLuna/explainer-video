@@ -11,7 +11,15 @@ type DrawingText:
     filename: &strview
     line_number: i64
 
+# Lightweight geometry kept only during validation. Path landmarks catch
+# rotation and deformation even when the outer bounds stay fixed.
+type Pose:
+    box: Box
+    round_shape: bool
+    points: array[Vec2,4]
+
 type DrawingResult:
+    poses: &list[Pose] = heap([])
     subparts: &list[Box] = heap([])
     box: Box
     group_names: &map[&str, Box]
@@ -56,7 +64,7 @@ func load_drawing(a: *Arena, filename: &strview, library_dir: &strview = "") -> 
 # Results last until clear(a). The program owns a separate arena.
 func draw_frame(p: *Program, a: *Arena, brush: *Brush, graph: *SceneGraph, time_s: f64, identifiers: &listview[&strview] = [], values: &listview[PyValue] = [], viewport_box: Box = Box{0,0,1920,1080}, validate: bool = false, opacity: f32 = 1, dimmed: &listview[(&strview,f32)] = []) -> DrawingResult:
     with scratch():
-        d := DrawingFrame{opacity=opacity,dimmed=dimmed,brush=brush,graph=graph,viewport_box=viewport_box,validate=validate,stack=arena(a,[]),output_data=DrawingResult{subparts=arena(a,[]),group_names=arena(a,{}),texts=arena(a,[])}}
+        d := DrawingFrame{opacity=opacity,dimmed=dimmed,brush=brush,graph=graph,viewport_box=viewport_box,validate=validate,stack=arena(a,[]),output_data=DrawingResult{poses=arena(a,[]),subparts=arena(a,[]),group_names=arena(a,{}),texts=arena(a,[])}}
         m := VM{p=p,mem=a,data_buf=ptr(d) as *byte,time_s=time_s,filename=p.functions[0].filename}
         brush.box = Box{}
         view_py(m,ptr(d),0,f32(viewport_box.x1-viewport_box.x0),0,f32(viewport_box.y1-viewport_box.y0))

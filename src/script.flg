@@ -906,11 +906,11 @@ func assemble(g: *Scene) -> ScriptError?:
                             if at > g.t + 0.001:
                                 stop = min(stop,at)
                     elif word != "end":
-                        spoken := v.markers[target] ifnull return ScriptError{a.source_line,tr("This paragraph has no marker {","el p?rrafo no tiene la marca {")+target+"}"}
+                        spoken := v.markers[target] ifnull return ScriptError{a.source_line,tr("This paragraph has no marker {","el párrafo no tiene la marca {")+target+"}"}
                         stop = v.start_value + spoken - LEAD_TIME
                     g.during = stop - g.t
                     if g.during <= 0.001:
-                        return ScriptError{a.source_line,tr("Choose a later cue after until","eleg? una marca posterior para hasta")}
+                        return ScriptError{a.source_line,tr("Choose a later cue after until","elegí una marca posterior para hasta")}
                     t = t[:t.len-2]
                 elif t.len > 2 and has_duration(t):
                     g.during = parse_float(t[t.len - 1].content) ifnull return ScriptError{a.source_line, tr("Specify seconds after `for`","después de `durante` van los segundos")}
@@ -1025,6 +1025,8 @@ func validate(g: *Scene): # Layout diagnostics
         for t in instants:
             _ = check_at(g,d,t)
         d.labels = []
+        d.poses = []
+        free(d.collisions)
         d.subparts = []
         free(d.check_memory)
         if d.larger < 0.03 and d.reported.len == 0:
@@ -1061,6 +1063,63 @@ func check_letter(g: *Scene, size_hint: f32, source_line: i64, source_pos: &strv
         g.small_type = true
         append(g.warnings, heap(tr("line ","renglón ") + source_line + ": " + source_pos + tr("small text (","letra chica (") + fixed(size_hint, 1) + tr(" px at 1080p); increase the font size or use fewer columns"," px a 1080p); agrandá la letra o usá menos columnas")))
 
+# Compare adjacent poses in scene coordinates, before camera zoom. Ignore
+# subpixel drift, breathing in place and isolated dots. Approximate swept
+# area from the distance moved by each edge, capped by the shape area.
+priv func visible_motion(before: &listview[Pose], after: &listview[Pose]) -> bool:
+    area := 0
+    dots := 0
+    moving_dots := 0
+    for i in 0..min(before.len,after.len):
+        a := before[i].box
+        b := after[i].box
+        if b.x1 < 0 or b.y1 < 0 or b.x0 > 1920 or b.y0 > 1080:
+            continue
+        w := clamp(b.x1-b.x0,0,1920)
+        h := clamp(b.y1-b.y0,0,1080)
+        dx := max(abs(b.x0-a.x0),abs(b.x1-a.x1))
+        dy := max(abs(b.y0-a.y0),abs(b.y1-a.y1))
+        if after[i].round_shape:
+            if abs(b.x0+b.x1-a.x0-a.x1)+abs(b.y0+b.y1-a.y0-a.y1) < 12:
+                continue
+        else:
+            for j in 0..4:
+                u := before[i].points[j]
+                v := after[i].points[j]
+                dx = max(dx,i64(abs(u.x-v.x)))
+                dy = max(dy,i64(abs(u.y-v.y)))
+        if dx+dy < 5:
+            continue
+        swept := min(w*h,dx*h+dy*w)
+        if after[i].round_shape:
+            dots += swept
+            moving_dots += 1
+        else:
+            area += swept
+        if area >= 1100 or (area >= 180 or moving_dots >= 3) and area+dots >= 1400:
+            return true
+    return false
+
+priv func clicks(d: *ScriptDrawing) -> bool:
+    run := 0
+    last := -1
+    delta := 0.0
+    stop := 0.0
+    for c in d.changeset:
+        if c.prior_value.value_type != PyNumber or c.after.value_type != PyNumber:
+            continue
+        step := c.after.n-c.prior_value.n
+        if c.idx == last and step != 0 and abs(step-delta) < 0.001 and c.start_value-stop >= 0.45 and c.end_value-c.start_value <= 1.25:
+            run += 1
+            if run >= 3:
+                return true
+        else:
+            run = 0
+        last = c.idx
+        delta = step
+        stop = c.end_value
+    return false
+
 priv func check_pacing(g: *Scene):
     e := ptr(g.graph)
     final_state := max(0.01, e.span - 0.5)
@@ -1083,12 +1142,16 @@ priv func check_pacing(g: *Scene):
     still := 0
     blank := false
     unchanged := false
+    before: &list[Pose] = heap([])
+    after: &list[Pose] = heap([])
+    defer free(before)
+    defer free(after)
     for j in 0..sample_count:
+        clear(after)
         t := (f64(j) + 0.5) * final_state / f64(sample_count)
         cam := state_at(e, 0, t)
         clear(g.drawing_labels)
         has_any := false
-        has_changes := false
         moving := false
         # Count visible area on a 30-pixel grid without double counting overlaps.
         used: array[bool, 2304]
@@ -1097,13 +1160,6 @@ priv func check_pacing(g: *Scene):
             if f == 1 and g.title.len > 0:
                 continue
             s := state_at(e, f, t)
-            for k in e.first_item[f]..e.first_item[f + 1]:
-                a := e.animations[k]
-                if a.t0 > t or a.t1 < t - 0.25 or a.start_value == a.end_value:
-                    continue
-                has_changes = true
-                if a.t1 > t and s[ALPHA] > 0.01 and actual_motion(e, a):
-                    moving = true
             if s[ALPHA] <= 0.15 or q.shape is Camera|Body|Pulse:
                 continue
             m := bounds(e, f, s)
@@ -1116,6 +1172,11 @@ priv func check_pacing(g: *Scene):
             z := cam[SCALE_FACTOR]
             if m.x1 < cam[X0] - 960.0 / z or m.x0 > cam[X0] + 960.0 / z or m.y1 < cam[Y0] - 540.0 / z or m.y0 > cam[Y0] + 540.0 / z:
                 continue
+            if q.shape is Drawing:
+                for pose in e.drawings[q.category].poses:
+                    append(after,pose)
+            elif not q.shape is TextShape|ValueLabel:
+                append(after,Pose{box=Box{i64(m.x0),i64(m.y0),i64(m.x1),i64(m.y1)},round_shape=q.shape is Circle})
             if not has_any:
                 source_line = q.source_line
             has_any = true
@@ -1138,6 +1199,10 @@ priv func check_pacing(g: *Scene):
                 if q.shape is ValueLabel and q.dash < 0.0:
                     size_hint = min(size_hint, q.box.x1 * 3.0 / f32(i32(max(temporary_number(s[X1]).len, 1))))
                 check_letter(g, size_hint * z, q.source_line)
+        moving = visible_motion(before,after)
+        tmp := before
+        before = after
+        after = tmp
         if moving:
             g.motion += 1.0
             for z in 0..5:
@@ -1156,7 +1221,7 @@ priv func check_pacing(g: *Scene):
         usage_flags := f64(total) / 2304.0
         g.occupancy += usage_flags
         no_pieces = 0 if has_any else no_pieces + 1
-        still = 0 if has_changes else still + 1
+        still = 0 if moving else still + 1
         if source_line != previous:
             poor = 0
             sparse = 0
@@ -1172,10 +1237,16 @@ priv func check_pacing(g: *Scene):
             append(g.warnings, heap(tr("line ","renglón ") + source_line + tr(": blank screen around ",": pantalla vacía cerca de ") + fixed(t, 1) + tr(" s; show something with @ or combine clear with the new content"," s; mostrá algo con @ o juntá limpia con lo nuevo")))
             blank = true
         if still > 40 and t < final_state - PARAGRAPH_GAP and not unchanged and poor < 20 and has_any:
-            append(g.warnings, heap(tr("line ","renglón ") + source_line + tr(": over 10 s without changes from ",": más de 10 s sin cambios desde ") + fixed(t - 10.0, 1) + tr(" s; add a marker with sweep or zoom"," s; agregá una marca con recorre o acerca")))
+            append(g.warnings, heap(tr("line ","renglón ") + source_line + tr(": over 10 s still from ",": más de 10 s sin movimiento desde ") + fixed(t - 10.0, 1) + tr(" s; show the process running through this passage"," s; mostrá el proceso en marcha durante este pasaje")))
             unchanged = true
     g.motion /= f64(sample_count)
     g.occupancy /= f64(sample_count)
+    if final_state >= 8 and g.motion < 0.30:
+        append(g.warnings,heap(tr("Mostly still. Run the process while speaking and show what changes","Casi toda la escena está quieta. Hacé correr el proceso mientras hablás y mostrá qué cambia")))
+    for d in e.drawings:
+        if clicks(d):
+            append(g.warnings,heap(tr("Repeated short steps with gaps. Play events continuously with until next linear","Pasos cortos con pausas repetidas. Animá los eventos de corrido con hasta siguiente lineal")))
+            break
     if plus >= 4:
         append(g.warnings, heap(tr("line ","renglón ") + initial + tr(": slideshow (",": diapositivas (") + plus + tr(" consecutive images or texts without motion); animate the same piece or zoom into a detail during narration"," imágenes o textos seguidos sin movimiento); animá la misma pieza o acercá un detalle durante la explicación")))
     if worst >= 28 and (plus < 4 or where_at != initial) and (not unchanged or narrow):
@@ -1226,6 +1297,8 @@ type ScriptDrawing:
     initials: &list[PyValue]
     changeset: &list[ParameterChange]
     check_memory: Arena
+    poses: &listview[Pose] = []
+    collisions: &map[&str,(f64,f64,Box,Box)] = heap({})
     labels: &listview[DrawingText] = []
     error: &strview = ""
     queries: &list[(&strview,&strview,f64,f64,i64)] = heap([])
@@ -1540,6 +1613,22 @@ priv func overlaps_py(a: Box,b: Box) -> bool:
     h := min(a.y1,b.y1)-max(a.y0,b.y0)
     return w > 2 and h > 2 and w*h*10 > min((a.x1-a.x0)*(a.y1-a.y0),(b.x1-b.x0)*(b.y1-b.y0))
 
+# Only count consecutive pacing samples. Extra midpoint probes are out
+# of order and a crossing in one of them need not obscure either label.
+priv func collision(g: *Scene,d: *ScriptDrawing,key: &strview,msg: &strview,t: f64,a: Box,b: Box,sample: bool):
+    if not sample:
+        return
+    # Ignore glancing edges. Ink boxes include whitespace around glyphs.
+    w := min(a.x1,b.x1)-max(a.x0,b.x0)
+    h := min(a.y1,b.y1)-max(a.y0,b.y0)
+    if w*h*3 < min((a.x1-a.x0)*(a.y1-a.y0),(b.x1-b.x0)*(b.y1-b.y0)):
+        return
+    prior := d.collisions[key] ifnull {t,t,a,b}
+    start := prior.0 if t-prior.1 < 0.3 else t
+    if t-start >= 0.95 or t-start >= 0.45 and a == prior.2 and b == prior.3 or t <= d.initial+0.4:
+        drawing_warning(g,d,key,msg,start)
+    d.collisions[key] = {start,t,a,b}
+
 priv func check_at(g: *Scene,d: *ScriptDrawing,t: f64,compare_values: bool = false) -> Box:
     e := ptr(g.graph)
     # Reuse measurements between samples of the same pose.
@@ -1552,6 +1641,7 @@ priv func check_at(g: *Scene,d: *ScriptDrawing,t: f64,compare_values: bool = fal
         d.last_item = r.box
         d.subparts = r.subparts
         d.labels = r.texts
+        d.poses = r.poses
         if r.error != "":
             if d.error == "":
                 d.error = heap(""+fixed(t,2)+" s: "+r.error)
@@ -1613,16 +1703,19 @@ priv func check_at(g: *Scene,d: *ScriptDrawing,t: f64,compare_values: bool = fal
         if compare_values and e.drawings.len > 1 and state_at(e,d.figure,t)[ALPHA] > 0.6:
             for other in g.drawing_labels:
                 if other.1 != d.figure and overlaps_py(b,other.0):
-                    drawing_warning(g,d,placement+"crossing"+other.1,where_at+tr("overlaps another drawing at ","se pisa con otro dibujo en ")+other.2+":"+other.3,t)
+                    collision(g,d,placement+"crossing"+other.1,where_at+tr("overlaps another drawing at ","se pisa con otro dibujo en ")+other.2+":"+other.3,t,b,other.0,compare_values)
             append(g.drawing_labels,{b,d.figure,x.filename,x.line_number})
-        for y in d.labels[:i]:
+        for j,y in d.labels[:i]:
+            # A copy leaving or arriving at its own source reads as one label.
+            if x.content == y.content and abs(b.x0-y.box.x0)+abs(b.y0-y.box.y0) <= 5:
+                continue
             if overlaps_py(b,y.box):
-                drawing_warning(g,d,placement+"overlap"+y.line_number,where_at+tr("overlaps '","se pisa con '")+y.content+tr("’ from ","' de ")+y.filename+":"+y.line_number+tr("; separate the texts","; separá los textos"),t)
+                collision(g,d,placement+"overlap"+y.line_number+"."+i+"."+j,where_at+tr("overlaps '","se pisa con '")+y.content+tr("’ from ","' de ")+y.filename+":"+y.line_number+tr("; separate the texts","; separá los textos"),t,b,y.box,compare_values)
         for f,q in e.figures:
             if q.shape is TextShape:
                 s := state_at(e,f,t)
                 if s[ALPHA] > 0.35 and state_at(e,d.figure,t)[ALPHA] > 0.35:
                     another := bounds(e,f,s)
                     if overlaps_py(b,Box{i64(another.x0),i64(another.y0),i64(another.x1),i64(another.y1)}):
-                        drawing_warning(g,d,placement+"text"+q.source_line,where_at+tr("overlaps the text on line ","se pisa con el texto del renglón ")+q.source_line,t)
+                        collision(g,d,placement+"text"+q.source_line,where_at+tr("overlaps the text on line ","se pisa con el texto del renglón ")+q.source_line,t,b,Box{i64(another.x0),i64(another.y0),i64(another.x1),i64(another.y1)},compare_values)
     return c

@@ -1415,7 +1415,7 @@ priv func run_py(m: *VM, r: *Routine, frame_data: *PyFrame) -> PyValue:
             break
         n := stack.len
         if n > 16384:
-            _ = fail_py(m,tr("expression stack too large", "expresi?n demasiado grande"))
+            _ = fail_py(m,tr("expression stack too large", "expresión demasiado grande"))
             break
         switch q.op:
         case Literal:
