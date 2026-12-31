@@ -18,11 +18,11 @@ Now picture the port at the other end. {unload}How many times will the crane hav
 Let's try something different. Before the truck even leaves the factory, {pack}pack all ten crates into a shipping container. At the dock, {lift}pick up the whole container.
     @ drawing p = port
     @pack p.box -> 1 until next linear
-    @lift p.trip -> 0.24 for 2
+    @lift p.trip -> 0.24 until end linear
 
 {cross}Swing it across. {drop}Set it down. That's it. All ten crates are still inside, just the way you packed them at the factory.
-    @cross p.trip -> 0.76 for 1
-    @drop p.trip -> 1 for 1.5
+    @cross p.trip -> 0.76 until drop linear
+    @drop p.trip -> 1 for 2.5
     p.output -> 0.52 for 5
 
 # deck | April 26, 1956

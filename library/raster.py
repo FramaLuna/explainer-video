@@ -36,9 +36,12 @@ def raster(x,y,size,progress=0.75,cyan=0,centers=1,stroke=1,test=1,reverse=0,foc
                 for i in range(3):
                     u,v=points[i]
                     p,q=points[(i+1)%3]
-                    line(u,v,p,q,color=a if k==-1 else b,width=5,alpha=stroke*guide)
+                    t=phase(guide*3,i,i+1) if scan else 1
+                    line(u,v,lerp(u,p,t),lerp(v,q,t),color=a if k==-1 else b,width=5,alpha=stroke if scan else stroke*guide)
                 for u,v in points:
-                    circle(u,v,0.105,color="ink",alpha=stroke)
+                    if scan and guide==0:
+                        u,v=lerp(0,u,stroke),lerp(0,v,stroke)
+                    circle(u,v,0.15 if scan else 0.105,color="ink",alpha=stroke)
         if focus>0:
             for k in [-0.52,0.52]:
                 line(k,-1.52,k,-0.48,color='ink',width=6,alpha=focus)
