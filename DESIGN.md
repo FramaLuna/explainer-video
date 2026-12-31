@@ -34,7 +34,7 @@ In 3D, z points up. `camera` sets the viewpoint and projection. Primitives, mesh
 
 At four samples per second, reuse validation geometry. Compare projected 3D bounds, 2D bounds and path landmarks before script camera transforms. Ignore text, tint, fades, centered pulses and isolated dots. A displacement of five pixels and roughly 1,100 square pixels swept at 1080p exclude small drift while counting moving values. The estimate misses some motion inside fixed bounds and can mispair shapes when a loop changes length. Review strips for the meaning of the movement.
 
-Warn below 30% moving samples in scenes of at least eight seconds, after ten seconds still, or for four equal short steps separated by pauses. These are diagnostics, not a quality score. Scale and coverage suggestions stay separate. Track overlapping labels over consecutive samples so crossing paths remain usable.
+Stop MP4 creation below 45% moving samples in scenes of at least eight seconds, after ten seconds still, or for four equal short steps separated by pauses. Also stop after three consecutive paragraphs with movement in the first half and a still tail lasting at least a third of the paragraph and over two seconds. A local `hold 2` ends running automatic tracks and reserves up to four seconds for reading. Count those samples separately. A check can always generate a sheet. Each row has six equally spaced frames and a timeline of all samples, green for motion, red for stillness and gray for declared pauses. Scale and coverage suggestions stay separate. Track overlapping labels over consecutive samples so crossing paths remain usable.
 
 ## Languages
 

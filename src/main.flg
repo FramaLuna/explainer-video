@@ -17,7 +17,7 @@ video script.script [output.mp4]
   -fps 60         frames per second
   -scene name     render just this scene
   -check          report errors and warnings without rendering
-  -sheet h.png    preview pages, paragraphs and long animations
+  -sheet h.png    six frames per scene with a motion timeline
   -frames scene start end count h.png   labeled frames at times in seconds
   -sheets folder  one sheet per scene showing every action
   -no-voice       use estimated silence for missing recordings
@@ -35,7 +35,7 @@ video archivo.guion [salida.mp4]
   -fps 60         cuadros por segundo
   -escena nombre  solo esa escena
   -revisa         no hace el video: dice los errores y los avisos, en un instante
-  -hoja h.png     todo el video en una imagen: fin de página y de párrafo, y medio de animaciones largas
+  -hoja h.png     seis cuadros por escena y una barra de movimiento
   -cuadros escena desde hasta cuántos h.png   fila de cuadros con sus segundos, sin grabar
   -hojas carpeta  una imagen por escena, con la pantalla después de cada acción
   -sin-voz        silencios del largo estimado donde falte la voz
@@ -124,7 +124,7 @@ func sheet(e: *SceneGraph, filename: &strview): # Screen after each action.
     _ = write_file(filename, png)
     free(pixel_count)
 
-FRAMES = 36 # Limit per sheet for legibility.
+ROWS = 6 # One scene per row.
 
 type Thumbnail:
     e: *SceneGraph
@@ -168,53 +168,56 @@ priv func preview_sheet(views: &listview[Thumbnail],labels: &listview[&strview],
     print(tr("Frames: ","cuadros: "), filename)
     free(pixel_count)
 
-priv func add_views(views: *&list[Thumbnail], e: *SceneGraph, start_value: f64, end_value: f64):
-    long_side := 3.0
-    midpoint := 0.0
-    for a in e.animations:
-        initial := max(a.t0, start_value)
-        final_state := min(a.t1, end_value)
-        if final_state - initial >= long_side and actual_motion(e, a) and state_at(e, a.figure, (initial + final_state) / 2.0)[ALPHA] > 0.01:
-            long_side = final_state - initial
-            midpoint = (initial + final_state) / 2.0
-    if midpoint > 0.0:
-        append(views, Thumbnail{e, midpoint})
-    append(views, Thumbnail{e, end_value})
+priv func review_label(g: *Scene,t: f64) -> &strview:
+    for v in g.voices:
+        for sub in v.subtitles:
+            if t >= v.start_value+sub.start_value and t < v.start_value+sub.end_value:
+                caption := ""
+                for w in words(sub.content):
+                    if caption.len+w.len > 32:
+                        break
+                    caption += " "+w
+                return caption
+    return ""
 
-func overview_sheet(script: *Script, filename: &strview): # Overflow continues on a numbered sheet such as h-2.png.
-    views: &list[Thumbnail] = heap([])
-    for c in script.scenes:
-        for k, v in c.voices:
-            end_value := c.voices[k + 1].start_value - 0.05 if k + 1 < c.voices.len else c.graph.span - 0.55
-            start_value := v.start_value
-            for t in c.page_breaks: # Outgoing page at the midpoint.
-                if t > v.start_value + 1.5 and t < end_value:
-                    add_views(ptr(views), ptr(c.graph), start_value, t - 0.02)
-                    start_value = t
-            add_views(ptr(views), ptr(c.graph), start_value, end_value)
-    p := painter(270, art.theme.paper)
+func overview_sheet(script: *Script, filename: &strview):
+    p := painter(270,art.theme.paper)
     defer free_drawing(p)
     no_point := filename[:filename.len - path_extension(filename).len]
     part_id := 0
-    while part_id * FRAMES < views.len:
-        these := views[part_id * FRAMES:min((part_id + 1) * FRAMES, views.len)]
-        height_px := (these.len + 3) / 4 * 270
-        pixel_count := filled(1920 * height_px * 4, u8(255))
-        for k, v in these:
-            clear(p.photos)
-            draw_at(p, v.e, 0, v.t)
-            for y in 0..270:
-                for x in 0..480:
-                    border := x == 479 or y == 269
-                    c := art.theme.border if border else p.canvas.surface_pixels[y * 480 + x]
-                    offset_at := ((k / 4 * 270 + y) * 1920 + k % 4 * 480 + x) * 4
-                    pixel_count[offset_at] = u8((c >> 16) and 255)
-                    pixel_count[offset_at + 1] = u8((c >> 8) and 255)
-                    pixel_count[offset_at + 2] = u8(c and 255)
-        png := encode_png(Image{1920, i32(height_px), pixel_count})
-        identifier := filename if part_id == 0 else no_point + "-" + (part_id + 1) + ".png"
-        _ = write_file(identifier, png)
-        print(tr("Sheet: ","hoja: "), identifier)
+    while part_id * ROWS < script.scenes.len:
+        these := script.scenes[part_id*ROWS:min((part_id+1)*ROWS,script.scenes.len)]
+        height_px := these.len*314
+        pixel_count := filled(2880*height_px*4,u8(255))
+        for row,g in these:
+            for col in 0..6:
+                clear(p.photos)
+                t := (g.graph.span-0.5)*(f64(col)+0.5)/6
+                draw_at(p,ptr(g.graph),0,t)
+                p.k = p.base
+                for y in 0..314:
+                    if y == 270:
+                        clear_canvas(p.canvas)
+                        label := fixed(t,1)+" s"+review_label(g,t)
+                        if col == 0:
+                            label = g.identifier+"   "+fixed(g.graph.span,1)+" s   "+fixed(g.motion*100,0)+"%"
+                        _ = draw_label(p,ptr(g.graph),label,10,24,64,art.theme.ink,MONO,0,1)
+                    for x in 0..480:
+                        u := col*480+x
+                        c := art.theme.border if x == 479 else p.canvas.surface_pixels[(y%270)*480+x]
+                        if y >= 304:
+                            sample := g.rhythm[u*g.rhythm.len/2880]
+                            c = 0xff47bd9d if sample == 1 else 0xff9296a6 if sample == 2 else 0xffed5364
+                        offset_at := ((row*314+y)*2880+u)*4
+                        pixel_count[offset_at] = u8((c >> 16) and 255)
+                        pixel_count[offset_at+1] = u8((c >> 8) and 255)
+                        pixel_count[offset_at+2] = u8(c and 255)
+                clear_canvas(p.canvas)
+        png := encode_png(Image{2880,i32(height_px),pixel_count})
+        identifier := filename if part_id == 0 else no_point+"-"+(part_id+1)+".png"
+        if write_file(identifier,png) is FsError:
+            abort_with_error(tr("Could not write ","no se pudo escribir ")+identifier)
+        print(tr("Sheet: ","hoja: "),identifier)
         free(pixel_count)
         part_id += 1
 
@@ -443,6 +446,9 @@ func main():
         overview_sheet(script, cli_option("-sheet", ""))
     if check_only:
         return
+    for c in script.scenes:
+        if c.frozen:
+            abort_with_error(tr("Render stopped. Run the process through the red stretches on the review sheet, then check again.","Grabación detenida. Hacé correr el proceso durante los tramos rojos de la hoja y volvé a revisar."))
     t3 := clock()
     w := heap(Job{script = ptr(script), chunks = heap([]), scene_starts = heap([]), moving = heap([]), workers = clamp(integer("-threads", cores()), 1, 16), height_px = integer("-height", 1080), fps = integer("-fps", 60)})
     total := 0

@@ -74,6 +74,39 @@ One two three {again}four five six seven eight nine ten.
     assert durations[0] == durations[1], durations
 
 
+def pacing(folder):
+    script = folder / "timing.script"
+    target = folder / "blocked.mp4"
+    sheet = folder / "review.png"
+    script.write_text("""language: en
+# frozen
+A.
+    @ drawing g = track fullscreen
+    wait 12
+""", encoding="utf8")
+    result = subprocess.run([VIDEO, script, target, "-no-voice", "-sheet", sheet],
+                            capture_output=True, timeout=15)
+    assert result.returncode and b"Render stopped" in result.stdout + result.stderr, result
+    assert sheet.exists() and not target.exists()
+    for hold in ("hold", "pausa"):
+        script.write_text(f"""language: en
+# reading
+A.
+    @ drawing g = track fullscreen
+    g.t -> 7 for 3 linear
+    {hold} 3
+    g.t -> 14 for 3 linear
+""", encoding="utf8")
+        out = subprocess.check_output([VIDEO, script, "-check"], timeout=10)
+        assert b"0 warnings" in out, out
+    script.write_text("language: en\n# bursts\n" + "\n".join(
+        "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen.\n"
+        + ("    @ drawing g = track fullscreen, " if i == 0 else "    @ ")
+        + f"g.t -> {value} for 3 linear\n" for i, value in enumerate([12, 1, 14])), encoding="utf8")
+    out = subprocess.check_output([VIDEO, script, "-check"], timeout=10)
+    assert b"Motion stops early" in out, out
+
+
 def styles(folder):
     # The same glyph ids must use the current scene's font on review sheets.
     import shutil
@@ -134,6 +167,7 @@ with tempfile.TemporaryDirectory() as temp:
     cases(folder, "en", "cases.txt", "case")
     cues(folder)
     continuous(folder)
+    pacing(folder)
     print("Both sets of diagnostics passed")
     if "--cases" not in sys.argv:
         styles(folder)

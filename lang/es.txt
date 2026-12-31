@@ -48,6 +48,7 @@ trail = camino
 
 [verbs]
 wait = espera
+hold = pausa
 remove = saca
 next = sigue
 follow = sigue

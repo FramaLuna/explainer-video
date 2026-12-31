@@ -89,7 +89,9 @@ type Scene: # One scene in the script.
     pieces: &list[Piece] = heap([])
     upcoming: i64 # Piece created by the next creation action.
     graph: SceneGraph
-    page_breaks: &list[f64] = heap([])
+    holds: &list[(f64,f64)] = heap([])
+    rhythm: &list[i64] = heap([]) # 0 still, 1 moving, 2 deliberate pause
+    frozen: bool
     warnings: &list[&strview] = heap([])
     suggestions: &list[&strview] = heap([])
     plates: &list[(f64, i64, i64)] = heap([]) # Time, zone and source line.
@@ -922,7 +924,6 @@ func assemble(g: *Scene) -> ScriptError?:
                     if t.len > 1:
                         return ScriptError{a.source_line, tr("Unexpected '","sobra '") + t[1].content + tr("'; use clear, then the new content","'; usá limpia, y después lo nuevo")}
                     cleanup := time_s(g, 0.4)
-                    append(g.page_breaks, g.t)
                     for q in 0..g.pieces.len:
                         hide_piece(g, q, cleanup)
                     release_group(g,cleanup)
@@ -933,6 +934,13 @@ func assemble(g: *Scene) -> ScriptError?:
                     if j + 1 < p.actions.len or k + 1 < g.paragraphs.len:
                         try arrange(g, k if j + 1 < p.actions.len else k + 1, j + 1 if j + 1 < p.actions.len else 0)
                     span = max(span, cleanup)
+                    continue
+                if canonical("verbs",t[0].content) == "hold" and not is_change(t):
+                    length := (parse_float(t[1].content) ifnull 0.0) if t.len == 2 else 0.0
+                    if length <= 0 or length > 4 or g.during > 0:
+                        return ScriptError{a.source_line,tr("Use hold followed by up to 4 seconds","Usá pausa con un máximo de 4 segundos")}
+                    append(g.holds,{g.t,g.t+length})
+                    span = max(span,length)
                     continue
                 elapsed := try perform(g, t, a.source_line)
                 if pause:
@@ -951,7 +959,7 @@ func assemble(g: *Scene) -> ScriptError?:
         if d.compiled.uses_time:
             append(e.animations,Tween{d.figure,BLEND,0,1,d.initial,d.final_state,true})
     for d in e.drawings:
-        follow_voice(e,d,min(g.t-0.5-PARAGRAPH_GAP,d.final_state))
+        follow_voice(g,e,d,min(g.t-0.5-PARAGRAPH_GAP,d.final_state))
     sort_animations(e)
     for d in e.drawings:
         try check_groups(e,d)
@@ -1053,13 +1061,6 @@ priv func check_clock(g: *Scene,d: *ScriptDrawing):
             msg := tr("Parameter '","El parámetro '") + name + tr("' hides the built-in clock and the script never animates it. Remove it from draw and use time directly.","' oculta el reloj del motor y el guion no lo anima. Quitalo de los parámetros de dibuja y usá tiempo directamente.")
             drawing_warning(g,d,"clock:"+name,msg,d.initial)
 
-# Stroke reveals, fades and color changes leave positions unchanged.
-func actual_motion(e: *SceneGraph, a: Tween) -> bool:
-    if a.start_value == a.end_value or a.t1 <= a.t0 or a.property_id == ALPHA or a.property_id == TINT:
-        return false
-    shape := e.figures[a.figure].shape
-    return not (shape is TextShape and a.property_id == PROGRESS or shape is Rectangle and a.property_id == BLEND)
-
 # Include pieces with their own labels. Font sizes use 1080p pixels.
 func check_letter(g: *Scene, size_hint: f32, source_line: i64, source_pos: &strview = ""):
     if size_hint < 19.95 and not g.small_type:
@@ -1147,6 +1148,7 @@ priv func check_pacing(g: *Scene):
     when_at := 0.0
     no_pieces := 0
     still := 0
+    held := 0
     blank := false
     unchanged := false
     before: &list[Pose] = heap([])
@@ -1235,7 +1237,14 @@ priv func check_pacing(g: *Scene):
         usage_flags := f64(total) / 2304.0
         g.occupancy += usage_flags
         no_pieces = 0 if has_any else no_pieces + 1
-        still = 0 if moving else still + 1
+        deliberate := false
+        for h in g.holds:
+            if t >= h.0 and t < h.1 and not moving:
+                deliberate = true
+        append(g.rhythm,2 if deliberate else 1 if moving else 0)
+        if deliberate:
+            held += 1
+        still = 0 if moving or deliberate else still + 1
         if source_line != previous:
             poor = 0
             sparse = 0
@@ -1253,15 +1262,35 @@ priv func check_pacing(g: *Scene):
         if still > 40 and t < final_state - PARAGRAPH_GAP and not unchanged and has_any:
             append(g.warnings, heap(tr("line ","renglón ") + source_line + tr(": over 10 s still from ",": más de 10 s sin movimiento desde ") + fixed(t - 10.0, 1) + tr(" s; show the process running through this passage"," s; mostrá el proceso en marcha durante este pasaje")))
             unchanged = true
+            g.frozen = true
     g.motion /= f64(sample_count)
     g.occupancy /= f64(sample_count)
-    if final_state >= 8 and g.motion < 0.30:
+    if final_state >= 8 and g.motion*f64(sample_count) < 0.45*f64(sample_count-held):
+        g.frozen = true
         append(g.warnings,heap(tr("Mostly still. Run the process while speaking and show what changes","Casi toda la escena está quieta. Hacé correr el proceso mientras hablás y mostrá qué cambia")))
     for d in e.drawings:
         if clicks(d):
+            g.frozen = true
             append(g.warnings,heap(tr("Repeated short steps with gaps. Remove short durations so each change runs to the next one","Pasos cortos con pausas repetidas. Sacá las duraciones cortas para que cada cambio llegue al siguiente")))
             break
+    # Detect bursts followed by dead time regardless of the parameter names.
+    bursts := 0
+    for k,v in g.voices:
+        a := i64(v.start_value*4)
+        b := min(sample_count,i64(g.voices[k+1].start_value*4)) if k+1 < g.voices.len else sample_count
+        first := 0
+        tail := 0
+        for j in a..b:
+            if g.rhythm[j] == 1 and j < (a+b)/2:
+                first += 1
+            tail = tail+1 if g.rhythm[j] == 0 else 0
+        bursts = bursts+1 if first >= 2 and tail >= max(9,(b-a)/3) else 0
+        if bursts >= 3:
+            g.frozen = true
+            append(g.warnings,heap(tr("Motion stops early in successive paragraphs. Keep the process running through the explanation","El movimiento se corta en varios párrafos seguidos. Hacé correr el proceso durante la explicación")))
+            break
     if plus >= 4:
+        g.frozen = true
         append(g.warnings, heap(tr("line ","renglón ") + initial + tr(": slideshow (",": diapositivas (") + plus + tr(" consecutive images or texts without motion); animate the same piece or zoom into a detail during narration"," imágenes o textos seguidos sin movimiento); animá la misma pieza o acercá un detalle durante la explicación")))
     if worst >= 28 and (plus < 4 or where_at != initial) and (not unchanged or narrow):
         append(g.suggestions, heap(tr("line ","renglón ") + where_at + tr(": sparse screen from ",": pantalla pobre desde ") + fixed(when_at, 1) + tr(" s (less than "," s (menos del ") + (tr("2.5%","2,5%") if narrow else "7%") + tr(" without motion for "," sin movimiento durante ") + fixed(f64(worst) / 4.0, 1) + tr(" s); use zoom or animate the mechanism"," s); usá acerca o animá el mecanismo")))
@@ -1353,7 +1382,7 @@ priv func blend_parameter(a: *Arena, x: PyValue, y: PyValue, u: f64) -> PyValue:
 
 # Resolve after the voice has placed every paragraph. An open segment never
 # pushes a cue or a paragraph back, even when it crosses a long pause.
-priv func follow_voice(e: *SceneGraph,d: *ScriptDrawing,stop: f64):
+priv func follow_voice(g: *Scene,e: *SceneGraph,d: *ScriptDrawing,stop: f64):
     last_change: &map[i64,i64] = heap({})
     defer free(last_change)
     for j in 0..d.changeset.len:
@@ -1370,6 +1399,14 @@ priv func follow_voice(e: *SceneGraph,d: *ScriptDrawing,stop: f64):
             prev.end_value = c.start_value
             e.animations[prev.tween].t1 = c.start_value
             c.prior_value = prev.after
+    # An explicit reading pause ends open tracks before the next cue.
+    for j in 0..d.changeset.len:
+        c := ptr(d.changeset[j])
+        if c.follow:
+            for h in g.holds:
+                if h.0 > c.start_value and h.0 < c.end_value:
+                    c.end_value = h.0
+                    e.animations[c.tween].t1 = h.0
     # Match the physical velocity on both sides of each join. The harmonic
     # mean keeps the curve monotone. Reverse direction through zero speed.
     clear(last_change)
