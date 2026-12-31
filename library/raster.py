@@ -38,6 +38,8 @@ def raster(x,y,size,progress=0.75,cyan=0,centers=1,stroke=1,test=1,reverse=0,foc
                     p,q=points[(i+1)%3]
                     t=phase(guide*3,i,i+1) if scan else 1
                     line(u,v,lerp(u,p,t),lerp(v,q,t),color=a if k==-1 else b,width=5,alpha=stroke if scan else stroke*guide)
+                    if scan and 0<t<1:
+                        circle(lerp(u,p,t),lerp(v,q,t),0.18,color="ink")
                 for u,v in points:
                     if scan and guide==0:
                         u,v=lerp(0,u,stroke),lerp(0,v,stroke)
