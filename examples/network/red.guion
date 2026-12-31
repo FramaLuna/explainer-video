@@ -3,19 +3,19 @@ paleta: #ffc364 #82d8cc #8b9de5 #ff8677
 # aprende
 ¿Puede una neurona aprender a convertir un uno en un tres? Multiplica el uno por su peso. Arrancamos en uno, a dos del objetivo. Esa distancia al cuadrado da un error de cuatro. {pendiente}En esta curva la pendiente es el doble de la diferencia con signo. Acá da menos cuatro. Restamos un cuarto de esa pendiente y el peso sube a dos.
     @ dibujo g = learning intro 0 pantalla, g.intro -> 1 hasta pendiente lineal
-    @pendiente g.step -> 1 hasta fin lineal
+    @pendiente g.step -> 1
 
 Mirá la distancia en amarillo. En cada paso se reduce a la mitad. {cuadrado}Pero la altura baja a la cuarta parte porque elevamos la distancia al cuadrado. {cerca}Nos acercamos con pasos cada vez más chicos.
-    @ g.step -> 2 hasta cuadrado lineal
-    @cuadrado g.step -> 3 hasta cerca lineal
-    @cerca g.step -> 4 hasta fin lineal
+    @ g.step -> 2
+    @cuadrado g.step -> 3
+    @cerca g.step -> 4
 
 # exceso
 ¿Y si damos pasos más grandes? Mismo peso inicial, mismo objetivo. Ahora restamos la pendiente multiplicada por uno coma uno. {pasa}Cruzamos el mínimo y terminamos más arriba que al principio.
-    @ dibujo g = learning large 1 pantalla, g.step -> 0.45 hasta pasa lineal
-    @pasa g.step -> 1 hasta fin lineal
+    @ dibujo g = learning large 1 pantalla, g.step -> 0.45
+    @pasa g.step -> 1
 
 La pendiente cambia de signo. {otra}Volvemos, pero otra vez nos pasamos. {error}Mirá las barras. Al final de cada paso el error es mayor. Con una tasa de aprendizaje demasiado alta, esta neurona nunca llega a aprender.
-    @ g.step -> 1.45 hasta otra lineal
-    @otra g.step -> 2 hasta error lineal
-    @error g.step -> 4 hasta fin lineal
+    @ g.step -> 1.45
+    @otra g.step -> 2
+    @error g.step -> 4

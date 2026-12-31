@@ -3,19 +3,19 @@ palette: #ffc364 #82d8cc #8b9de5 #ff8677
 # learn
 Can a neuron learn to turn one into three? It multiplies one by its weight. We start at one, two short of the target. Squaring that gap gives a loss of four. {slope}For this curve the slope is twice the signed gap. Here that gives minus four. Subtract a quarter of that slope and the weight moves up to two.
     @ drawing g = learning intro 0 fullscreen, g.intro -> 1 until slope linear
-    @slope g.step -> 1 until end linear
+    @slope g.step -> 1
 
 Watch the gold gap. Each update cuts it in half. {square}But the height drops to a quarter because we square the gap. {near}We get closer with smaller and smaller steps.
-    @ g.step -> 2 until square linear
-    @square g.step -> 3 until near linear
-    @near g.step -> 4 until end linear
+    @ g.step -> 2
+    @square g.step -> 3
+    @near g.step -> 4
 
 # overshoot
 What if we take bigger steps? Same starting weight, same target. Now we subtract one point one times the slope. {past}We cross the minimum and land even higher than we started.
-    @ drawing g = learning large 1 fullscreen, g.step -> 0.45 until past linear
-    @past g.step -> 1 until end linear
+    @ drawing g = learning large 1 fullscreen, g.step -> 0.45
+    @past g.step -> 1
 
 The slope changes sign. {again}We turn back, but we overshoot again. {loss}Look at the bars. The error at the end of each step keeps growing. A higher learning rate can keep this neuron from learning at all.
-    @ g.step -> 1.45 until again linear
-    @again g.step -> 2 until loss linear
-    @loss g.step -> 4 until end linear
+    @ g.step -> 1.45
+    @again g.step -> 2
+    @loss g.step -> 4

@@ -2,20 +2,20 @@ language: en
 palette: #ffb454 #45bea5 #99b8ff #ef6b80
 # miss
 Watch the sum on the right. The first number is missing from the cache. {back}We ask for the number four, but a whole line of eight numbers comes back from memory. {add}Now we can add four.
-    @ drawing g = stream fullscreen, g.tick -> 2 until back linear
-    @back g.tick -> 6 until add linear
-    @add g.tick -> 7 until end linear
+    @ drawing g = stream fullscreen, g.tick -> 2
+    @back g.tick -> 6
+    @add g.tick -> 7
 
 The next seven are already here. {edge}At the edge of the line, watch the red bar grow again. {run}We spend six ticks waiting for every eight additions. Those times are made up to show the cost.
-    @ g.tick -> 14 until edge linear
-    @edge g.tick -> 20 until run linear
-    @run g.tick -> 56 until end linear
+    @ g.tick -> 14
+    @edge g.tick -> 20
+    @run g.tick -> 56
 
 # ahead
 Same numbers, same memory speed. We still wait for the first line. {early}This time, as soon as we start the second addition, we ask for the next line in advance.
-    @ drawing g = stream ahead 1 fullscreen, g.tick -> 7 until early linear
-    @early g.tick -> 14 until end linear
+    @ drawing g = stream ahead 1 fullscreen, g.tick -> 7
+    @early g.tick -> 14
 
 Did you see it arrive before we needed it? {race}The blue trips now happen while we add. We finish in thirty eight ticks instead of fifty six. That only works when we guess the right line early enough.
-    @ g.tick -> 17 until race linear
-    @race g.tick -> 38 until end linear
+    @ g.tick -> 17
+    @race g.tick -> 38

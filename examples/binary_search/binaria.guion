@@ -2,17 +2,17 @@ idioma: es
 paleta: #f7be55 #a4d77c #85aafa
 # lineal
 Busquemos el veinticinco. Empezamos por la izquierda y comparamos de a uno. {mas}La barra cuenta las comparaciones. Aunque los números están ordenados, descartamos uno por vez. {listo}Ahí está, en la comparación número once.
-    @ dibujo g = probes pantalla, g.step -> 2 hasta mas lineal
-    @mas g.step -> 10 hasta listo lineal
-    @listo g.step -> 11 hasta fin lineal
+    @ dibujo g = probes pantalla, g.step -> 2
+    @mas g.step -> 10
+    @listo g.step -> 11
 
 # binaria
 Los mismos números. Esta vez saltamos al medio. Diecinueve es muy chico. {corte}Todo lo que está a la izquierda es todavía menor, así que descartamos ocho candidatos de golpe.
-    @ dibujo g = probes binary 1 pantalla, g.step -> 0.53 hasta corte lineal
-    @corte g.step -> 1 hasta fin lineal
+    @ dibujo g = probes binary 1 pantalla, g.step -> 0.53
+    @corte g.step -> 1
 
 ¿Dónde queda el medio ahora? {alto}Veintiocho es muy grande, descartamos la mitad derecha. {bajo}Veintidós es muy chico. {acierto}Solo queda el veinticinco. Cuatro comparaciones en vez de once. Sin el orden podríamos haber descartado la respuesta.
-    @ g.step -> 1.4 hasta alto lineal
-    @alto g.step -> 2 hasta bajo lineal
-    @bajo g.step -> 3 hasta acierto lineal
-    @acierto g.step -> 4 hasta fin lineal
+    @ g.step -> 1.4
+    @alto g.step -> 2
+    @bajo g.step -> 3
+    @acierto g.step -> 4

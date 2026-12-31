@@ -2,17 +2,17 @@ language: en
 palette: #f7be55 #a4d77c #85aafa
 # linear
 Find twenty five. Starting on the left, we compare one number at a time. {more}The bar counts comparisons. Even though the numbers are sorted, we only cross off one at a time. {found}There it is, on comparison eleven.
-    @ drawing g = probes fullscreen, g.step -> 2 until more linear
-    @more g.step -> 10 until found linear
-    @found g.step -> 11 until end linear
+    @ drawing g = probes fullscreen, g.step -> 2
+    @more g.step -> 10
+    @found g.step -> 11
 
 # binary
 Same numbers. This time we jump to the middle. Nineteen is too small. {cut}Everything to its left is even smaller, so eight candidates disappear together.
-    @ drawing g = probes binary 1 fullscreen, g.step -> 0.53 until cut linear
-    @cut g.step -> 1 until end linear
+    @ drawing g = probes binary 1 fullscreen, g.step -> 0.53
+    @cut g.step -> 1
 
 Where is the middle now? {high}Twenty eight is too big, so we drop the right half. {low}Twenty two is too small. {hit}Only twenty five remains. Four comparisons instead of eleven. Without the sorted order we could have thrown the answer away.
-    @ g.step -> 1.4 until high linear
-    @high g.step -> 2 until low linear
-    @low g.step -> 3 until hit linear
-    @hit g.step -> 4 until end linear
+    @ g.step -> 1.4
+    @high g.step -> 2
+    @low g.step -> 3
+    @hit g.step -> 4

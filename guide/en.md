@@ -39,10 +39,10 @@ def draw(t=0):
 language: en
 # delivery
 The first value takes four ticks to arrive. {fast}The next two need just one tick each.
-    @ drawing g = flow, g.t -> 4 until fast linear
-    @fast g.t -> 6 until end linear
+    @ drawing g = flow, g.t -> 4
+    @fast g.t -> 6
 ```
 
-`until next` follows the next spoken marker or the paragraph end. `until end` always means the paragraph end. `linear` avoids stopping at each cue. The voice sets the timing even after a rewrite.
+A drawing parameter runs until its next change, even across paragraphs and pauses. Speed changes blend smoothly. The last stretch ends with the scene’s narration. To stop earlier use `until fast`, `until next` (the next spoken marker in this paragraph), `until end` (paragraph end) or `for 2` (seconds). Add `linear` for constant speed.
 
 Open the [reference](reference-en.md) as needed for syntax, styles, library drawings, 3D, voices and troubleshooting. See [cache](../examples/cache/) for a longer simulation.

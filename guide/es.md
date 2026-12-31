@@ -39,10 +39,10 @@ def dibuja(t=0):
 idioma: es
 # envio
 El primer valor tarda cuatro pulsos en llegar. {rapido}Los dos que siguen tardan apenas un pulso cada uno.
-    @ dibujo g = flujo, g.t -> 4 hasta rapido lineal
-    @rapido g.t -> 6 hasta fin lineal
+    @ dibujo g = flujo, g.t -> 4
+    @rapido g.t -> 6
 ```
 
-`hasta siguiente` llega a la próxima marca de la voz o al final del párrafo. `hasta fin` siempre llega al final del párrafo. `lineal` evita frenar en cada marca. Si reescribís el texto, los tiempos se ajustan a la voz.
+Cada parámetro sigue hasta su próximo cambio, incluso entre párrafos y pausas. La velocidad cambia de a poco. El último tramo termina con la voz de la escena. Para frenar antes usá `hasta rapido`, `hasta siguiente` (próxima marca de este párrafo), `hasta fin` (fin del párrafo) o `durante 2` (segundos). Agregá `lineal` para mantener la velocidad constante.
 
 Abrí la [referencia](reference-es.md) cuando necesites sintaxis, estilos, dibujos de biblioteca, 3D, voces o soluciones a problemas. En [caché](../examples/cache/) hay una simulación más larga.
