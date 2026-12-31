@@ -4,82 +4,82 @@ language: en
 
 Watch this flash. {go}It starts here and races all the way to the other end of the neuron. {track}If you could tag a single charged particle, would you see it make that entire trip?
     @ drawing n = neuron progress 0 labels 0
-    @go n.progress -> 1 for 3 linear
+    @go n.progress -> 1 until next linear
     @track n.labels -> 1 for 1
 
 This long extension is the {axon}axon. We've picked one without the insulating sheath that surrounds some axons. Let's {stop}freeze the signal halfway along and take a closer look.
     @ n.progress -> 0 for 0.3
-    @axon n.progress -> 0.5 for 3 linear
+    @axon n.progress -> 0.5 until next linear
     @stop n -> focus 1 labels 0 for 1
 
 # gate | A gate in the membrane
 
 A thin membrane wraps around the axon. {slice}Here it is in cross section. The fluid outside the cell is at the top. {front}Below the membrane, we're inside the neuron.
     @ drawing p = pore opening 0 progress 0 turn 44 height 24
-    @slice p.turn -> 12 for 3
-    @front p -> turn 0 height 0 for 1.6
+    @slice p.turn -> 12 until next linear
+    @front p -> turn 0 height 0 until next linear
 
 The gold ball is a sodium ion. It carries a positive charge. {approach}It can get right up against the membrane, but it can't get through. {open}Unless that purple protein opens up a channel.
-    @ p.height -> 9 for 2
-    @approach p.progress -> 0.24 for 1.6
-    @open p -> opening 1 height 0 for 2
+    @ p.height -> 9 until next linear
+    @approach p.progress -> 0.24 until next linear
+    @open p -> opening 1 height 0 until next linear
 
 Now it {cross}slips through. Look which way it went. {close}From outside the cell to inside. Its whole trip was just the thickness of the membrane.
-    @cross p.progress -> 0.92 for 2.2 linear
-    @close p.opening -> 0 for 1.3
+    @cross p.progress -> 0.92 until next linear
+    @close p.opening -> 0 until next linear
 
 # voltage | A small change that grows
 
 Let's rewind. {rest}At rest, the inside of the neuron is electrically negative relative to the outside. The dot on the graph tracks that voltage difference.
     @ drawing v = voltage
-    @rest v.threshold -> 1 for 1.5
+    @rest v.threshold -> 1 until end linear
 
 What if we give the neuron a little nudge? {weak}The voltage rises slightly, then {fall}drops back down. But if it {strong}reaches that dashed line, the threshold, something very different happens.
-    @weak v.stimulus -> 1 for 1
-    @fall v.stimulus -> 0 for 0.8
-    @strong v.stage -> 1 for 1.5
+    @weak v.stimulus -> 1 until next linear
+    @fall v.stimulus -> 0 until next linear
+    @strong v.stage -> 1 until next linear
 
 Voltage-sensitive sodium channels {open}start to open. {in}Positive charge rushes in. That pushes the voltage even higher, which {more}opens even more sodium channels.
-    @open v.stage -> 1.24 for 1.1
-    @in v.stage -> 1.74 for 2.5
-    @more v.stage -> 2 for 1.8
+    @open v.stage -> 1.24 until next linear
+    @in v.stage -> 1.74 until next linear
+    @more v.stage -> 2 until next linear
 
 What stops the rise? Sodium channels {shut}become inactive. After a short delay, potassium channels open. {out}Potassium ions carry positive charge too, but they flow out. {drop}The voltage falls, dips a little too far, then {rest}settles back to its resting level.
-    @shut v.stage -> 2.24 for 1.6
-    @out v.stage -> 2.88 for 2.4
-    @drop v.stage -> 3.6 for 1.6
-    @rest v.stage -> 4.5 for 1.3
+    @shut v.stage -> 2.24 until next linear
+    @out v.stage -> 2.88 until next linear
+    @drop v.stage -> 3.6 until next linear
+    @rest v.stage -> 4.5 until next linear
 
 # wave | One impulse, three sections
 
 That was an action potential at a single spot. {one}Now let's look at three neighboring sections of the same axon. Sodium {in}flows into the first one.
     @ drawing a = sections labels 0
     @one a.labels -> 1 for 1
-    @in a.stage -> 0.72 for 1.8
+    @in a.stage -> 0.72 until next linear
 
 Some of the current {spread}spreads along the inside of the axon and raises the voltage next door. {two}If it reaches threshold, a new set of channels opens. {watch}Keep an eye on which gold ball goes through this time.
-    @spread a.stage -> 1.22 for 2.6
-    @two a.stage -> 1.5 for 1.2
-    @watch a.stage -> 2.14 for 2
+    @spread a.stage -> 1.22 until next linear
+    @two a.stage -> 1.5 until next linear
+    @watch a.stage -> 2.14 until next linear
 
 Why doesn't the impulse bounce right back? {before}The first section is still recovering. Many of its sodium channels are still inactive. {next}But the third section is ready to fire.
-    @before a.stage -> 2.32 for 1.8
-    @next a.stage -> 3.42 for 2.6
+    @before a.stage -> 2.32 until next linear
+    @next a.stage -> 3.42 until next linear
 
 Let's block enough channels in the middle section to interrupt the signal. {block}The first section fires. {reach}Current reaches the second, but the voltage doesn't rise enough to trigger another spike. {nothing}The third section stays quiet.
     @ drawing b = sections block 1
-    @block b.stage -> 0.72 for 1
-    @reach b.stage -> 1.47 for 2
-    @nothing b.stage -> 2.7 for 1.5
+    @block b.stage -> 0.72 until next linear
+    @reach b.stage -> 1.47 until next linear
+    @nothing b.stage -> 2.7 until next linear
 
 # answer | A traveling change in voltage
 
 Take the block away. {pass}Now the same voltage change happens in one section after another, all the way along the axon. {stay}Each gold ball went through its own gate.
     @ drawing c = sections
-    @pass c.stage -> 3.48 for 4.7 linear
-    @stay c.stage -> 4.9 for 2
+    @pass c.stage -> 3.48 until next linear
+    @stay c.stage -> 4.9 until next linear
 
 And there's the {wave}flash we started with. What travels the length of the axon is a wave of changing voltage. {end}The sodium ion that came in here stayed close to home.
     @ drawing d = neuron progress 0 labels 0
-    @wave d.progress -> 1 for 4 linear
-    @end d.focus -> 1 for 1
+    @wave d.progress -> 1 until next linear
+    @end d.focus -> 1 until next linear

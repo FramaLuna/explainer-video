@@ -4,7 +4,7 @@
 def covers(x,y):
     return y>=-2.8 and y<=3.3 and x>=-2+4*(y+2.8)/6.1 and x<=5.8-3.8*(y+2.8)/6.1
 
-def raster(x,y,size,progress=0.75,cyan=0,centers=1,stroke=1,test=1,reverse=0,focus=0,detail=1,guide=1):
+def raster(x,y,size,progress=0.75,cyan=0,centers=1,stroke=1,test=1,reverse=0,focus=0,detail=1,guide=1,scan=0):
     with move(x,y), scale(size):
         a="#ff9947"
         b="#47d4ee"
@@ -24,6 +24,12 @@ def raster(x,y,size,progress=0.75,cyan=0,centers=1,stroke=1,test=1,reverse=0,foc
                 rect(u-r,v-r,2*r,2*r,color=c,radius=0.05/n)
                 if centers>0:
                     circle(u,v,0.059/n,color="#10151e" if one or two else "#8196ab",alpha=centers)
+        if scan:
+            for t,start,c in [(progress,-6.5,a),(cyan,-3.5,b)]:
+                if 0<t<1:
+                    x=start+10*t
+                    rect(x-0.22,-4.5,0.22,9,color=c,alpha=0.38)
+                    line(x,-4.5,x,4.5,color="ink",width=3)
         for k in [-1,1]:
             if stroke>0 and (k==-1 or cyan>0):
                 points=[(k*-2,-2.8),(k*5.8,-2.8),(k*2,3.3)]
@@ -39,6 +45,6 @@ def raster(x,y,size,progress=0.75,cyan=0,centers=1,stroke=1,test=1,reverse=0,foc
                 line(-0.52,k-1,0.52,k-1,color='ink',width=6,alpha=focus)
             circle(0,-1,0.11,color="ink",alpha=focus)
 
-def draw(progress=0.75,cyan=0,centers=1,stroke=1,test=1,reverse=0,focus=0,detail=1,guide=1):
+def draw(progress=0.75,cyan=0,centers=1,stroke=1,test=1,reverse=0,focus=0,detail=1,guide=1,scan=0):
     view(-8,8,-4.7,4.7)
-    raster(0,0,1,progress,cyan,centers,stroke,test,reverse,focus,detail,guide)
+    raster(0,0,1,progress,cyan,centers,stroke,test,reverse,focus,detail,guide,scan)

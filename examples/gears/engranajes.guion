@@ -26,11 +26,11 @@ Vamos a acercarnos {zoom}al lugar donde se tocan. Un diente naranja entra en el 
 La chica tiene {cuantos}doce dientes y la grande, veinticuatro. {primero}Sigamos el recorrido de las marcas. Cuando la naranja completa media vuelta, ya pasaron seis dientes por el punto de contacto.
     @ dibujo pasos = tren
     @cuantos pasos.cuenta -> 1
-    @primero pasos -> vuelta 0.5 rastro 1 durante 6
+    @primero pasos -> vuelta 0.5 rastro 1 hasta siguiente lineal
 
 Seis de veinticuatro. Eso es un cuarto de vuelta en la grande. {resto}Dejá pasar los otros seis. Ahora sí, {mitad}una vuelta de entrada y media de salida. La velocidad de giro se redujo a la mitad.
-    @resto pasos.vuelta -> 1 durante 2
-    @mitad pasos.final -> 1 durante 1
+    @resto pasos.vuelta -> 1 hasta siguiente lineal
+    @mitad pasos.final -> 1 hasta siguiente lineal
 
 # fuerza | El brazo de la fuerza
 
@@ -41,6 +41,7 @@ Seis de veinticuatro. Eso es un cuarto de vuelta en la grande. {resto}Dejá pasa
     @deNuevo brazo -> puerta 0 palanca 1 durante 1
 
 Los dientes se empujan con fuerzas iguales y opuestas. {chica}Si el radio de la chica mide dos centímetros, {grande}el de la grande mide cuatro. Con la misma fuerza tangencial y el doble de brazo, obtenés el doble de torque.
+    @ mientras brazo.vuelta -> 0.5 hasta fin lineal
     @chica señala brazo.entrada
     @grande señala brazo.salida
 
@@ -52,13 +53,13 @@ Eso vale para engranajes ideales a velocidad constante. {anda}En una máquina re
 
 Te propongo una prueba. {abre}Separemos las ruedas y {mete}metamos otra en el medio. Antes de ponerlas en marcha, pensá qué va a cambiar. ¿El sentido? ¿La velocidad? ¿Las dos cosas?
     @ dibujo tres = tren cuenta 1
-    @abre tres.separa -> 1 durante 1.5
-    @mete tres.puente -> 1 durante 1.7
+    @abre tres.separa -> 1 hasta siguiente lineal
+    @mete tres.puente -> 1 hasta siguiente lineal
 
 {una}La naranja mueve a la violeta al revés. {dos}Y la violeta vuelve a invertir el giro. Ahora las dos de los extremos giran para el mismo lado.
-    @una tres.vuelta -> 0.25 durante 2.6
-    @dos tres.vuelta -> 0.5 durante 3
+    @una tres.vuelta -> 0.25 hasta siguiente lineal
+    @dos tres.vuelta -> 0.5 hasta siguiente lineal
 
 {fin}Contá los dientes que pasan. Por cada doce que recibe, la violeta entrega doce. {resultado}La celeste sigue dando media vuelta. Cambiamos el sentido de salida y conservamos la reducción.
-    @fin tres -> vuelta 1 rastro 1 durante 5
-    @resultado tres.final -> 1 durante 1
+    @fin tres -> vuelta 1 rastro 1 hasta siguiente lineal
+    @resultado tres.final -> 1 hasta siguiente lineal

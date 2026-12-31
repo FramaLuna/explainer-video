@@ -28,11 +28,11 @@ Let's zoom in on {zoom}the spot where the gears meet. One orange tooth fits into
 The small gear has {teeth}twelve teeth and the big one has twenty-four. {trace}Follow the white dots. By the time the orange gear has made half a turn, six teeth have passed the point of contact.
     @ drawing teeth = gear_train
     @teeth teeth.count -> 1
-    @trace teeth -> turns 0.5 trail 1 for 6
+    @trace teeth -> turns 0.5 trail 1 until next linear
 
 Six out of twenty-four. That's a quarter turn for the big gear. {rest}Let the next six teeth go by. {half}One full turn in, half a turn out. We've cut the rotation speed in half.
-    @rest teeth.turns -> 1 for 2
-    @half teeth.final -> 1 for 1
+    @rest teeth.turns -> 1 until next linear
+    @half teeth.final -> 1 until next linear
 
 # torque | A longer lever
 
@@ -43,6 +43,7 @@ What do we get in return for giving up speed? {door}Think of opening a door. {fa
     @back arm -> door 0 lever 1 for 1
 
 The teeth push on each other with equal and opposite forces. {small}The small gear has a radius of two centimeters. {large}The big one has a radius of four. The same tangential force acting twice as far from the center gives us {double}twice the torque.
+    @ meanwhile arm.turns -> 0.5 until end linear
     @small flash arm.input
     @large flash arm.output
     @double flash arm.output
@@ -55,13 +56,13 @@ That's for ideal gears turning at a steady speed. {run}In a real gearbox, fricti
 
 Here's an experiment. {open}Pull the gears apart and {insert}slip a third gear between them. Before we start them up, make a prediction. Will the output change direction, change speed, or both?
     @ drawing three = gear_train count 1
-    @open three.gap -> 1 for 1.5
-    @insert three.idler -> 1 for 1.7
+    @open three.gap -> 1 until next linear
+    @insert three.idler -> 1 until next linear
 
 {one}The orange gear makes the purple gear turn the other way. {two}The purple one reverses the direction again. Now the two outer gears turn the same way.
-    @one three.turns -> 0.25 for 2.6
-    @two three.turns -> 0.5 for 3
+    @one three.turns -> 0.25 until next linear
+    @two three.turns -> 0.5 until next linear
 
 {count}Count the teeth going by. For every twelve teeth that pass on one side of the purple gear, twelve pass on the other. {result}The blue gear still turns halfway around. We reversed the output and kept the same speed reduction.
-    @count three -> turns 1 trail 1 for 5
-    @result three.final -> 1 for 1
+    @count three -> turns 1 trail 1 until next linear
+    @result three.final -> 1 until next linear

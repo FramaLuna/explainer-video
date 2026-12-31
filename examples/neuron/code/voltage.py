@@ -23,13 +23,18 @@ def draw(stage=0,threshold=0,stimulus=0):
     text(6.78,-3.43,("Tiempo" if language == "es" else "Time"),size=34,color="#a8bacc")
     text(0.51,1.97,"+",size=41,color=gold)
     text(0.51,-1.72,"−",size=41,color=blue)
+    line(1,-1.03,1+6.5*threshold,-1.03,color="#ff978b",width=4,dash=10)
+    if threshold<1:
+        line(1+6.5*threshold,-1.72,1+6.5*threshold,-1.03,color="#ff978b",width=7)
     with opacity(threshold):
-        for j in range(17):
-            line(1+j*0.39,-1.03,1.2+j*0.39,-1.03,color="#ff978b",width=3)
         text(6.92,-0.56,("Umbral" if language == "es" else "Threshold"),size=36,color="#ff978b")
     for i in range(90):
         a=i/20
         b=min(stage,a+0.05)
         if b>a:
             line(1.25+1.36*a,level(a),1.25+1.36*b,level(b),color=gold if a<2 else blue,width=7)
+    # Carry the current reading back to the voltage axis.
+    y=level(stage)+stimulus*0.45
+    line(0.95,y,1.25+1.36*stage,y,color="#97c4d7",width=3,dash=9)
+    line(1.25+1.36*stage,-2.91,1.25+1.36*stage,y,color="#97c4d7",width=3,dash=9)
     circle(1.25+1.36*stage,level(stage)+stimulus*0.45,0.136,color=gold if stage<2 else blue,glow=14)

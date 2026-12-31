@@ -6,7 +6,12 @@ def draw(progress=0,reverse=0):
     b=phase(progress,2,3)
     if reverse>0:
         a,b=b,a
-    raster.raster(-3.7,0,0.79,a,b,0,0,1,reverse,1)
+    raster.raster(-3.7,0,0.79,a,b,0,0,1,reverse,1,scan=1)
+    if 1<progress<2:
+        # Trace the depth comparison from the marked sample to storage.
+        x=lerp(-3.7,4.7,progress-1)
+        y=lerp(-0.79,-2.15,progress-1)
+        rect(x-0.32,y-0.32,0.64,0.64,color="#47d4ee" if reverse else "#ff9947")
     for j in range(2):
         c="#47d4ee" if j==1 else "#ff9947"
         h=3.45-1.5*j

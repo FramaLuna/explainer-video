@@ -2,70 +2,70 @@
 
 Mirá estos dos triángulos. El celeste tapa al naranja. Pero si {lado}giramos la cámara, se ve que entre los dos hay un montón de aire.
     @ dibujo mundo = capas3 avance 1
-    @lado mundo.avance -> 0.09 durante 4
+    @lado mundo.avance -> 0.09 hasta siguiente lineal
 
 Volvamos {vuelve}al frente. Cuando jugás, la placa de video tiene que resolver este problema millones de veces. En la parte donde {cruce}se cruzan, ¿qué color prende en la pantalla?
-    @vuelve mundo.avance -> 1 durante 3
-    @cruce mundo.separacion -> 2.7 durante 2
+    @vuelve mundo.avance -> 1 hasta siguiente lineal
+    @cruce mundo.separacion -> 2.7 hasta siguiente lineal
 
 # centros | Del triángulo a la cuadrícula
 
 Agrandemos un pedacito de la pantalla. Cada cuadrado es un píxel. {puntos}Vamos a marcar su centro con un puntito.
-    @ dibujo rej = raster avance 0 centros 0 borde 0 guia 0
-    @puntos rej.centros -> 1 durante 1.5
+    @ dibujo rej = raster avance 0 centros 0 borde 0 guia 0 barrido 1
+    @puntos rej.centros -> 1 hasta siguiente lineal
 
 La placa calcula dónde se ven las tres puntas del triángulo naranja. {une}Unilas. Ahora fijate en el borde inclinado. Pasa por varios cuadrados, pero apenas roza algunos.
-    @ rej.borde -> 1 durante 2
-    @une rej.guia -> 1 durante 1.2
+    @ rej.borde -> 1 hasta siguiente lineal
+    @une rej.guia -> 1 hasta siguiente lineal
 
 En esta versión, con una sola muestra por píxel, {dentro}pintamos si el centro queda adentro. Si queda afuera, lo dejamos como estaba. {quita}Sacá las líneas y mirá la escalera que apareció.
-    @dentro rej.avance -> 1 durante 4 lineal
-    @quita rej -> borde 0 centros 0 durante 1.4
+    @dentro rej.avance -> 1 hasta siguiente lineal
+    @quita rej -> borde 0 centros 0 hasta siguiente lineal
 
 Eso de pasar de triángulos a píxeles se llama rasterización. Acá lo {barre}ves en cámara lenta. La placa puede probar muchos puntos a la vez.
-    @ rej.avance -> 0 durante 2
-    @barre rej.avance -> 1 durante 3
+    @ rej.avance -> 0 hasta siguiente lineal
+    @barre rej.avance -> 1 hasta siguiente lineal
 
 # orden | El problema de pintar encima
 
 Ahora mirá el píxel que marqué. Es naranja. {otro}Llega el celeste, cubre ese mismo centro y lo pinta de celeste. Perfecto.
-    @ dibujo mezcla = raster avance 1 borde 0 centros 0 foco 1 prueba 0
-    @otro mezcla.celeste -> 1 durante 3
+    @ dibujo mezcla = raster avance 1 borde 0 centros 0 foco 1 prueba 0 barrido 1
+    @otro mezcla.celeste -> 1 hasta siguiente lineal
 
 Pero probá al revés. {solo}Primero el celeste. Y {ultimo}después el naranja. ¡Quedó adelante el que estaba atrás! Y eso que la cámara ni se movió.
-    @solo mezcla -> avance 0 inverso 1 durante 1.8
-    @ultimo mezcla.avance -> 1 durante 3
+    @solo mezcla -> avance 0 inverso 1 hasta siguiente lineal
+    @ultimo mezcla.avance -> 1 hasta siguiente lineal
 
 # profundidad | Dos datos por píxel
 
 La solución es guardar algo más junto al color. {numero}Un número que indique la profundidad. En nuestra escala, cuanto más chico, más cerca de la cámara.
     @ dibujo z = prueba avance 0
-    @numero z.avance -> 0.45 durante 4
+    @numero z.avance -> 0.45 hasta siguiente lineal
 
 El naranja llega a nuestro píxel con un {siete}siete. Como está vacío, guardamos el naranja y el siete. {dos}Ahora viene el celeste con un dos.
-    @siete z.avance -> 1 durante 2
-    @dos z.avance -> 2.33 durante 2
+    @siete z.avance -> 1 hasta siguiente lineal
+    @dos z.avance -> 2.33 hasta siguiente lineal
 
 ¿Dos es menor que siete? Sí. Entonces {cambio}cambiamos las dos cosas. Queda el color celeste y la profundidad pasa a valer dos.
-    @cambio z.avance -> 3 durante 3
+    @cambio z.avance -> 3 hasta siguiente lineal
 
 # vuelta | ¿Y si llega último el naranja?
 
 Hagamos la prueba otra vez. {primero}Entra primero el celeste y anota su dos. {detras}Ahí viene el naranja. ¿Lo va a tapar?
     @ dibujo otro = prueba avance 0 inverso 1
-    @primero otro.avance -> 1 durante 2
-    @detras otro.avance -> 2.6 durante 2
+    @primero otro.avance -> 1 hasta siguiente lineal
+    @detras otro.avance -> 2.6 hasta siguiente lineal
 
 Siete es mayor que dos. {rechazo}Se descarta el naranja en ese píxel. Pero fijate a la izquierda, donde el celeste nunca llegó. Ahí sí se ve el naranja.
-    @rechazo otro.avance -> 3 durante 2
+    @rechazo otro.avance -> 3 hasta siguiente lineal
 
 # final | La imagen completa
 
 Con superficies opacas a distinta profundidad, ya podemos {invierte}cambiar el orden y obtener la misma imagen. Con un vidrio, en cambio, haría falta mezclar colores para ver a través.
-    @ dibujo fin = raster avance 1 celeste 1 centros 0 borde 0 foco 1
+    @ dibujo fin = raster avance 1 celeste 1 centros 0 borde 0 foco 1 barrido 1
     @invierte fin -> inverso 1 avance 0 durante 1
-        fin.avance -> 1 durante 2
+        fin.avance -> 1 hasta siguiente lineal
 
 Y si {mas}achicamos los píxeles, los escalones se disimulan. {lineas}Volvé a mirar los triángulos. Esa parte que falta del naranja se decidió punto por punto.
-    @mas fin -> foco 0 detalle 3 durante 3 lineal
-    @lineas fin.borde -> 1 durante 2
+    @mas fin -> foco 0 detalle 3 hasta siguiente lineal
+    @lineas fin.borde -> 1 hasta siguiente lineal

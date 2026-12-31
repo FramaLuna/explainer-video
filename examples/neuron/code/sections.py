@@ -13,6 +13,8 @@ def draw(stage=0,block=0,labels=1):
         active=phase(t,0.32,0.87)-phase(t,1.3,2.15)
         with group("region"+str(i)):
             rect(x-2.5,-3.12,5,3.12,color=mix("#142739","#755028",active))
+            # Length shows the local voltage rise and recovery.
+            rect(x-2.1,-2.45,4.2*active,0.15,color=gold)
             membrane.membrane(x,0,1,1,inflow,phase(t,0.28,0.93),0,gold)
             for k in range(5):
                 a=x-1.85+k*0.93

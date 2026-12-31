@@ -17,7 +17,7 @@ Now picture the port at the other end. {unload}How many times will the crane hav
 
 Let's try something different. Before the truck even leaves the factory, {pack}pack all ten crates into a shipping container. At the dock, {lift}pick up the whole container.
     @ drawing p = port
-    @pack p.box -> 1 for 1
+    @pack p.box -> 1 until next linear
     @lift p.trip -> 0.24 for 2
 
 {cross}Swing it across. {drop}Set it down. That's it. All ten crates are still inside, just the way you packed them at the factory.
@@ -29,22 +29,22 @@ Let's try something different. Before the truck even leaves the factory, {pack}p
 
 On April twenty-sixth, nineteen fifty-six, {oil}a converted oil tanker sailed out of Newark, New Jersey. The ship was called the Ideal X.
     @ drawing b = manifest
-    @oil b.oil -> 1 for 2
+    @oil b.oil -> 1 until next linear
 
 {count}Up on deck sat fifty-eight metal containers. {length}Each one was thirty-five feet long, a little over ten meters.
-    @count b.count -> 58 for 2.3 linear
-    @length b.oil -> 0 for 2
+    @count b.count -> 58 until next linear
+    @length b.oil -> 0 until next linear
 
 # gulf | From Newark to Houston
 
 To reach Houston, Texas, {south}the ship headed south along the Atlantic coast, {florida}rounded the tip of Florida and sailed into the Gulf of Mexico.
     @ drawing r = coast
-    @south r.progress -> 0.42 for 1.1 linear
-    @florida r.progress -> 0.78 for 3 linear
+    @south r.progress -> 0.42 until next linear
+    @florida r.progress -> 0.78 until next linear
 
 {arrival}Five days later it arrived in Houston. {trucks}Trucks were waiting at the dock, ready to take those same containers straight out onto the road.
-    @arrival r.progress -> 1 for 1.8
-    @trucks r.days -> 1 for 1
+    @arrival r.progress -> 1 until next linear
+    @trucks r.days -> 1 until next linear
 
 # corners | Four points of contact
 
@@ -64,14 +64,14 @@ Over time, the industry settled on {standards}standard dimensions and a common w
 
 Think what that means for a factory hundreds of miles inland. {rail}It can send a container by train, {ship}transfer it to a ship, then put it on a truck for the last leg.
     @ drawing t = train progress 0
-    @rail t.progress -> 1 for 1.5
+    @rail t.progress -> 1 until next linear
     @ship drawing b = ship progress 0
     b.progress -> 1 for 1.2
     drawing c = delivery progress 0
     c.progress -> 1 for 1.4
 
 You pack the crates at the start {unpack}and unpack them at the end. Every time you switch vehicles along the way, all you move is the box around them.
-    @unpack c.load -> 0 for 3
+    @unpack c.load -> 0 until next linear
 
 # payoff | Time at the dock
 

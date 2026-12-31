@@ -15,7 +15,7 @@ Ahora imaginá el puerto de destino. {d}¿Cuántas veces vas a tener que repetir
 
 Probemos algo distinto. Antes de salir de la fábrica, {a}meté las diez cajas en un contenedor. Al llegar al muelle, {b}levantá el contenedor entero.
     @ dibujo p = puerto
-    @a p.caja -> 1 durante 1
+    @a p.caja -> 1 hasta siguiente lineal
     @b p.viaje -> 0.24 durante 2
 
 {c}Cruzá una vez. {d}Apoyalo. Listo. Las cajas siguen adentro, en el mismo orden en que las acomodaste.
@@ -27,22 +27,22 @@ Probemos algo distinto. Antes de salir de la fábrica, {a}meté las diez cajas e
 
 El veintiséis de abril de mil novecientos cincuenta y seis, {a}un petrolero adaptado salió del puerto de <Newark|Núark>, en Estados Unidos. Se llamaba <Ideal X|Aidíal equis>.
     @ dibujo b = manifiesto
-    @a b.petroleo -> 1 durante 2
+    @a b.petroleo -> 1 hasta siguiente lineal
 
 {b}Sobre la cubierta llevaba cincuenta y ocho contenedores metálicos. {c}Cada uno medía treinta y cinco pies de largo, algo más de diez metros.
-    @b b.cuenta -> 58 durante 3.6 lineal
-    @c b.petroleo -> 0 durante 2
+    @b b.cuenta -> 58 hasta siguiente lineal
+    @c b.petroleo -> 0 hasta siguiente lineal
 
 # golfo | De Newark a Houston
 
 Para llegar a <Houston|Jiuston>, en Texas, {a}el barco tuvo que bajar por el Atlántico, {b}rodear la Florida y entrar al golfo de México.
     @ dibujo r = costa
-    @a r.avance -> 0.42 durante 1.1 lineal
-    @b r.avance -> 0.78 durante 3 lineal
+    @a r.avance -> 0.42 hasta siguiente lineal
+    @b r.avance -> 0.78 hasta siguiente lineal
 
 {c}Llegó cinco días después. {d}Ahí lo esperaban camiones, listos para llevarse los contenedores por carretera.
-    @c r.avance -> 1 durante 1.8
-    @d r.dias -> 1 durante 1
+    @c r.avance -> 1 hasta siguiente lineal
+    @d r.dias -> 1 hasta siguiente lineal
 
 # esquinas | Cuatro puntos de encuentro
 
@@ -62,14 +62,14 @@ Con el tiempo se acordaron {d}medidas comunes y una forma de sujetar los contene
 
 Pensá en lo que eso cambia para una fábrica lejos del mar. {a}Puede despachar un contenedor por tren, {b}pasarlo a un barco y completar el recorrido en camión.
     @ dibujo t = tren avance 0
-    @a t.avance -> 1 durante 2.5
+    @a t.avance -> 1 hasta siguiente lineal
     @b dibujo b = barco avance 0
     b.avance -> 1 durante 1.2
     dibujo c = entrega avance 0
     c.avance -> 1 durante 1.4
 
 Las cajas se cargan al principio {d}y se sacan al final. En cada cambio de transporte, alcanza con mover lo que las envuelve.
-    @d c.carga -> 0 durante 3
+    @d c.carga -> 0 hasta siguiente lineal
 
 # cierre | El tiempo en tierra
 

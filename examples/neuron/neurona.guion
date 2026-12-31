@@ -2,82 +2,82 @@
 
 Mirá este destello. {va}Sale de acá y llega hasta la otra punta de la neurona. {otra}Si pudieras seguir a una sola partícula con carga, ¿la verías hacer todo ese viaje?
     @ dibujo n = neurona avance 0 rotulos 0
-    @va n.avance -> 1 durante 3 lineal
+    @va n.avance -> 1 hasta siguiente lineal
     @otra n.rotulos -> 1 durante 1
 
 Esta prolongación se llama {eje}axón. Vamos a elegir uno sin la cubierta aislante que tienen algunos, y a {freno}frenar la señal justo en el medio.
     @ n.avance -> 0 durante 0.3
-    @eje n.avance -> 0.5 durante 3 lineal
+    @eje n.avance -> 0.5 hasta siguiente lineal
     @freno n -> foco 1 rotulos 0 durante 1
 
 # puerta | Una puerta en la membrana
 
 Lo que rodea al axón es una membrana. {mira}Acá la ves en corte. Arriba queda el líquido de afuera. {frente}Abajo, el interior de la neurona.
     @ dibujo p = poro apertura 0 avance 0 giro 44 altura 24
-    @mira p.giro -> 12 durante 3
-    @frente p -> giro 0 altura 0 durante 1.6
+    @mira p.giro -> 12 hasta siguiente lineal
+    @frente p -> giro 0 altura 0 hasta siguiente lineal
 
 La bolita dorada es un ion de sodio. Tiene carga positiva. {baja}Se acerca, pero la membrana le impide pasar. {abre}Salvo que se abra esa proteína violeta, que funciona como un canal.
-    @ p.altura -> 9 durante 2
-    @baja p.avance -> 0.24 durante 1.6
-    @abre p -> apertura 1 altura 0 durante 2
+    @ p.altura -> 9 hasta siguiente lineal
+    @baja p.avance -> 0.24 hasta siguiente lineal
+    @abre p -> apertura 1 altura 0 hasta siguiente lineal
 
 Ahora {cruza}cruza. Fijate en la dirección. {fin}Entró desde afuera hacia adentro. Apenas atravesó el espesor de la membrana.
-    @cruza p.avance -> 0.92 durante 2.2 lineal
-    @fin p.apertura -> 0 durante 1.3
+    @cruza p.avance -> 0.92 hasta siguiente lineal
+    @fin p.apertura -> 0 hasta siguiente lineal
 
 # registro | La chispa que se amplifica
 
 Volvamos un instante atrás. {base}En reposo, el interior es eléctricamente negativo con respecto al exterior. El punto marca esa diferencia de voltaje.
     @ dibujo v = voltaje
-    @base v.umbral -> 1 durante 1.5
+    @base v.umbral -> 1 hasta fin lineal
 
 ¿Qué pasa si llega un estímulo débil? {debil}El voltaje sube un poquito y {cae}vuelve a bajar. Pero si {fuerte}alcanza esa línea, el umbral, cambia todo.
-    @debil v.estimulo -> 1 durante 1
-    @cae v.estimulo -> 0 durante 0.8
-    @fuerte v.fase -> 1 durante 1.5
+    @debil v.estimulo -> 1 hasta siguiente lineal
+    @cae v.estimulo -> 0 hasta siguiente lineal
+    @fuerte v.fase -> 1 hasta siguiente lineal
 
 Se {abre}abren canales de sodio sensibles al voltaje. {entra}Entra carga positiva. El voltaje sube todavía más, y eso {mas}hace que se abran más canales de sodio.
-    @abre v.fase -> 1.24 durante 1.1
-    @entra v.fase -> 1.74 durante 2.5
-    @mas v.fase -> 2 durante 1.8
+    @abre v.fase -> 1.24 hasta siguiente lineal
+    @entra v.fase -> 1.74 hasta siguiente lineal
+    @mas v.fase -> 2 hasta siguiente lineal
 
 ¿Por qué para? Los canales de sodio {cierra}se inactivan. Con un pequeño retraso se abren los de potasio. {sale}El potasio también tiene carga positiva, pero sale. {baja}El voltaje baja, se pasa un poco y {vuelve}vuelve al reposo.
-    @cierra v.fase -> 2.24 durante 1.6
-    @sale v.fase -> 2.88 durante 2.4
-    @baja v.fase -> 3.6 durante 1.6
-    @vuelve v.fase -> 4.5 durante 1.3
+    @cierra v.fase -> 2.24 hasta siguiente lineal
+    @sale v.fase -> 2.88 hasta siguiente lineal
+    @baja v.fase -> 3.6 hasta siguiente lineal
+    @vuelve v.fase -> 4.5 hasta siguiente lineal
 
 # onda | Un impulso, tres tramos
 
 Eso fue un potencial de acción en un solo lugar. {uno}Veamos ahora tres tramos vecinos del mismo axón. El sodio {entra}entra por el primero.
     @ dibujo a = local rotulos 0
     @uno a.rotulos -> 1 durante 1
-    @entra a.fase -> 0.72 durante 1.8
+    @entra a.fase -> 0.72 hasta siguiente lineal
 
 Parte de la corriente {corre}se extiende por dentro y eleva el voltaje del tramo de al lado. {dos}Si llega al umbral, ahí se abren otros canales. {mira}Mirá qué bolita entra esta vez.
-    @corre a.fase -> 1.22 durante 2.6
-    @dos a.fase -> 1.5 durante 1.2
-    @mira a.fase -> 2.14 durante 2
+    @corre a.fase -> 1.22 hasta siguiente lineal
+    @dos a.fase -> 1.5 hasta siguiente lineal
+    @mira a.fase -> 2.14 hasta siguiente lineal
 
 ¿Y por qué no rebota hacia atrás? {antes}El primer tramo todavía se está recuperando. Muchos de sus canales de sodio siguen inactivos. {nuevo}El tercero, en cambio, está listo para responder.
-    @antes a.fase -> 2.32 durante 1.8
-    @nuevo a.fase -> 3.42 durante 2.6
+    @antes a.fase -> 2.32 hasta siguiente lineal
+    @nuevo a.fase -> 3.42 hasta siguiente lineal
 
 Probemos bloquear suficientes canales en el medio. {bloqueo}Arranca el primer tramo. {llega}Llega corriente al segundo, pero no alcanza para regenerar la señal. {nada}El tercero se queda esperando.
     @ dibujo b = local bloqueo 1
-    @bloqueo b.fase -> 0.72 durante 1
-    @llega b.fase -> 1.47 durante 2
-    @nada b.fase -> 2.7 durante 1.5
+    @bloqueo b.fase -> 0.72 hasta siguiente lineal
+    @llega b.fase -> 1.47 hasta siguiente lineal
+    @nada b.fase -> 2.7 hasta siguiente lineal
 
 # final | Lo que viaja es el cambio
 
 Saquemos el bloqueo. {pasa}Ahora cada tramo repite el mismo cambio de voltaje, uno después del otro. {queda}Cada bolita dorada cruzó por su propia puerta.
     @ dibujo c = local
-    @pasa c.fase -> 3.48 durante 4.7 lineal
-    @queda c.fase -> 4.9 durante 2
+    @pasa c.fase -> 3.48 hasta siguiente lineal
+    @queda c.fase -> 4.9 hasta siguiente lineal
 
 Y ahí tenés {onda}el destello del principio. Lo que recorre el axón entero es esa onda de voltaje. {fin}El sodio que entró acá, se quedó cerca de casa.
     @ dibujo d = neurona avance 0 rotulos 0
-    @onda d.avance -> 1 durante 4 lineal
-    @fin d.foco -> 1 durante 1
+    @onda d.avance -> 1 hasta siguiente lineal
+    @fin d.foco -> 1 hasta siguiente lineal
