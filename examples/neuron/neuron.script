@@ -16,7 +16,7 @@ This long extension is the {axon}axon. We've picked one without the insulating s
 
 A thin membrane wraps around the axon. {slice}Here it is in cross section. The fluid outside the cell is at the top. {front}Below the membrane, we're inside the neuron.
     @ drawing p = pore opening 0 progress 0 turn 44 height 24
-    @slice p.turn -> 12 until next linear
+    @ p.turn -> 12 until front linear
     @front p -> turn 0 height 0 until next linear
 
 The gold ball is a sodium ion. It carries a positive charge. {approach}It can get right up against the membrane, but it can't get through. {open}Unless that purple protein opens up a channel.
@@ -54,23 +54,23 @@ What stops the rise? Sodium channels {shut}become inactive. After a short delay,
 
 That was an action potential at a single spot. {one}Now let's look at three neighboring sections of the same axon. Sodium {in}flows into the first one.
     @ drawing a = sections labels 0
-    @one a.labels -> 1 for 1
-    @in a.stage -> 0.72 until next linear
+    @one a.labels -> 1 for 1, a.stage -> 0.22
+    @in a.stage -> 0.72
 
 Some of the current {spread}spreads along the inside of the axon and raises the voltage next door. {two}If it reaches threshold, a new set of channels opens. {watch}Keep an eye on which gold ball goes through this time.
-    @spread a.stage -> 1.22 until next linear
-    @two a.stage -> 1.5 until next linear
-    @watch a.stage -> 2.14 until next linear
+    @spread a.stage -> 1.22
+    @two a.stage -> 1.5
+    @watch a.stage -> 2.14
 
 Why doesn't the impulse bounce right back? {before}The first section is still recovering. Many of its sodium channels are still inactive. {next}But the third section is ready to fire.
-    @before a.stage -> 2.32 until next linear
-    @next a.stage -> 3.42 until next linear
+    @before a.stage -> 2.32
+    @next a.stage -> 3.42
 
 Let's block enough channels in the middle section to interrupt the signal. {block}The first section fires. {reach}Current reaches the second, but the voltage doesn't rise enough to trigger another spike. {nothing}The third section stays quiet.
-    @ drawing b = sections block 1
-    @block b.stage -> 0.72 until next linear
-    @reach b.stage -> 1.47 until next linear
-    @nothing b.stage -> 2.7 until next linear
+    @ drawing b = sections block 1, b.stage -> 0.22
+    @block b.stage -> 0.72
+    @reach b.stage -> 1.47
+    @nothing b.stage -> 2.7
 
 # answer | A traveling change in voltage
 

@@ -17,3 +17,5 @@ def draw(progress=0,days=0):
     text(-96,31.5,"Houston",size=55)
     text(-66.5,24,("5 días" if language == "es" else "5 days"),size=76,color="#ffb045",alpha=days)
     text(-66.5,21.8,("Ruta ilustrativa" if language == "es" else "Approximate route"),size=34,color="#97aaba")
+    for i in range(5):
+        rect(-73+2.7*i,25.7,2.4*phase(days*5,i,i+1),1.1,color="accent")

@@ -28,7 +28,7 @@ def draw(step=0,trip=0,box=0,output=0):
     u=1+13.3*t+departure
     v=4.6+3.1*phase(trip,0,0.24)-4.1*phase(trip,0.76,1)
     if box>0:
-        with opacity(box):
+        with clip(u,v,5*box,3):
             truck.container(u,v,5)
     if box<1:
         for i in range(10):

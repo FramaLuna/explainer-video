@@ -25,7 +25,7 @@ Vamos a acercarnos {zoom}al lugar donde se tocan. Un diente naranja entra en el 
 
 La chica tiene {cuantos}doce dientes y la grande, veinticuatro. {primero}Sigamos el recorrido de las marcas. Cuando la naranja completa media vuelta, ya pasaron seis dientes por el punto de contacto.
     @ dibujo pasos = tren
-    @cuantos pasos.cuenta -> 1 durante 1.1
+    @cuantos pasos.cuenta -> 1 hasta primero lineal
     @primero pasos -> vuelta 0.5 rastro 1 hasta siguiente lineal
 
 Seis de veinticuatro. Eso es un cuarto de vuelta en la grande. {resto}Dejá pasar los otros seis. Ahora sí, {mitad}una vuelta de entrada y media de salida. La velocidad de giro se redujo a la mitad.

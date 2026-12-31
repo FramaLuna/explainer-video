@@ -65,9 +65,9 @@ Seven is greater than two. {reject}Orange loses the test at this pixel. But look
 
 With opaque surfaces at different depths, we can {reverse}swap the drawing order and get the same picture. For something transparent like glass, we'd also need to blend colors to see through it.
     @ drawing result = raster progress 1 cyan 1 centers 0 stroke 0 focus 1 scan 1
-    @reverse result -> reverse 1 progress 0 for 1
+    @reverse result -> guide 0 reverse 1 progress 0 for 1
         result.progress -> 1 until next linear
 
 And if we {more}make the pixels smaller, those steps get harder to spot. {lines}Look at the triangles again. That missing piece of the orange one was decided a single dot at a time.
     @more result -> focus 0 detail 3 until next linear
-    @lines result.stroke -> 1 until next linear
+    @lines result -> stroke 1 guide 1 until next linear

@@ -6,7 +6,7 @@ Mirá este destello. {va}Sale de acá y llega hasta la otra punta de la neurona.
     @otra n.rotulos -> 1 durante 1
 
 Esta prolongación se llama {eje}axón. Vamos a elegir uno sin la cubierta aislante que tienen algunos, y a {freno}frenar la señal justo en el medio.
-    @ n.avance -> 0 durante 0.3
+    @ n.avance -> 0 hasta eje lineal
     @eje n.avance -> 0.5 hasta siguiente lineal
     @freno n -> foco 1 rotulos 0 durante 1
 
@@ -53,22 +53,22 @@ Se {abre}abren canales de sodio sensibles al voltaje. {entra}Entra carga positiv
 Eso fue un potencial de acción en un solo lugar. {uno}Veamos ahora tres tramos vecinos del mismo axón. El sodio {entra}entra por el primero.
     @ dibujo a = local rotulos 0
     @uno a.rotulos -> 1 durante 1
-    @entra a.fase -> 0.72 hasta siguiente lineal
+    @entra a.fase -> 0.72
 
 Parte de la corriente {corre}se extiende por dentro y eleva el voltaje del tramo de al lado. {dos}Si llega al umbral, ahí se abren otros canales. {mira}Mirá qué bolita entra esta vez.
-    @corre a.fase -> 1.22 hasta siguiente lineal
-    @dos a.fase -> 1.5 hasta siguiente lineal
-    @mira a.fase -> 2.14 hasta siguiente lineal
+    @corre a.fase -> 1.22
+    @dos a.fase -> 1.5
+    @mira a.fase -> 2.14
 
 ¿Y por qué no rebota hacia atrás? {antes}El primer tramo todavía se está recuperando. Muchos de sus canales de sodio siguen inactivos. {nuevo}El tercero, en cambio, está listo para responder.
-    @antes a.fase -> 2.32 hasta siguiente lineal
-    @nuevo a.fase -> 3.42 hasta siguiente lineal
+    @antes a.fase -> 2.32
+    @nuevo a.fase -> 3.42
 
 Probemos bloquear suficientes canales en el medio. {bloqueo}Arranca el primer tramo. {llega}Llega corriente al segundo, pero no alcanza para regenerar la señal. {nada}El tercero se queda esperando.
     @ dibujo b = local bloqueo 1
-    @bloqueo b.fase -> 0.72 hasta siguiente lineal
-    @llega b.fase -> 1.47 hasta siguiente lineal
-    @nada b.fase -> 2.7 hasta siguiente lineal
+    @bloqueo b.fase -> 0.72
+    @llega b.fase -> 1.47
+    @nada b.fase -> 2.7
 
 # final | Lo que viaja es el cambio
 

@@ -10,11 +10,11 @@ def draw(stage=0,block=0,labels=1):
             t=0
         outflow=phase(t,1.15,1.42)
         inflow=phase(t,0,0.28)-phase(t,1,1.15)
-        active=phase(t,0.32,0.87)-phase(t,1.3,2.15)
+        active=phase(t,0.12,0.95)-phase(t,1.25,2.38)
         with group("region"+str(i)):
             rect(x-2.5,-3.12,5,3.12,color=mix("#142739","#755028",active))
             # Length shows the local voltage rise and recovery.
-            rect(x-2.1,-2.45,4.2*active,0.15,color=gold)
+            rect(x-2.1,-2.45,4.2*active,0.48,color=gold)
             membrane.membrane(x,0,1,1,inflow,phase(t,0.28,0.93),0,gold)
             for k in range(5):
                 a=x-1.85+k*0.93
@@ -41,4 +41,8 @@ def draw(stage=0,block=0,labels=1):
         t=stage-i*1.2
         x=5*(i-1)
         if (not block or i==0) and t>0.74 and t<1.58:
+            # Show the spread of charge along the inside of the membrane.
+            u = phase(t,0.74,1.58)
+            for j in range(3):
+                rect(x+0.18+4.1*u-j*0.46,-1.32,0.32,0.20,color=gold,radius=0.06)
             arrow(x+0.48,-2.91,x+0.92+3.38*phase(t,0.74,1.24),-2.91,color=gold,width=6,alpha=1-phase(t,1.35,1.58))

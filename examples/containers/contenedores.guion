@@ -16,10 +16,10 @@ Ahora imaginá el puerto de destino. {d}¿Cuántas veces vas a tener que repetir
 Probemos algo distinto. Antes de salir de la fábrica, {a}meté las diez cajas en un contenedor. Al llegar al muelle, {b}levantá el contenedor entero.
     @ dibujo p = puerto
     @a p.caja -> 1 hasta siguiente lineal
-    @b p.viaje -> 0.24 durante 2
+    @b p.viaje -> 0.24
 
 {c}Cruzá una vez. {d}Apoyalo. Listo. Las cajas siguen adentro, en el mismo orden en que las acomodaste.
-    @c p.viaje -> 0.76 durante 1
+    @c p.viaje -> 0.76
     @d p.viaje -> 1 durante 1.5
     p.salida -> 0.52 durante 5
 
@@ -75,5 +75,5 @@ Las cajas se cargan al principio {d}y se sacan al final. En cada cambio de trans
 
 ¿Y el barco? {a}Sigue navegando a la misma velocidad. Lo que le ahorramos {b}fueron viajes de grúa, mientras estaba amarrado.
     @ dibujo p = puerto caja 1
-    @a p.viaje -> 1 durante 3.3
-    @b p.salida -> 0.52 durante 4
+    @a p.viaje -> 1
+    @b p.salida -> 0.52

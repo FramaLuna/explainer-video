@@ -63,9 +63,9 @@ Siete es mayor que dos. {rechazo}Se descarta el naranja en ese píxel. Pero fija
 
 Con superficies opacas a distinta profundidad, ya podemos {invierte}cambiar el orden y obtener la misma imagen. Con un vidrio, en cambio, haría falta mezclar colores para ver a través.
     @ dibujo fin = raster avance 1 celeste 1 centros 0 borde 0 foco 1 barrido 1
-    @invierte fin -> inverso 1 avance 0 durante 1
+    @invierte fin -> guia 0 inverso 1 avance 0 durante 1
         fin.avance -> 1 hasta siguiente lineal
 
 Y si {mas}achicamos los píxeles, los escalones se disimulan. {lineas}Volvé a mirar los triángulos. Esa parte que falta del naranja se decidió punto por punto.
     @mas fin -> foco 0 detalle 3 hasta siguiente lineal
-    @lineas fin.borde -> 1 hasta siguiente lineal
+    @lineas fin -> borde 1 guia 1 hasta siguiente lineal

@@ -18,10 +18,10 @@ Now picture the port at the other end. {unload}How many times will the crane hav
 Let's try something different. Before the truck even leaves the factory, {pack}pack all ten crates into a shipping container. At the dock, {lift}pick up the whole container.
     @ drawing p = port
     @pack p.box -> 1 until next linear
-    @lift p.trip -> 0.24 until end linear
+    @lift p.trip -> 0.24
 
 {cross}Swing it across. {drop}Set it down. That's it. All ten crates are still inside, just the way you packed them at the factory.
-    @cross p.trip -> 0.76 until drop linear
+    @cross p.trip -> 0.76
     @drop p.trip -> 1 for 2.5
     p.output -> 0.52 for 5
 
@@ -77,5 +77,5 @@ You pack the crates at the start {unpack}and unpack them at the end. Every time 
 
 And the ship? {cross}It still sails at exactly the same speed. The time we saved {depart}came from all those trips the crane no longer had to make while the ship was tied up.
     @ drawing p = port box 1
-    @cross p.trip -> 1 for 3.3
-    @depart p.output -> 0.52 for 4
+    @cross p.trip -> 1
+    @depart p.output -> 0.52

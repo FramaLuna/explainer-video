@@ -52,6 +52,9 @@ def draw(turns=0,gap=0,idler=0,trail=0,count=0,detail=0,lever=0,final=0,door=0,r
         with opacity(trail):
             sweep(x,1.24,min(360,a),gold)
             sweep(y,2.48,(b+7.5*(1-idler)),water)
+    if 0<count<1:
+        sweep(x,1.72,360*count,gold)
+        sweep(y,3.65,-360*count,water)
     if count>0:
         with opacity(count):
             label(x,-3.45,("12 dientes" if language == "es" else "12 teeth"),gold)

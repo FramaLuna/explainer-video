@@ -27,7 +27,7 @@ Let's zoom in on {zoom}the spot where the gears meet. One orange tooth fits into
 
 The small gear has {teeth}twelve teeth and the big one has twenty-four. {trace}Follow the white dots. By the time the orange gear has made half a turn, six teeth have passed the point of contact.
     @ drawing teeth = gear_train
-    @teeth teeth.count -> 1 for 1.1
+    @teeth teeth.count -> 1 until trace linear
     @trace teeth -> turns 0.5 trail 1 until next linear
 
 Six out of twenty-four. That's a quarter turn for the big gear. {rest}Let the next six teeth go by. {half}One full turn in, half a turn out. We've cut the rotation speed in half.
