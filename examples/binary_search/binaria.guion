@@ -1,88 +1,18 @@
-# apertura | Un millón contra veinte
+idioma: es
+paleta: #f7be55 #a4d77c #85aafa
+# lineal
+Busquemos el veinticinco. Empezamos por la izquierda y comparamos de a uno. {mas}La barra cuenta las comparaciones. Aunque los números están ordenados, descartamos uno por vez. {listo}Ahí está, en la comparación número once.
+    @ dibujo g = probes pantalla, g.step -> 2 hasta mas lineal
+    @mas g.step -> 10 hasta listo lineal
+    @listo g.step -> 11 hasta fin lineal
 
-Tenés un millón de números en orden y querés encontrar uno. Si los mirás {uno}uno por uno, en el peor caso hacés un millón de miradas. La búsqueda binaria lo encuentra en {veinte}veinte. ¿Cómo puede {como}saltearse casi todo sin equivocarse?
-    @ texto t = "¿Dónde está el *mío*?" arriba
-    @uno barras b = "uno por uno" 1000000 "binaria" 20 unidad "miradas" de-a-uno
-        pinta b.1 mal durante 0.3
-    @veinte sigue b
-        pinta b.2 cache durante 0.3
-    @como señala b.2
+# binaria
+Los mismos números. Esta vez saltamos al medio. Diecinueve es muy chico. {corte}Todo lo que está a la izquierda es todavía menor, así que descartamos ocho candidatos de golpe.
+    @ dibujo g = probes binary 1 pantalla, g.step -> 0.53 hasta corte lineal
+    @corte g.step -> 1 hasta fin lineal
 
-# quince | Un caso chico: quince números
-
-Probemos con quince, de menor a mayor. Buscamos el {obj}sesenta y ocho. Uno por uno, {va}arrancamos por la izquierda y preguntamos en cada celda. Aparece recién en la mirada {trece}trece.
-    @ tira n = "números" 3 7 12 18 21 26 33 38 42 47 55 61 68 74 83 grande
-    @obj texto x = "buscamos el *68*" arriba
-    @va recorre n 1..13 mal durante 3.5
-    @trece señala n.13, texto c = "uno por uno: 13 miradas" abajo mal
-
-Ahora la binaria. Miramos la {medio}del medio: treinta y ocho, muy chico. Y como están en orden, todo lo que está a su {izq}izquierda también es chico. {fuera}Ocho números afuera, con una sola mirada.
-    @ borra n
-    @medio marca n.8 cache
-    @izq señala n.1..7
-    @fuera atenua n.1..8
-
-Quedan siete. La del medio es {dos}sesenta y uno: chico, y se va {dosf}otra mitad. Quedan tres. {tres}Setenta y cuatro se pasa: afuera la {tresf}derecha. Queda {cuatro}una sola, y es el sesenta y ocho. {cuenta}Cuatro miradas en vez de trece.
-    @dos marca n.12 cache
-    @dosf atenua n.9..12
-    @tres marca n.14 cache
-    @tresf atenua n.14 n.15
-    @cuatro marca n.13 cache
-    @cuenta texto d = "binaria: 4 miradas" debajo cache
-
-# codigo | Qué descarta cada pregunta
-
-En el código se ve la diferencia. Uno por uno, si {if}esta comparación falla, descartamos {un}un solo número. En la binaria, miramos el {medio}medio, y según el resultado {borde}movemos un borde: la {mitad}mitad de lo que quedaba desaparece.
-    @ codigo a = buscar.py#lineal izquierda, codigo b = buscar.py#binaria derecha
-    @if foco a 3
-    @un texto u = "descarta 1" izquierda debajo mal
-    @medio foco b 4
-    @borde foco b 7..10
-    @mitad texto m = "descarta la mitad" derecha debajo cache
-
-# crece | Y si la lista crece
-
-Por eso crecen tan distinto. Uno por uno {recta}sube a la par de la lista. La binaria {log}casi no se despega del piso, porque duplicar la lista {doble}cuesta una sola mirada más.
-    @ grafico g = x 0..100 y 0..100
-    @recta curva f = g "x" "uno por uno" mal
-    @log curva h = g "log(x+1)/log(2)" "binaria" cache
-    @doble punto p = h 50 cache
-        p -> 100 durante 1.5
-
-Con {mil}mil números, diez miradas. Con un {millon}millón, veinte. Y con {milm}mil millones, treinta.
-    @mil limpia
-        tabla t = "números" "uno por uno" "binaria" / "1.000" "1.000" 10 / "1.000.000" "1.000.000" 20 / "1.000.000.000" "1.000.000.000" 30 de-a-uno
-        sigue t
-    @millon sigue t
-    @milm sigue t
-
-# trampa | La condición: que esté en orden
-
-Lo medí en Python, con un millón de números. Uno por uno tardó unos {ms}veinticinco milisegundos en promedio. La binaria, menos de {us}cuatro microsegundos: miles de veces menos.
-    @ texto k = "Un millón de números, en Python" arriba
-    @ms texto r = "uno por uno: 25 ms" grande mal
-    @us texto s = "binaria: 0,004 ms" debajo grande cache
-
-Pero hay una condición: la lista tiene que estar ordenada. Acá buscamos el siete. El del {medio}medio es treinta y ocho, se pasa, y tiramos la {der}derecha. Pero el siete {ahi}estaba ahí.
-    @ limpia
-        tira q = "sin orden" 42 83 21 38 12 7 68 grande, texto x = "buscamos el *7*" arriba
-    @medio marca q.4 cache
-    @der atenua q.4..7
-    @ahi texto w = "lo tiramos sin mirarlo" abajo mal, señala q.6
-
-Y ordenar ese millón tardó {ord}cuatrocientos milisegundos, como dieciséis búsquedas uno por uno. Para buscar {vez}una sola vez, no conviene. Para buscar {muchas}muchas, sí.
-    @ limpia
-        barras o = "ordenar" 400 "una búsqueda" 25 unidad "ms"
-    @ord señala o.1
-        pinta o.2 mal
-    @vez lista l = "Una búsqueda: uno por uno" "Muchas: ordenar y binaria" abajo
-    @muchas sigue l
-
-# cierre | Un millón contra veinte
-
-Entonces, un millón contra {veinte}veinte no es una computadora más rápida. Es una {preg}pregunta mejor: una que, con cada respuesta, {mitad}descarta la mitad.
-    @ barras b = "uno por uno" 1000000 "binaria" 20 unidad "miradas"
-        pinta b.1 mal durante 0.3, pinta b.2 cache durante 0.3
-    @veinte señala b.2
-    @preg texto z = "Una pregunta mejor" abajo
-    @mitad z -> "Cada respuesta *descarta la mitad*"
+¿Dónde queda el medio ahora? {alto}Veintiocho es muy grande, descartamos la mitad derecha. {bajo}Veintidós es muy chico. {acierto}Solo queda el veinticinco. Cuatro comparaciones en vez de once. Sin el orden podríamos haber descartado la respuesta.
+    @ g.step -> 1.4 hasta alto lineal
+    @alto g.step -> 2 hasta bajo lineal
+    @bajo g.step -> 3 hasta acierto lineal
+    @acierto g.step -> 4 hasta fin lineal

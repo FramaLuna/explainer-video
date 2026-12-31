@@ -1,90 +1,18 @@
 language: en
+palette: #f7be55 #a4d77c #85aafa
+# linear
+Find twenty five. Starting on the left, we compare one number at a time. {more}The bar counts comparisons. Even though the numbers are sorted, we only cross off one at a time. {found}There it is, on comparison eleven.
+    @ drawing g = probes fullscreen, g.step -> 2 until more linear
+    @more g.step -> 10 until found linear
+    @found g.step -> 11 until end linear
 
-# challenge | A million checks or twenty?
+# binary
+Same numbers. This time we jump to the middle. Nineteen is too small. {cut}Everything to its left is even smaller, so eight candidates disappear together.
+    @ drawing g = probes binary 1 fullscreen, g.step -> 0.53 until cut linear
+    @cut g.step -> 1 until end linear
 
-Somewhere in a sorted list of a million numbers is the one you want. Start at the {start}beginning and you might have to check every single entry. Binary search needs at most {twenty}twenty checks. How can it {skip}skip almost the entire list and still be sure?
-    @ text t = "Where's *my number*?" top
-    @start bars b = "linear" 1000000 "binary" 20 unit "checks" one-by-one
-        paint b.1 bad for 0.3
-    @twenty next b
-        paint b.2 cache for 0.3
-    @skip flash b.2
-
-# fifteen | A list of fifteen numbers
-
-Let's try fifteen numbers, smallest to largest. We're looking for {target}sixty-eight. A linear search {scan}starts on the left and checks one number at a time. We finally hit sixty-eight on check number {found}thirteen.
-    @ strip n = "numbers" 3 7 12 18 21 26 33 38 42 47 55 61 68 74 83 big
-    @target text x = "find *68*" top
-    @scan sweep n 1..13 bad for 3.5
-    @found flash n.13, text c = "linear search: 13 checks" bottom bad
-
-Now try binary search. Jump to the {middle}middle. Thirty-eight is too small. Since the list is sorted, everything to its {left}left must be too small as well. {discard}One check just ruled out eight numbers.
-    @ clean n
-    @middle mark n.8 cache
-    @left flash n.1..7
-    @discard fade n.1..8
-
-Seven left. The middle one is {second}sixty-one. Still too small, so we lose {half}another half. Three left. {third}Seventy-four is too big, so drop the {right}right side. That leaves {fourth}one number, sixty-eight. {total}Four checks instead of thirteen.
-    @second mark n.12 cache
-    @half fade n.9..12
-    @third mark n.14 cache
-    @right fade n.14 n.15
-    @fourth mark n.13 cache
-    @total text d = "binary search: 4 checks" below cache
-
-# code | What can one check rule out?
-
-Here's the difference in Python. In a linear search, when {compare}this test fails, we've ruled out {one}one number. In binary search we check the {mid}middle, then {boundary}move one end of the search interval. There goes {half}half of what was left.
-    @ code a = search.py#linear left, code b = search.py#binary right
-    @compare focus a 3
-    @one text u = "rule out one" left below bad
-    @mid focus b 4
-    @boundary focus b 7..10
-    @half text m = "rule out half" right below cache
-
-# growth | What if the list doubles?
-
-Watch the worst case as the list grows. Linear search {straight}grows right along with it. Binary search {log}barely lifts off the floor. Double the list and you pay for just {double}one more check.
-    @ chart g = x 0..100 y 0..100
-    @straight curve f = g "x" "linear" bad
-    @log curve h = g "log(x+1)/log(2)" "binary" cache
-    @double point p = h 50 cache
-        p -> 100 for 1.5
-
-At {thousand}a thousand entries, ten checks. At a {million}million, twenty. And at a {billion}billion, just thirty.
-    @thousand clear
-        table t = "numbers" "linear" "binary" / "1,000" "1,000" 10 / "1,000,000" "1,000,000" 20 / "1,000,000,000" "1,000,000,000" 30 one-by-one
-        next t
-    @million next t
-    @billion next t
-
-# catch | The list has to be sorted
-
-In a Python test with a million entries, linear search averaged about {ms}twenty-five milliseconds. Binary search took less than {us}four microseconds. That's thousands of times faster.
-    @ text k = "A million numbers in Python" top
-    @ms text r = "linear: 25 ms" big bad
-    @us text s = "binary: 0.004 ms" below big cache
-
-But watch what happens if the list is out of order. We're looking for seven. The {middle}middle entry is thirty-eight. Too big, so we throw away the {right}right side. And there's our {miss}seven, in the part we just threw away.
-    @ clear
-        strip q = "unsorted" 42 83 21 38 12 7 68 big, text x = "find *7*" top
-    @middle mark q.4 cache
-    @right fade q.4..7
-    @miss text w = "discarded without checking" bottom bad, flash q.6
-
-Sorting that million took {sort}four hundred milliseconds, about as long as sixteen linear searches. If you're only looking up {once}one number, why bother sorting? If you're looking up {many}hundreds, it's worth it.
-    @ clear
-        bars o = "sort" 400 "one search" 25 unit "ms"
-    @sort flash o.1
-        paint o.2 bad
-    @once list l = "One lookup: linear search" "Many lookups: sort, then binary search" bottom
-    @many next l
-
-# payoff | A million checks or twenty?
-
-So how did we get from a million down to {twenty}twenty on the very same computer? We asked a {question}better question. Each answer lets us {half}rule out half the possibilities.
-    @ bars b = "linear" 1000000 "binary" 20 unit "checks"
-        paint b.1 bad for 0.3, paint b.2 cache for 0.3
-    @twenty flash b.2
-    @question text z = "A better question" bottom
-    @half z -> "Each answer *rules out half*"
+Where is the middle now? {high}Twenty eight is too big, so we drop the right half. {low}Twenty two is too small. {hit}Only twenty five remains. Four comparisons instead of eleven. Without the sorted order we could have thrown the answer away.
+    @ g.step -> 1.4 until high linear
+    @high g.step -> 2 until low linear
+    @low g.step -> 3 until hit linear
+    @hit g.step -> 4 until end linear
