@@ -156,15 +156,15 @@ def replay(t,mode):
     row=index//8
     x=1.83+1.38*(index%8)
     dest=14.5-core*2.65
-    source=6.3-row*1.33
+    source=7.6-row*1.33
     color="blue" if kind=="write" else "alert" if kind=="miss" and age<6 else "secondary"
     # Push in on the slots while two cores share a line.
     zoom=1+0.16*phase(t,6,12)*(1-phase(t,19,25)) if shared else 1+0.11*phase(t,0,7)*(1-phase(t,8,15))
     with move(0,17*(1-zoom)):
         with scale(zoom):
             for j in range(4):
-                bank(data,j,6.3-1.33*j,"panel",index if kind=="write" and age>5.65 else -1)
-            text(13.1,2.8,"RAM",size=42,align="left",color="dim")
+                bank(data,j,7.6-1.33*j,"panel",index if kind=="write" and age>5.65 else -1)
+            text(13.1,4.1,"RAM",size=42,align="left",color="dim")
             for j in range(2 if shared else 1):
                 y=14.5-2.65*j
                 name=("Núcleo " if es else "Core ")+str(j+1) if shared else ("Caché · una línea" if es else "Cache · one line")
@@ -179,8 +179,8 @@ def replay(t,mode):
                 if age<2:
                     u=age/2
                     # Carry the requested index from the core to its memory row.
-                    xx=lerp(18,x,u)
-                    yy=lerp(10,source+0.58,u)+1.45*sin(pi*u)
+                    xx=lerp(15.1,x,u)
+                    yy=lerp(9.8,source+0.58,u)+0.75*sin(pi*u)
                     rect(xx-0.78,yy-0.68,1.56,1.36,color="alert",radius=0.23)
                     text(xx,yy,str(index),size=50,color="paper",font="bold")
                 else:
@@ -207,7 +207,7 @@ def replay(t,mode):
     value=new if kind=="write" else data[index]
     text(30.7,13.7,"?" if kind=="miss" and age<6 else str(value),size=204,align="right",font="bold",color=color)
     state=("Listo" if es else "Done") if not cost else ("Escritura" if es else "Write") if kind=="write" else ("Acierto" if es else "Hit") if kind=="hit" else ("Fallo" if es else "Miss")
-    text(30.7,11.3,state,size=58,align="right",color=color)
+    text(30.7,11.3,state,size=58,align="right",color="alert" if kind=="miss" else color)
     for j,event in enumerate(events[:-1]):
         left=18.6+j*2.05
         a,n,owner,address,action=event[:5]
