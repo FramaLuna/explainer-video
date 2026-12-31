@@ -14,6 +14,8 @@ type DrawingText:
 # Lightweight geometry kept only during validation. Path landmarks catch
 # rotation and deformation even when the outer bounds stay fixed.
 type Pose:
+    source: i64
+    box_shape: bool
     box: Box
     round_shape: bool
     points: array[Vec2,4]
@@ -144,7 +146,7 @@ func color_py(m: *VM, x: PyValue) -> u32:
     if c is u32:
         return c
     _ = fail_py(m, tr("unknown color '" + s + "', use orange, green, blue or #rrggbb", "color desconocido '" + s + "'; usá naranja, verde, azul o #rrggbb"))
-    return INK
+    return art.theme.ink
 
 priv func lerp_py(m: *VM, a: PyValue, b: PyValue, t: f64, level: i64 = 0) -> PyValue:
     if is_list_py(a) and is_list_py(b):

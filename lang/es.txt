@@ -2,6 +2,10 @@
 # Several Spanish words for one English word are separated by commas. Functions list their parameters in the same order on both sides.
 
 [header]
+background = fondo
+palette = paleta
+font = fuente
+title = titulo
 language = idioma
 voice = voz
 
@@ -123,6 +127,12 @@ sqrt = raiz
 sigmoid = sigmoide
 
 [colors]
+accent = acento
+secondary = secundario
+alert = alerta
+paper = fondo
+panel = panel
+black = negro
 orange = naranja
 green = verde
 pink = rosa

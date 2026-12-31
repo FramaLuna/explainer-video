@@ -442,7 +442,7 @@ priv func write_rich_text(g: *Scene, content: &strview, x: f32, y: f32, size_hin
             enabled.* = not enabled.*
         elif c != " ":
             if enabled.* and n < g.graph.letters.len:
-                g.graph.letters[n].color = DATA
+                g.graph.letters[n].color = art.theme.accent
             n += 1
     return f
 
@@ -454,7 +454,7 @@ priv func add_formula(g: *Scene, p: *Piece, tex: &strview, pause: f64) -> &list[
     output_data: &list[(i64, i64)] = heap([])
     for s in f.symbols:
         q := put_figure(g, TextShape, cx + s.x * zoom_factor, cy + s.y * zoom_factor, 0.0, 0.0, 0)
-        color := s.color if s.color != 0 else p.color if p.color != 0 else INK
+        color := formula_color(s.color) if s.color != 0 else p.color if p.color != 0 else art.theme.ink
         g.graph.figures[q].start_value = g.graph.letters.len
         append(g.graph.letters, Letter{-1, i32(s.outline_id), 0.0, 0.0, zoom_factor, color})
         g.graph.figures[q].end_value = g.graph.letters.len
@@ -577,7 +577,7 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
         size_hint := 40.0 * p.size_hint * k
         enabled := false
         for j, l in p.source_lines:
-            f := write_rich_text(g, l, midpoint, p.y + (f32(i32(j)) * 1.35 + 0.98) * size_hint, size_hint, p.color if p.color != 0 else INK, 0.5, ptr(enabled))
+            f := write_rich_text(g, l, midpoint, p.y + (f32(i32(j)) * 1.35 + 0.98) * size_hint, size_hint, p.color if p.color != 0 else art.theme.ink, 0.5, ptr(enabled))
             starts_at(g, f, PROGRESS, 0.0)
             animate(g, f, ALPHA, 1.0, 0.0, 0.2 * f64(j))
             animate(g, f, PROGRESS, 1.0, time_s(g, 0.9), 0.2 * f64(j), true)
@@ -592,17 +592,17 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
                 if j > 0:
                     y += 0.6 * size_hint
                     new_items = increment(p)
-                append(new_items, put_figure(g, Circle, p.x + 0.3 * size_hint, y + 0.73 * size_hint, 0.0, 0.14 * size_hint, p.color if p.color != 0 else DATA))
+                append(new_items, put_figure(g, Circle, p.x + 0.3 * size_hint, y + 0.73 * size_hint, 0.0, 0.14 * size_hint, p.color if p.color != 0 else art.theme.accent))
             content := l[1:] if follows else l
             split_at := find(content, ": ")
             x := p.x + 1.1 * size_hint
             if split_at is i64 and not follows:
-                lookup_key := write_text(g, content[:split_at], x, y + 0.98 * size_hint, size_hint, p.color if p.color != 0 else DATA, BOLD)
+                lookup_key := write_text(g, content[:split_at], x, y + 0.98 * size_hint, size_hint, p.color if p.color != 0 else art.theme.accent, BOLD)
                 append(new_items, lookup_key)
                 x += width_of(g, content[:split_at] + " ", size_hint, BOLD) + 0.15 * size_hint
                 content = content[split_at + 2:]
             enabled := false
-            append(new_items, write_rich_text(g, content, x, y + 0.98 * size_hint, size_hint, INK, 0.0, ptr(enabled)))
+            append(new_items, write_rich_text(g, content, x, y + 0.98 * size_hint, size_hint, art.theme.ink, 0.0, ptr(enabled)))
             y += 1.3 * size_hint
         for j, s in p.step_list:
             identifier := heap("" + (j + 1))
@@ -624,15 +624,15 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
     case "code", "error":
         source_lines, columns := try contents(g, p)
         size_hint := based_on(p.category == "code", 34.0, 28.0) * p.size_hint * k
-        _ = put_figure(g, Rectangle, p.x, p.y, p.x + p.w, p.y + p.h, PANEL, 1.6, BORDER, 13.5)
+        _ = put_figure(g, Rectangle, p.x, p.y, p.x + p.w, p.y + p.h, art.theme.panel, 0, 0, 18)
         for j, l in source_lines:
-            f := write_text(g, l, p.x + 38.0 * k, p.y + 38.0 * k + 0.7 * size_hint + f32(i32(j)) * 1.5 * size_hint, size_hint, INK, MONO)
+            f := write_text(g, l, p.x + 38.0 * k, p.y + 38.0 * k + 0.7 * size_hint + f32(i32(j)) * 1.5 * size_hint, size_hint, art.theme.ink, MONO)
             append(part_id(p, "" + (j + 1)), f)
             if p.category == "code":
                 paint_code(g, f, l, columns)
             elif starts_with(l, "error:"):
                 for x in e.figures[f].start_value..e.figures[f].start_value + 6:
-                    e.letters[x].color = LIGHT_BAD
+                    e.letters[x].color = art.theme.warning
         show_piece(g, p.figures, time_s(g, 0.4))
         return time_s(g, 0.4)
     case "table":
@@ -649,12 +649,12 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
             width_px *= k
             for j, f in row_count:
                 y := p.y + f32(i32(j)) * height_px
-                content := write_text(g, f[c], x + width_px / 2.0, y + height_px / 2.0 + 0.35 * size_hint, size_hint, DIM if j == 0 else INK, MONO, 0.5)
+                content := write_text(g, f[c], x + width_px / 2.0, y + height_px / 2.0 + 0.35 * size_hint, size_hint, art.theme.dim if j == 0 else art.theme.ink, MONO, 0.5)
                 append(p.step_list[j], content)
                 if j == 0:
                     append(part_id(p, f[c]), content)
                     continue
-                box := put_figure(g, Rectangle, x, y, x + width_px, y + height_px, p.color if p.color != 0 else DIM, 1.6, BORDER if p.color == 0 else p.color)
+                box := put_figure(g, Rectangle, x+2, y+2, x+width_px-2, y+height_px-2, p.color if p.color != 0 else art.theme.blue, 0, 0, 7)
                 e.figures[box].box.x0 = 0.10
                 append(p.step_list[j], box)
                 for identifier in ["" + j + "." + row_count[0][c], "row" + j, row_count[0][c]]:
@@ -688,12 +688,12 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
         height_px := p.h / f32(i32(identifiers.len))
         for j in 0..identifiers.len:
             y := p.y + (f32(i32(j)) + 0.5) * height_px
-            color := p.color if p.color != 0 else DATA
+            color := p.color if p.color != 0 else art.theme.accent
             x1 := x0 + max(usable * f32(values[j] / larger), 3.0)
             s := increment(p)
-            identifier := write_text(g, identifiers[j], x0 - 20.0, y + 0.35 * size_hint, size_hint, INK, SANS, 1.0)
+            identifier := write_text(g, identifiers[j], x0 - 20.0, y + 0.35 * size_hint, size_hint, art.theme.ink, SANS, 1.0)
             bar := put_figure(g, Rectangle, x0, y - height_px * 0.3, x0, y + height_px * 0.3, color, 0.0, 0, 5.0)
-            val := put_figure(g, ValueLabel, x0 + 16.0, y + 0.35 * size_hint, 0.0, f32(MONO), INK)
+            val := put_figure(g, ValueLabel, x0 + 16.0, y + 0.35 * size_hint, 0.0, f32(MONO), art.theme.ink)
             e.figures[val].radius = size_hint
             pt := find("" + values[j], ".") ifnull 0
             e.figures[val].dash = f32(i32(("" + values[j]).len - pt - 1)) if abs(values[j] - floor(values[j])) > 1e-9 else 0.0
@@ -727,7 +727,7 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
             n.x = p.x + n.x * k
             n.y = p.y + n.y * k
         size_hint := 30.0 * p.size_hint * k
-        color := p.color if p.color != 0 else MEMORY
+        color := p.color if p.color != 0 else art.theme.blue
         processed: &list[i64] = heap([])
         for j, n in d.graph_nodes:
             if n.id.len == 0:
@@ -744,13 +744,13 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
                     b := d.graph_nodes[u.a if m == u.factor_by.len else u.factor_by[m]]
                     a0 := border_of(prior_value, Vec2{b.x, b.y}, k)
                     b0 := border_of(b, Vec2{prior_value.x, prior_value.y}, k)
-                    f := put_figure(g, Arrow if m == u.factor_by.len else Line, a0.x, a0.y, b0.x, b0.y, DIM, 4.0)
+                    f := put_figure(g, Arrow if m == u.factor_by.len else Line, a0.x, a0.y, b0.x, b0.y, art.theme.dim, 4.0)
                     append(s, f)
                     append(part_id(p, identifier), f)
                     prior_value = b
-            box := put_figure(g, Rectangle, n.x - n.w * k / 2.0, n.y - n.h * k / 2.0, n.x + n.w * k / 2.0, n.y + n.h * k / 2.0, color, 2.6, color, 12.0)
-            e.figures[box].box.x0 = 0.16
-            content := write_text(g, n.content, n.x, n.y + 0.35 * size_hint, size_hint, INK, SANS, 0.5)
+            box := put_figure(g, Rectangle, n.x - n.w * k / 2.0, n.y - n.h * k / 2.0, n.x + n.w * k / 2.0, n.y + n.h * k / 2.0, color, 0, 0, 16)
+            e.figures[box].box.x0 = 0.27
+            content := write_text(g, n.content, n.x, n.y + 0.35 * size_hint, size_hint, art.theme.ink, SANS, 0.5)
             for f in [box, content]:
                 append(s, f)
                 append(part_id(p, n.id), f)
@@ -760,21 +760,21 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
         interval *= k
         size_hint := 28.0 * p.size_hint * k
         x := p.x + strip_label(g, p) * k
-        color := p.color if p.color != 0 else DIM
+        color := p.color if p.color != 0 else art.theme.dim
         if p.data_buf[0].is_quoted:
-            animate(g, write_text(g, p.data_buf[0].content, x - 18.0 * k, p.y + p.h / 2.0 + 0.35 * size_hint, 30.0 * p.size_hint * k, p.color if p.color != 0 else DIM, SANS, 1.0), ALPHA, 1.0, 0.4)
+            animate(g, write_text(g, p.data_buf[0].content, x - 18.0 * k, p.y + p.h / 2.0 + 0.35 * size_hint, 30.0 * p.size_hint * k, p.color if p.color != 0 else art.theme.dim, SANS, 1.0), ALPHA, 1.0, 0.4)
         c := 0
         for j, d in p.data_buf:
             if j == 0 and d.is_quoted:
                 continue
             for m in 0..max(empty_in(d), 1):
-                box := put_figure(g, Rectangle, x + 2.0, p.y, x + interval - 2.0, p.y + p.h, color, 1.6, color, 4.0)
+                box := put_figure(g, Rectangle, x + 2.0, p.y, x + interval - 2.0, p.y + p.h, color, 0, 0, 8)
                 e.figures[box].box.x0 = 0.10
                 c += 1
                 append(part_id(p, "" + c), box)
                 animate(g, box, ALPHA, 1.0, 0.3, 0.4 * f64(c) / f64(n))
                 if empty_in(d) == 0 and d.content.len > 0:
-                    f := write_text(g, d.content, x + interval / 2.0, p.y + p.h / 2.0 + 0.35 * size_hint, size_hint, INK, MONO, 0.5)
+                    f := write_text(g, d.content, x + interval / 2.0, p.y + p.h / 2.0 + 0.35 * size_hint, size_hint, art.theme.ink, MONO, 0.5)
                     append(part_id(p, "" + c), f)
                     animate(g, f, ALPHA, 1.0, 0.3, 0.4 * f64(c) / f64(n))
                 x += interval
@@ -789,7 +789,7 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
             parent_frame := parse_int(p.data_buf[j].content) ifnull return misspelled(p, tr("chain c = 0 0 1 2 3, the parent of each node","cadena c = 0 0 1 2 3, el padre de cada nodo"))
             if parent_frame < 0 or parent_frame >= n:
                 return ScriptError{p.source_line, tr("Invalid parent ","el padre ") + parent_frame + tr("; nodes range from 0 to "," no existe: hay nodos de 0 a ") + (n - 1)}
-            f := put_figure(g, Arc, x0 + interval * f32(i32(j)), y - r - 4.0, x0 + interval * f32(i32(parent_frame)), y - r - 4.0, DIM, 4.0)
+            f := put_figure(g, Arc, x0 + interval * f32(i32(j)), y - r - 4.0, x0 + interval * f32(i32(parent_frame)), y - r - 4.0, art.theme.dim, 4.0)
             append(p.symbols, {f, parent_frame})
             if parent_frame != j:
                 starts_at(g, f, PROGRESS, 0.0)
@@ -797,9 +797,9 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
                 animate(g, f, PROGRESS, 1.0, 0.4, 0.5 + 0.06 * f64(j))
         for j in 0..n:
             x := x0 + interval * f32(i32(j))
-            color := p.color if p.color != 0 else MEMORY
-            node := put_figure(g, Circle, x, y, 0.0, r, blend_colors(BACKGROUND, color, 0.3), 3.0, color)
-            content := write_text(g, "" + j, x, y + 0.3 * r, 0.85 * r, INK, MONO, 0.5)
+            color := p.color if p.color != 0 else art.theme.blue
+            node := put_figure(g, Circle, x, y, 0.0, r, blend_colors(art.theme.paper,color,0.42))
+            content := write_text(g, "" + j, x, y + 0.3 * r, 0.85 * r, art.theme.ink, MONO, 0.5)
             for f in [node, content]:
                 append(part_id(p, "" + j), f)
                 animate(g, f, ALPHA, 1.0, 0.3, 0.05 * f64(j))
@@ -825,21 +825,21 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
         x0 := midpoint - interval * f32(i32(columns)) / 2.0
         y0 := p.y + ceiling + (p.h - ceiling - interval * f32(i32(row_count))) / 2.0
         if j > 2:
-            animate(g, write_text(g, p.data_buf[2].content + " →", x0, y0 - 18.0, 30.0, DIM, SANS), ALPHA, 1.0, 0.4)
+            animate(g, write_text(g, p.data_buf[2].content + " →", x0, y0 - 18.0, 30.0, art.theme.dim, SANS), ALPHA, 1.0, 0.4)
         if j > 3:
-            animate(g, write_text(g, p.data_buf[3].content + " ↓", x0 - 24.0, y0 + 0.65 * interval, 30.0, DIM, SANS, 1.0), ALPHA, 1.0, 0.4)
+            animate(g, write_text(g, p.data_buf[3].content + " ↓", x0 - 24.0, y0 + 0.65 * interval, 30.0, art.theme.dim, SANS, 1.0), ALPHA, 1.0, 0.4)
         p.a = f64(columns)
         p.b = f64(row_count)
         for f in 0..row_count:
             for c in 0..columns:
-                box := put_figure(g, Rectangle, x0 + interval * f32(i32(c)) + 1.5, y0 + interval * f32(i32(f)) + 1.5, x0 + interval * f32(i32(c + 1)) - 1.5, y0 + interval * f32(i32(f + 1)) - 1.5, p.color if p.color != 0 else MEMORY if data_buf.len > 0 else DIM, 1.0, BORDER, 3.0)
+                box := put_figure(g, Rectangle, x0 + interval * f32(i32(c)) + 1.5, y0 + interval * f32(i32(f)) + 1.5, x0 + interval * f32(i32(c + 1)) - 1.5, y0 + interval * f32(i32(f + 1)) - 1.5, p.color if p.color != 0 else art.theme.blue if data_buf.len > 0 else art.theme.dim, 0, 0, 3.0)
                 e.figures[box].box.x0 = 0.08
                 cell: &list[i64] = heap([box])
                 if data_buf.len > 0:
                     v := data_buf[f * columns + c]
                     if numbers:
                         size_hint := min(52.0, interval * 0.34)
-                        val := put_figure(g, ValueLabel, x0 + interval * (f32(i32(c)) + 0.5), y0 + interval * (f32(i32(f)) + 0.5) + 0.35 * size_hint, f32(v), f32(MONO), INK)
+                        val := put_figure(g, ValueLabel, x0 + interval * (f32(i32(c)) + 0.5), y0 + interval * (f32(i32(f)) + 0.5) + 0.35 * size_hint, f32(v), f32(MONO), art.theme.ink)
                         e.figures[val].radius = size_hint
                         e.figures[val].dash = -1.0
                         e.figures[val].box = Bounds{-interval * 0.45, -0.7 * size_hint, interval * 0.45, 0.0}
@@ -858,21 +858,21 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
         r := min(min(48.0 * p.size_hint, p.h / (f32(i32(larger)) * 2.7)), p.w / (f32(i32(layers.len)) * 3.0))
         dx := min((p.w - 2.0 * r) / f32(i32(max(layers.len - 1, 1))), 420.0 * p.size_hint)
         x0 := midpoint - dx * f32(i32(layers.len - 1)) / 2.0
-        color := p.color if p.color != 0 else MEMORY
+        color := p.color if p.color != 0 else art.theme.blue
         dy := min(p.h / f32(i32(larger)), 3.4 * r)
         for j in 0..layers.len - 1:
             for a in 0..layers[j]:
                 for b in 0..layers[j + 1]:
                     already := p.y + p.h / 2.0 + (f32(i32(a)) - f32(i32(layers[j] - 1)) / 2.0) * dy
                     yb := p.y + p.h / 2.0 + (f32(i32(b)) - f32(i32(layers[j + 1] - 1)) / 2.0) * dy
-                    f := put_figure(g, Line, x0 + dx * f32(i32(j)), already, x0 + dx * f32(i32(j + 1)), yb, DIM, 2.0)
+                    f := put_figure(g, Line, x0 + dx * f32(i32(j)), already, x0 + dx * f32(i32(j + 1)), yb, art.theme.dim, 2.0)
                     append(part_id(p, "between" + (j + 1)), f)
                     starts_at(g, f, PROGRESS, 0.0)
                     animate(g, f, ALPHA, 0.45, 0.0, 0.3 + 0.2 * f64(j))
                     animate(g, f, PROGRESS, 1.0, 0.6, 0.3 + 0.2 * f64(j))
         for j in 0..layers.len:
             for a in 0..layers[j]:
-                f := put_figure(g, Circle, x0 + dx * f32(i32(j)), p.y + p.h / 2.0 + (f32(i32(a)) - f32(i32(layers[j] - 1)) / 2.0) * dy, 0.0, r, blend_colors(BACKGROUND, color, 0.3), 3.0, color)
+                f := put_figure(g, Circle, x0 + dx * f32(i32(j)), p.y + p.h / 2.0 + (f32(i32(a)) - f32(i32(layers[j] - 1)) / 2.0) * dy, 0.0, r, blend_colors(art.theme.paper,color,0.42))
                 append(part_id(p, "layer" + (j + 1)), f)
                 append(part_id(p, "" + (j + 1) + "." + (a + 1)), f)
                 animate(g, f, ALPHA, 1.0, 0.4, 0.2 * f64(j) + 0.03 * f64(a))
@@ -893,17 +893,17 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
         xe := plot_x(q, clamp(0.0, a, b))
         for v in axis_label(g, nice_step((b - a) / 9.0), a, b):
             x := plot_x(q, v)
-            _ = put_figure(g, Line, x, ye - 7.0, x, ye + 7.0, DIM, 2.6)
+            _ = put_figure(g, Line, x, ye - 7.0, x, ye + 7.0, art.theme.dim, 2.6)
             if abs(x - xe) > 4.0 or c >= 0.0:
-                _ = write_text(g, parse_number(f32(v)), x, ye + 34.0, 22.0, DIM, MONO, 0.5)
+                _ = write_text(g, parse_number(f32(v)), x, ye + 34.0, 22.0, art.theme.dim, MONO, 0.5)
         for v in axis_label(g, nice_step((d - c) / 6.0), c, d):
             y := plot_y(q, v)
-            _ = put_figure(g, Line, xe - 7.0, y, xe + 7.0, y, DIM, 2.6)
+            _ = put_figure(g, Line, xe - 7.0, y, xe + 7.0, y, art.theme.dim, 2.6)
             if abs(y - ye) > 4.0:
-                _ = write_text(g, parse_number(f32(v)), xe - 14.0, y + 8.0, 22.0, DIM, MONO, 1.0)
+                _ = write_text(g, parse_number(f32(v)), xe - 14.0, y + 8.0, 22.0, art.theme.dim, MONO, 1.0)
         show_piece(g, p.figures, 0.5, 0.3)
-        p.base = put_figure(g, Line, q.x0, ye, q.x1, ye, DIM, 3.2)
-        other := put_figure(g, Line, xe, q.y1, xe, q.y0, DIM, 3.2)
+        p.base = put_figure(g, Line, q.x0, ye, q.x1, ye, art.theme.dim, 3.2)
+        other := put_figure(g, Line, xe, q.y1, xe, q.y0, art.theme.dim, 3.2)
         show_piece(g, ptr([p.base, other]), time_s(g, 0.8))
         return time_s(g, 0.8)
     case "space":
@@ -932,7 +932,7 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
         j := 1 if p.data_buf.len > 0 and p.data_buf[0].is_quoted else 0
         message := canonical("words",text_data(p, j))
         size_hint := 44.0 * p.size_hint * k
-        p.base = put_figure(g, ValueLabel, p.x, p.y + 0.95 * size_hint, 0.0, f32(SANS), p.color if p.color != 0 else INK)
+        p.base = put_figure(g, ValueLabel, p.x, p.y + 0.95 * size_hint, 0.0, f32(SANS), p.color if p.color != 0 else art.theme.ink)
         e.figures[p.base].radius = size_hint
         e.figures[p.base].dash = 2.0
         e.figures[p.base].note = p.data_buf[0].content if j == 1 else ""
@@ -956,13 +956,13 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
             return misspelled(p, tr("axis name = 0..100 with increasing endpoints","eje nombre = 0..100 con extremos crecientes"))
         interval := parse_float(text_data(p, 2)) ifnull nice_step((p.b - p.a) / 6.0)
         y := axis_y(g, i)
-        p.base = put_figure(g, Line, p.x, y, p.x + p.w, y, DIM, 3.4)
+        p.base = put_figure(g, Line, p.x, y, p.x + p.w, y, art.theme.dim, 3.4)
         show_piece(g, ptr([p.base]), time_s(g, 0.9))
         for v in axis_label(g, interval, p.a, p.b):
             x := x_at(g, i, v)
             pause := 0.5 * (v - p.a) / (p.b - p.a)
-            animate(g, put_figure(g, Line, x, y - 12.0 * k, x, y + 12.0 * k, DIM, 3.4), ALPHA, 1.0, 0.4, pause)
-            animate(g, write_text(g, parse_number(f32(v)), x, y + 58.0 * k, 26.0 * k, DIM, MONO, 0.5), ALPHA, 1.0, 0.4, pause)
+            animate(g, put_figure(g, Line, x, y - 12.0 * k, x, y + 12.0 * k, art.theme.dim, 3.4), ALPHA, 1.0, 0.4, pause)
+            animate(g, write_text(g, parse_number(f32(v)), x, y + 58.0 * k, 26.0 * k, art.theme.dim, MONO, 0.5), ALPHA, 1.0, 0.4, pause)
         return time_s(g, 0.9)
     case "band", "range":
         p.inside = try find_piece(g, text_data(p, 0), p.source_line)
@@ -973,7 +973,7 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
         x0 := x_at(g, p.inside, p.a)
         x1 := x_at(g, p.inside, p.b)
         if p.category == "range":
-            color := p.color if p.color != 0 else CACHE
+            color := p.color if p.color != 0 else art.theme.secondary
             for x in [x0, x1]:
                 _ = put_figure(g, Line, x, y + 13.0 * z, x, y - 196.0 * z, color, 4.0, dash = 6.75)
             show_piece(g, p.figures, 0.7)
@@ -987,14 +987,14 @@ func create_piece(g: *Scene, i: i64) -> f64|ScriptError: # Return the time neede
         for j, another in g.pieces:
             if j != i and another.category == "band" and another.on_screen and another.inside == p.inside and (another.a == p.a or another.b == p.b):
                 attached = true
-        p.base = put_figure(g, Rectangle, x0, y - 114.0 * z, x1 if attached else x0, y - 30.0 * z, p.color if p.color != 0 else DATA)
+        p.base = put_figure(g, Rectangle, x0, y - 114.0 * z, x1 if attached else x0, y - 30.0 * z, p.color if p.color != 0 else art.theme.accent)
         if attached:
             animate(g, p.base, ALPHA, 0.9, 0.3)
             return 0.3
         animate(g, p.base, ALPHA, 0.85, 0.0)
         animate(g, p.base, X1, x1, time_s(g, 0.9))
-        p.tip_a = write_text(g, parse_number(f32(p.a)), tip(g, p.inside, p.a, false), y - 127.0 * z, 30.0 * z, INK, MONO, 0.5)
-        p.tip_b = write_text(g, parse_number(f32(p.b)), tip(g, p.inside, p.b, true), y - 127.0 * z, 30.0 * z, INK, MONO, 0.5)
+        p.tip_a = write_text(g, parse_number(f32(p.a)), tip(g, p.inside, p.a, false), y - 127.0 * z, 30.0 * z, art.theme.ink, MONO, 0.5)
+        p.tip_b = write_text(g, parse_number(f32(p.b)), tip(g, p.inside, p.b, true), y - 127.0 * z, 30.0 * z, art.theme.ink, MONO, 0.5)
         for f in [p.tip_a, p.tip_b]:
             animate(g, f, ALPHA, 1.0, 0.3, time_s(g, 0.9))
         return time_s(g, 0.9) + 0.3
@@ -1043,7 +1043,7 @@ priv func create_child(g: *Scene, i: i64) -> f64|ScriptError: # Children of a pl
     p.inside = try find_piece(g, text_data(p, 0), p.source_line)
     container := ptr(g.pieces[p.inside])
     p.plot = container.plot
-    color := p.color if p.color != 0 else DATA
+    color := p.color if p.color != 0 else art.theme.accent
     if p.plot < 0:
         return ScriptError{p.source_line, "'" + local_word("pieces",p.category) + tr("' requires a chart or space, and '","' va en un gráfico o en un espacio, y '") + container.identifier + tr("' is ","' es ") + local_word("pieces",container.category)}
     q := e.plots[p.plot]
@@ -1076,7 +1076,7 @@ priv func create_child(g: *Scene, i: i64) -> f64|ScriptError: # Children of a pl
             animate(g, f, ALPHA, 1.0, 0.4, span * 0.8)
         show_piece(g, ptr([p.base]), span)
     case "point":
-        p.base = put_figure(g, PointOn, f32(number_data(p, 1, 0.0)), 0.0, 0.0, 11.0, p.color if p.color != 0 else INK)
+        p.base = put_figure(g, PointOn, f32(number_data(p, 1, 0.0)), 0.0, 0.0, 11.0, p.color if p.color != 0 else art.theme.ink)
         e.figures[p.base].ref[0] = container.base
         animate(g, p.base, ALPHA, 1.0, 0.3)
         span = 0.3
@@ -1089,13 +1089,13 @@ priv func create_child(g: *Scene, i: i64) -> f64|ScriptError: # Children of a pl
         if numbers.len < 2 or numbers.len % 2 != 0:
             return misspelled(p, tr("points d = chart 1 1.2 / 2 1.9 / 3 3.2","puntos d = grafico 1 1.2 / 2 1.9 / 3 3.2"))
         for j in 0..numbers.len / 2:
-            f := put_figure(g, Circle, plot_x(q, numbers[2 * j]), plot_y(q, numbers[2 * j + 1]), 0.0, 9.0, p.color if p.color != 0 else INK)
+            f := put_figure(g, Circle, plot_x(q, numbers[2 * j]), plot_y(q, numbers[2 * j + 1]), 0.0, 9.0, p.color if p.color != 0 else art.theme.ink)
             append(part_id(p, "" + (j + 1)), f)
             animate(g, f, ALPHA, 1.0, 0.25, 0.06 * f64(j))
             p.base = f
         span = 0.25 + 0.06 * f64(numbers.len / 2 - 1)
     case "tangent", "secant":
-        p.base = put_figure(g, Tangent if p.category == "tangent" else Secant, 0.0, 0.0, 260.0, 0.0, p.color if p.color != 0 else CACHE, 5.0)
+        p.base = put_figure(g, Tangent if p.category == "tangent" else Secant, 0.0, 0.0, 260.0, 0.0, p.color if p.color != 0 else art.theme.secondary, 5.0)
         e.figures[p.base].ref[0] = container.base
         if p.category == "secant":
             e.figures[p.base].ref[1] = g.pieces[try find_piece(g, text_data(p, 1), p.source_line)].base
@@ -1103,7 +1103,7 @@ priv func create_child(g: *Scene, i: i64) -> f64|ScriptError: # Children of a pl
     case "area":
         if not range_of(text_data(p, 1), ptr(p.a), ptr(p.b)):
             return misspelled(p, tr("area a = curve 0..2, or use rectangles: parts 8","area a = curva 0..2, o con rectángulos: partes 8"))
-        p.base = put_figure(g, Area, f32(p.a), f32(option_of(p, "parts", 0.0)), f32(p.a), 0.0, p.color if p.color != 0 else MEMORY)
+        p.base = put_figure(g, Area, f32(p.a), f32(option_of(p, "parts", 0.0)), f32(p.a), 0.0, p.color if p.color != 0 else art.theme.blue)
         e.figures[p.base].ref[0] = container.base
         if e.figures[p.base].final_state[Y0] > 0.5: # Reveal rectangles gradually at full size.
             starts_at(g, p.base, X1, f32(p.b))
@@ -1156,7 +1156,7 @@ priv func create_child(g: *Scene, i: i64) -> f64|ScriptError: # Children of a pl
                         animate(g, another.base, PROGRESS, 1.0, span)
         case "ball":
             c.category = BALL
-            c.color = p.color if p.color != 0 else INK
+            c.color = p.color if p.color != 0 else art.theme.ink
             c.initial[X0] = f32(number_data(p, 1, 0.0))
             c.initial[Y0] = f32(number_data(p, 2, 0.0))
             c.initial[X1] = f32(number_data(p, 3, 0.0))
@@ -1241,7 +1241,7 @@ priv func validate_verb(g: *Scene, t: &listview[Token], r: i64) -> ScriptError?:
                 if canonical("words",d.content) == "into":
                     limit = j + 3
                     break
-        usage_flags = tr("color: data orange cache green bad pink memory blue thread violet ink dim #rrggbb","color: dato naranja cache verde mal rosa memoria azul hilo violeta tinta tenue #rrggbb")
+        usage_flags = tr("color: accent secondary alert orange green pink blue violet ink dim #rrggbb","color: acento secundario alerta naranja verde rosa azul violeta tinta tenue #rrggbb")
         if n > limit and named_color(t[limit].content) is u32:
             limit += 1
     case "sweep":
@@ -1337,7 +1337,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
             animate(g, base, SCALE_FACTOR, 1.0, 0.4, 0.35)
             return 0.75
         m := figure_bounds(g, figures)
-        frame_data := put_figure(g, Rectangle, m.x0 - 12.0, m.y0 - 12.0, m.x1 + 12.0, m.y1 + 12.0, 0, 5.0, g.pieces[k].color if g.pieces[k].color != 0 else DATA, 8.0)
+        frame_data := put_figure(g, Rectangle, m.x0 - 12.0, m.y0 - 12.0, m.x1 + 12.0, m.y1 + 12.0, 0, 5.0, g.pieces[k].color if g.pieces[k].color != 0 else art.theme.accent, 8.0)
         animate(g, frame_data, ALPHA, 1.0, 0.25)
         animate(g, frame_data, ALPHA, 0.0, 0.35, time_s(g, 1.0) - 0.35)
         return time_s(g, 1.0)
@@ -1350,7 +1350,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
                 if g.graph.figures[f].shape is Line:
                     animate(g, f, STROKE_WIDTH, g.graph.figures[f].final_state[STROKE_WIDTH] * 1.7, 0.5)
             return 0.5
-        color := named_color(t[2].content if t.len > 2 else "data") ifnull DATA
+        color := named_color(t[2].content if t.len > 2 else "data") ifnull art.theme.accent
         m := figure_bounds(g, figures)
         if g.pieces[k].tip_a >= 0 and g.pieces[k].category != "band": # Move the highlight.
             f := g.pieces[k].tip_a
@@ -1385,7 +1385,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
             for x in p.subparts[j].figures:
                 animate(g, x, ALPHA, 1.0 if within else 0.35, time_s(g, 0.4))
         if p.tip_a < 0:
-            p.tip_a = put_figure(g, Rectangle, p.x + 6.0, y0, p.x + p.w - 6.0, y1, 0, 2.4, DATA, 8.0)
+            p.tip_a = put_figure(g, Rectangle, p.x + 12, y0, p.x + 19, y1, art.theme.accent, 0, 0, 3)
             animate(g, p.tip_a, ALPHA, 0.8, time_s(g, 0.4))
         else:
             animate(g, p.tip_a, ALPHA, 0.8, time_s(g, 0.4))
@@ -1394,10 +1394,10 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
         return time_s(g, 0.4)
     case "paint":
         figures := try figures_of(g, owner, source_line)
-        color := named_color(t[2].content if t.len > 2 else "") ifnull return excess(source_line, t[2].content if t.len > 2 else "", tr("data orange cache green bad pink memory blue thread violet ink dim #rrggbb","dato naranja cache verde mal rosa memoria azul hilo violeta tinta tenue #rrggbb"))
+        color := named_color(t[2].content if t.len > 2 else "") ifnull return excess(source_line, t[2].content if t.len > 2 else "", tr("accent secondary alert orange green pink blue violet ink dim #rrggbb","acento secundario alerta naranja verde rosa azul violeta tinta tenue #rrggbb"))
         for f in figures:
             q := g.graph.figures[f]
-            if q.color == PANEL or q.shape is Photo|Space or q.shape is Body or q.shape is ValueLabel and q.dash < 0.0:
+            if q.color == art.theme.panel or q.shape is Photo|Space or q.shape is Body or q.shape is ValueLabel and q.dash < 0.0:
                 continue
             style_of(g, f, color, time_s(g, 0.4))
             if q.shape is Rectangle and q.piece >= 0 and g.pieces[q.piece].category == "grid":
@@ -1426,7 +1426,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
                     x := s[X0] + g.graph.figures[f].box.x0
                     y := s[Y0] + 0.45 * size_hint
                     g.current = k
-                    line_origin := put_figure(g, Line, x + width_of(g, l[:offset_at], size_hint, font_id), y, x + width_of(g, l[:offset_at + owner.len], size_hint, font_id), y, named_color(t[2].content if t.len > 2 else "bad") ifnull BAD, 6.0)
+                    line_origin := put_figure(g, Line, x + width_of(g, l[:offset_at], size_hint, font_id), y, x + width_of(g, l[:offset_at + owner.len], size_hint, font_id), y, named_color(t[2].content if t.len > 2 else "bad") ifnull art.theme.alert, 6.0)
                     show_piece(g, ptr([line_origin]), time_s(g, 0.5))
                     return time_s(g, 0.5)
         return ScriptError{source_line, tr("No visible text contains '","nada en la pantalla dice '") + owner + "'"}
@@ -1443,7 +1443,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
                         has_any = true
                         lines := q.figures
                         for f in lines:
-                            ball := put_figure(g, Pulse, 0.0, 0.0, 0.0, 6.0, DATA)
+                            ball := put_figure(g, Pulse, 0.0, 0.0, 0.0, 6.0, art.theme.accent)
                             g.graph.figures[ball].ref[0] = f
                             starts_at(g, ball, PROGRESS, 0.0)
                             animate(g, ball, ALPHA, 1.0, 0.0, t0)
@@ -1457,7 +1457,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
                     if q.identifier == "layer" + (j + 1):
                         for f in q.figures:
                             color := g.graph.figures[f].color
-                            style_of(g, f, DATA, 0.12, t0 - 0.1)
+                            style_of(g, f, art.theme.accent, 0.12, t0 - 0.1)
                             style_of(g, f, color, 0.4, t0 + 0.1)
             return t0 + 0.4
         t0 := 0.0
@@ -1469,7 +1469,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
                     has_any = true
                     spans := q.figures
                     for f in spans:
-                        ball := put_figure(g, Pulse, 0.0, 0.0, 0.0, 9.0, DATA)
+                        ball := put_figure(g, Pulse, 0.0, 0.0, 0.0, 9.0, art.theme.accent)
                         g.graph.figures[ball].ref[0] = f
                         starts_at(g, ball, PROGRESS, 0.0)
                         animate(g, ball, ALPHA, 1.0, 0.0, t0)
@@ -1492,7 +1492,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
         if p.category == "grid":
             columns := i64(p.a)
             row_count := i64(p.b)
-            passes: array[u32, 5] = [DATA, CACHE, THREAD, MEMORY, BAD]
+            passes: array[u32, 5] = [art.theme.accent, art.theme.secondary, art.theme.violet, art.theme.blue, art.theme.alert]
             width_px := parse_int(t[3].content if t.len > 3 else "") ifnull 0
             if mode_id != "rows" and (mode_id != "blocks" or width_px < 1):
                 return ScriptError{source_line, tr("Use: sweep grid rows, or sweep grid blocks 6","se escribe: recorre grilla filas, o recorre grilla bloques 6")}
@@ -1530,7 +1530,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
                 m1 := g.graph.figures[p.subparts[end_value - 1].figures[0]].final_state
                 offset_at := interval * f64(q)
                 if comb < 0:
-                    comb = put_figure(g, Rectangle, m0[X0] - 4.0, m0[Y0] - 8.0, m1[X1] + 4.0, m1[Y1] + 8.0, 0, 5.0, INK, 6.0)
+                    comb = put_figure(g, Rectangle, m0[X0] - 4.0, m0[Y0] - 8.0, m1[X1] + 4.0, m1[Y1] + 8.0, 0, 5.0, art.theme.ink, 6.0)
                     animate(g, comb, ALPHA, 1.0, 0.1)
                 else:
                     animate(g, comb, X0, m0[X0] - 4.0, min(interval * 0.4, 0.25), offset_at)
@@ -1538,14 +1538,14 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
                 for j in start_value..end_value:
                     for f in p.subparts[j].figures:
                         if g.graph.figures[f].shape is Rectangle:
-                            style_of(g, f, color if color != 0 else DATA, 0.12, offset_at + min(interval * 0.4, 0.25))
+                            style_of(g, f, color if color != 0 else art.theme.accent, 0.12, offset_at + min(interval * 0.4, 0.25))
                             animate(g, f, BLEND, 0.35, 0.12, offset_at + min(interval * 0.4, 0.25))
             animate(g, comb, ALPHA, 0.0, 0.2, span)
             return span + 0.1
         first_item := p.subparts[i64(a) - 1].figures[0]
         s := g.graph.figures[first_item].final_state
         last_item := g.graph.figures[p.subparts[i64(b) - 1].figures[0]].final_state
-        cursor := put_figure(g, Rectangle, s[X0] - 3.0, s[Y0] - 6.0, s[X1] + 3.0, s[Y1] + 6.0, 0, 4.0, INK, 5.0)
+        cursor := put_figure(g, Rectangle, s[X0] - 3.0, s[Y0] - 6.0, s[X1] + 3.0, s[Y1] + 6.0, 0, 4.0, art.theme.ink, 5.0)
         animate(g, cursor, ALPHA, 1.0, 0.1)
         animate(g, cursor, X0, last_item[X0] - 3.0, span, 0.0, true)
         animate(g, cursor, X1, last_item[X1] + 3.0, span, 0.0, true)
@@ -1554,7 +1554,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
             for f in p.subparts[j].figures:
                 if g.graph.figures[f].shape is Rectangle:
                     pause := span * (f64(j) - a + 1.0) / n
-                    style_of(g, f, color if color != 0 else DATA, 0.15, pause)
+                    style_of(g, f, color if color != 0 else art.theme.accent, 0.15, pause)
                     animate(g, f, BLEND, 0.35, 0.15, pause)
         return span + 0.1
     case "fly": # Move a cell value to its new location and keep it there.
@@ -1588,7 +1588,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
         if k < 2 or k + 2 >= t.len:
             return ScriptError{source_line, tr("Use: sum a.1 a.3 into d.2 7","se escribe: suma a.1 a.3 en d.2 7")}
         target_index := t[k + 1].content
-        color := named_color(t[k + 3].content if t.len > k + 3 else "") ifnull DATA
+        color := named_color(t[k + 3].content if t.len > k + 3 else "") ifnull art.theme.accent
         span := time_s(g, 1.1)
         travel := span * 0.65
         destination := try figures_of(g, target_index, source_line)
@@ -1611,7 +1611,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
         g.current = try find_piece(g, target_index, source_line)
         q := ptr(g.pieces[g.current])
         size_hint := 28.0 * q.size_hint * q.k
-        replacement := write_text(g, t[k + 2].content, (arrives[X0] + arrives[X1]) / 2.0, (arrives[Y0] + arrives[Y1]) / 2.0 + 0.35 * size_hint, size_hint, INK, MONO, 0.5)
+        replacement := write_text(g, t[k + 2].content, (arrives[X0] + arrives[X1]) / 2.0, (arrives[Y0] + arrives[Y1]) / 2.0 + 0.35 * size_hint, size_hint, art.theme.ink, MONO, 0.5)
         for x in destination[1:]:
             animate(g, x, ALPHA, 0.0, 0.15, max(travel - 0.2, 0.0))
         animate(g, replacement, ALPHA, 1.0, 0.25, travel)
@@ -1624,7 +1624,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
         p := ptr(g.pieces[k])
         g.current = k
         places: &list[i64] = heap([])
-        color := DATA
+        color := art.theme.accent
         with_color := false
         for x in t[2:]:
             j := parse_int(x.content)
@@ -1740,7 +1740,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
             step_list += 1
         interval := time_s(g, 0.8 * f64(max(step_list, 1))) / f64(max(step_list, 1))
         offset_at := 0.0
-        style_of(g, p.subparts[x].figures[0], DATA, 0.2)
+        style_of(g, p.subparts[x].figures[0], art.theme.accent, 0.2)
         if p.symbols[y].1 != y:
             return ScriptError{source_line, tr("The chain does not reach the root; check the parents or use fewer than 100 steps","la cadena no llega a la raíz; revisá los padres o usá menos de 100 pasos")}
         while p.symbols[x].1 != x:
@@ -1749,8 +1749,8 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
                 grandparent := p.symbols[p.symbols[x].1].1
                 animate(g, f, X1, g.graph.figures[p.subparts[grandparent].figures[0]].final_state[X0], interval * 0.4, offset_at)
                 p.symbols[x].1 = grandparent
-            style_of(g, f, DATA, 0.1, offset_at)
-            ball := put_figure(g, Pulse, 0.0, 0.0, 0.0, 13.0, DATA)
+            style_of(g, f, art.theme.accent, 0.1, offset_at)
+            ball := put_figure(g, Pulse, 0.0, 0.0, 0.0, 13.0, art.theme.accent)
             g.graph.figures[ball].ref[0] = f
             starts_at(g, ball, PROGRESS, 0.0)
             leaving := offset_at + (interval * 0.45 if shorten else 0.0)
@@ -1760,7 +1760,7 @@ func perform(g: *Scene, t: &listview[Token], source_line: i64) -> f64|ScriptErro
             animate(g, ball, ALPHA, 0.0, 0.0, leaving + elapsed)
             x = p.symbols[x].1
             offset_at += interval
-            style_of(g, p.subparts[x].figures[0], DATA, 0.15, offset_at - 0.1)
+            style_of(g, p.subparts[x].figures[0], art.theme.accent, 0.15, offset_at - 0.1)
         return offset_at
     case "rotate", "look":
         k := try find_piece(g, owner, source_line)
@@ -1840,7 +1840,7 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
         old_value := figures[1]
         s := e.figures[old_value].final_state
         size_hint := 30.0 * p.size_hint * p.k
-        color := e.palette[i64(s[TINT] + 0.5)] if s[TINT] >= 0.0 else INK
+        color := e.palette[i64(s[TINT] + 0.5)] if s[TINT] >= 0.0 else art.theme.ink
         f := write_text(g, replacement, s[X0], s[Y0], size_hint, color, MONO, 0.5)
         for q in p.subparts: # Update the cell, row and column with the new number.
             for x in q.figures:
@@ -1850,7 +1850,7 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
         animate(g, f, ALPHA, 1.0, 0.3, 0.15)
         box := figures[0]
         prior_value := e.figures[box].border
-        style_of(g, box, DATA, 0.2)
+        style_of(g, box, art.theme.accent, 0.2)
         style_of(g, box, prior_value, 0.6, 0.5)
         return 0.5
     case "strip":
@@ -1859,7 +1859,7 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
             return ScriptError{source_line, tr("To change a cell: ","para cambiar una celda: ") + p.identifier + ".3 -> 7"}
         box := e.figures[figures[0]].final_state
         size_hint := 28.0 * p.size_hint * p.k
-        f := write_text(g, replacement, (box[X0] + box[X1]) / 2.0, (box[Y0] + box[Y1]) / 2.0 + 0.35 * size_hint, size_hint, INK, MONO, 0.5)
+        f := write_text(g, replacement, (box[X0] + box[X1]) / 2.0, (box[Y0] + box[Y1]) / 2.0 + 0.35 * size_hint, size_hint, art.theme.ink, MONO, 0.5)
         for x in figures[1:]:
             animate(g, x, ALPHA, 0.0, 0.2)
         animate(g, f, ALPHA, 1.0, 0.25, 0.1)
@@ -1890,7 +1890,7 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
                 animate(g, old_item, X0, x, span)
                 if val == (p.b if final else p.a):
                     continue
-                new_item := write_text(g, parse_number(f32(val)), from_index, e.figures[old_item].final_state[Y0], 30.0 * g.pieces[p.inside].k, INK, MONO, 0.5) # Fade out the previous item as the new one arrives.
+                new_item := write_text(g, parse_number(f32(val)), from_index, e.figures[old_item].final_state[Y0], 30.0 * g.pieces[p.inside].k, art.theme.ink, MONO, 0.5) # Fade out the previous item as the new one arrives.
                 animate(g, new_item, X0, x, span)
                 animate(g, old_item, ALPHA, 0.0, 0.35, 0.2)
                 animate(g, new_item, ALPHA, 1.0, 0.35, 0.45)
@@ -1939,7 +1939,7 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
         p.source_lines = lines_of(g, replacement, 40.0 * p.size_hint, SANS, 1600.0)
         clear(p.figures)
         for j, l in p.source_lines:
-            f := write_rich_text(g, l, p.x + p.w / 2.0, p.y + p.h / 2.0 + (f32(i32(j)) - f32(i32(p.source_lines.len)) / 2.0 + 0.72) * 1.35 * size_hint, size_hint, p.color if p.color != 0 else INK, 0.5, ptr(enabled))
+            f := write_rich_text(g, l, p.x + p.w / 2.0, p.y + p.h / 2.0 + (f32(i32(j)) - f32(i32(p.source_lines.len)) / 2.0 + 0.72) * 1.35 * size_hint, size_hint, p.color if p.color != 0 else art.theme.ink, 0.5, ptr(enabled))
             starts_at(g, f, PROGRESS, 0.0)
             animate(g, f, ALPHA, 1.0, 0.0, time_s(g, 1.05) * (0.25 / 1.05))
             animate(g, f, PROGRESS, 1.0, time_s(g, 1.05) * (0.8 / 1.05), time_s(g, 1.05) * (0.25 / 1.05), true)
@@ -1977,7 +1977,7 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
                     animate(g, f, ALPHA, 0.0, span * 0.3)
                 a += 1
             else:
-                f := write_text(g, new_values[b], p.x + 38.0 * p.k, p.y + 38.0 * p.k + 0.7 * size_hint + f32(i32(b)) * 1.5 * size_hint, size_hint, INK, MONO)
+                f := write_text(g, new_values[b], p.x + 38.0 * p.k, p.y + 38.0 * p.k + 0.7 * size_hint + f32(i32(b)) * 1.5 * size_hint, size_hint, art.theme.ink, MONO)
                 paint_code(g, f, new_values[b], columns)
                 starts_at(g, f, PROGRESS, 0.0)
                 animate(g, f, ALPHA, 1.0, 0.0, span * 0.6)

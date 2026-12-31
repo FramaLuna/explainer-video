@@ -126,7 +126,7 @@ priv func read_paint(m: *VM,v: PyValue,fallback: u32) -> Paint2:
     return Paint2{colors=colors,degrees=angular,radial=r,local=true}
 
 priv func read_style(m: *VM,d: *DrawingFrame,b: &listview[PyValue],is_line: bool,arrow: bool) -> Style2:
-    color := read_paint(m,b[0],INK)
+    color := read_paint(m,b[0],art.theme.ink)
     border := read_paint(m,b[1],0)
     nothing := Paint2{color=0}
     e := Style2{radius=option2(m,b[4]),background=color,border=border,width_px=option2(m,b[2],3),opacity=d.opacity*option2(m,b[3],1),dash=option2(m,b[5]),stroke=option2(m,b[6],1),glow=option2(m,b[7]),shadow=option2(m,b[8]),arrow=arrow}
@@ -458,7 +458,7 @@ priv func geometry_py(m: *VM,d: *DrawingFrame,identifier: &strview,a: &listview[
             arc2(s,x,y,w,h)
     c := paint2(p,s,e) if m.error == "" else Box{}
     if d.validate and e.opacity > 0.15 and not empty(c):
-        pose := Pose{box=extent2(p,c),round_shape=identifier == "circle" or identifier == "ellipse"}
+        pose := Pose{source=m.line_number,box_shape=identifier == "rect",box=extent2(p,c),round_shape=identifier == "circle" or identifier == "ellipse"}
         if not pose.round_shape and s.pts.len > 0 and identifier != "rect":
             for j in 0..4:
                 pose.points[j] = s.pts[j*(s.pts.len-1)/3]
@@ -518,7 +518,7 @@ priv func draw_2d(m: *VM,identifier: &strview,args: &listview[PyValue],leaving: 
         c = geometry_py(m,d,identifier,a[:n],e,option2(m,b[4]))
     if m.error == "":
         if d.validate and e.opacity > 0.15 and not empty(c) and (identifier == "heatmap" or identifier == "image" or identifier == "dots" or identifier == "segments"):
-            append(d.output_data.poses,Pose{box=extent2(p,c)})
+            append(d.output_data.poses,Pose{source=m.line_number,box=extent2(p,c)})
         touch_py(d,extent2(p,c))
     return none_py()
 
@@ -783,7 +783,7 @@ priv func draw_tex(m: *VM,d: *DrawingFrame,x: f32,y: f32,content: &strview,size_
         if j+1 == f.pieces.len or f.inks[j] != f.inks[j+1]:
             style := e
             if f.inks[j] != 0:
-                style.background = Paint2{color=f.inks[j]}
+                style.background = Paint2{color=formula_color(f.inks[j])}
             total = union_box(total,paint2(p,s,style))
             s = begin2(p)
             s.m = mat

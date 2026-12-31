@@ -364,8 +364,8 @@ priv func above(e: *SceneGraph, v: *View, f: i64, t: f64, x: f64, y: f64, height
 
 priv func height_color(u: f64, color: u32) -> u32:
     if color != 0:
-        return blend_colors(blend_colors(0xff121116, color, 0.55), color, f32(u))
-    return blend_colors(MEMORY, CACHE, f32(u * 2.0)) if u < 0.5 else blend_colors(CACHE, DATA, f32(u * 2.0 - 1.0))
+        return blend_colors(blend_colors(art.theme.paper, color, 0.55), color, f32(u))
+    return blend_colors(art.theme.blue, art.theme.secondary, f32(u * 2.0)) if u < 0.5 else blend_colors(art.theme.secondary, art.theme.accent, f32(u * 2.0 - 1.0))
 
 func paint_body(p: *Painter, e: *SceneGraph, v: *View, f: i64, t: f64):
     g := ptr(e.figures[f])
@@ -551,11 +551,11 @@ func paint_space(p: *Painter, e: *SceneGraph, f: i64, s: State, t: f64) -> Box:
             while u <= end_value + 1e-9:
                 a := V3{u, q.c, q.z0} if axis_name == 0 else V3{q.a, u, q.z0}
                 b := V3{u, q.d, q.z0} if axis_name == 0 else V3{q.b, u, q.z0}
-                line3(p, v, project(v, world(v, a)), project(v, world(v, b)), 1.6, BORDER, 1.0)
+                line3(p, v, project(v, world(v, a)), project(v, world(v, b)), 1.6, art.theme.border, 1.0)
                 u += increment
         o := V3{q.a, q.c, q.z0}
         for b in [V3{q.b, q.c, q.z0}, V3{q.a, q.d, q.z0}, V3{q.a, q.c, q.z1}]:
-            line3(p, v, project(v, world(v, o)), project(v, world(v, b)), 3.0, DIM, 1.0005)
+            line3(p, v, project(v, world(v, o)), project(v, world(v, b)), 3.0, art.theme.dim, 1.0005)
     for iteration in 0..2: # Draw opaque geometry first, then each transparent piece separately.
         for h in f + 1..e.figures.len:
             if not e.figures[h].shape is Body or e.figures[h].ref[0] != f:
@@ -637,7 +637,7 @@ func paint_space(p: *Painter, e: *SceneGraph, f: i64, s: State, t: f64) -> Box:
                     continue # Occluded.
                 content := identifier if j == 2 else parse_number(f32(q.a + (q.b - q.a) * u if k == 0 else q.c + (q.d - q.c) * u if k == 1 else q.z1))
                 run_length: f32 = -22.0 if k == 2 and j == 1 else 0.0
-                touched = union_box(touched, draw_label(p, e, content, c.x + run_length * p.k, c.y + 9.0 * p.k, 28.0 if j == 2 else 22.0, INK if j == 2 else DIM, SANS if j == 2 else MONO, 0.5, s[ALPHA]))
+                touched = union_box(touched, draw_label(p, e, content, c.x + run_length * p.k, c.y + 9.0 * p.k, 28.0 if j == 2 else 22.0, art.theme.ink if j == 2 else art.theme.dim, SANS if j == 2 else MONO, 0.5, s[ALPHA]))
     return touched
 
 func nice_step(x: f64) -> f64: # Choose 1, 2 or 5 times a power of ten.

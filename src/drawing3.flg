@@ -291,7 +291,7 @@ priv func draw_3d(m: *VM,s: &strview,a: &listview[PyValue],leaving: bool) -> PyV
     extra := 1 if s == "surface3" or s == "curve3" else 0
     b := a[a.len-9-extra:]
     stroke := clamp(n3(m,b[8]),0.0,1.0)
-    color: u32 = 0xff3b82f6
+    color: u32 = art.theme.blue
     if b[0].value_type != PyNone and not (s == "surface3" and (is_list_py(b[0]) or b[0].value_type == PyFunction)):
         color = color_py(m,b[0])
     q.appearance = Appearance3{color,clamp(n3(m,b[1])*d.opacity,0.0,1.0),max(n3(m,b[3]),n3(m,b[6])*0.1),n3(m,b[4]),n3(m,b[2]) != 0,n3(m,b[5]),0}
@@ -461,7 +461,7 @@ priv func draw_surface3(m: *VM,q: *World3,a: &listview[PyValue],color: PyValue):
     if not q.validate and increment > 0 and not q.appearance.wireframe:
         if increment == 1:
             increment = max(1,n/12)
-        q.appearance.color = INK
+        q.appearance.color = art.theme.ink
         q.appearance.opacity *= 0.45
         for j in 0..=n:
             if j%increment != 0 and j != n:

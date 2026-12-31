@@ -1,0 +1,130 @@
+# Scene styles are copied by value. Each render worker selects its own
+# copy before calling drawing code or measuring glyphs.
+use typeface
+use fs
+use math
+
+type Theme:
+    paper: u32 = 0xff121116
+    bottom: u32 = 0xff121116
+    panel: u32 = 0xff1d1e26
+    border: u32 = 0xff363842
+    ink: u32 = 0xfff4f1ea
+    dim: u32 = 0xffa0a1af
+    code: u32 = 0xffdcdde6
+    accent: u32 = 0xffffb454
+    secondary: u32 = 0xff49bca4
+    alert: u32 = 0xffee6379
+    warning: u32 = 0xfff78392
+    blue: u32 = 0xff82aff0
+    violet: u32 = 0xffb59ce5
+    files: array[&strview,3] = ["","",""]
+    heights: array[f32,3] = [660,1420,660]
+    title_size: f32 = 38
+    title_align: f32
+    title_font: i64 = 2
+    title_color: &strview = "ink"
+
+context art:
+    theme: Theme
+
+func light_paper(c: u32) -> bool:
+    return ((c >> 16) and 255)*299 + ((c >> 8) and 255)*587 + (c and 255)*114 > 135000
+
+func style_header(s: *Theme,key: &strview,value: &strview,n: i64) -> ScriptError?:
+    t := tokenize_action(value)
+    if t.len == 0:
+        return ScriptError{n,tr("Missing style value","Falta el valor de estilo")}
+    if key == "background" or key == "palette":
+        if t.len > (2 if key == "background" else 5):
+            return ScriptError{n,tr("Use one or two background colors and up to five palette colors","Usá uno o dos colores de fondo y hasta cinco de paleta")}
+        for i,v in t:
+            c := named_color(v.content) ifnull return ScriptError{n,tr("Use a color such as #194968","Usá un color como #194968")}
+            if key == "background":
+                if i == 0:
+                    s.paper = c
+                s.bottom = c
+            elif i == 0:
+                s.accent = c
+            elif i == 1:
+                s.secondary = c
+            elif i == 2:
+                s.blue = c
+            elif i == 3:
+                s.alert = c
+                s.warning = c
+            else:
+                s.violet = c
+        if key == "background":
+            light := light_paper(blend_colors(s.paper,s.bottom,0.5))
+            s.ink = 0xff101729 if light else 0xfff4f1ea
+            s.dim = blend_colors(s.paper,s.ink,0.69)
+            s.panel = blend_colors(s.paper,s.ink,0.07)
+            s.border = blend_colors(s.paper,s.ink,0.26)
+            s.code = blend_colors(s.paper,s.ink,0.89)
+    elif key == "font":
+        role := canonical("choices",t[0].content)
+        if t.len != 2 or not contains(words("sans mono bold"),role):
+            return ScriptError{n,tr("Use font: sans MyFont.ttf","Usá fuente: sans MiFuente.ttf")}
+        file := t[1].content
+        if file_name(file) != file or not (ends_with(lower(file),".ttf") or ends_with(lower(file),".otf")):
+            return ScriptError{n,tr("Put a TTF or OTF beside the script","Poné un TTF u OTF junto al guion")}
+        s.files[0 if role == "sans" else 1 if role == "mono" else 2] = heap(file)
+    else:
+        for v in t:
+            word := canonical("choices",v.content)
+            size := parse_float(v.content)
+            if size is f64 and size >= 0 and size <= 100:
+                s.title_size = f32(size)
+            elif word == "left" or word == "center" or word == "right":
+                s.title_align = 0 if word == "left" else 0.5 if word == "center" else 1
+            elif word == "sans" or word == "mono" or word == "bold":
+                s.title_font = 0 if word == "sans" else 1 if word == "mono" else 2
+            elif named_color(v.content) is u32:
+                s.title_color = heap(v.content)
+            else:
+                return ScriptError{n,tr("Use title: 44 bold center accent or title: 0","Usá titulo: 44 negrita centro acento o titulo: 0")}
+    return null
+
+func scene_fonts(g: *Scene,defaults: &list[Font],cache: *&map[&strview,Font]):
+    e := ptr(g.graph)
+    e.fonts = heap(defaults[:])
+    for i,file in e.theme.files:
+        if file == "":
+            continue
+        if not contains(cache.*,file):
+            data := read_file(g.directory+file)
+            if data is FsError:
+                abort_with_error(tr("Cannot read font ","No pude leer la fuente ")+file)
+            font := decode_font(data)
+            if font is FontError:
+                abort_with_error(file+" "+font)
+            cache.*[file] = font
+        f := cache.*[file] ifnull defaults[i]
+        e.fonts[i] = f
+        edges := glyph_outline(f,glyph_of(f,72),1)
+        height: f32 = 0
+        for edge in edges:
+            height = max(height,abs(edge.from.y))
+        free(edges)
+        if height > 0:
+            e.theme.heights[i] = height
+    art.theme = e.theme
+
+# Recolor cached TeX outlines at paint time so two scenes can share a formula.
+func formula_color(c: u32) -> u32:
+    switch c:
+    case 0xfff88a00:
+        return art.theme.accent
+    case 0xff14b8a6:
+        return art.theme.secondary
+    case 0xffff7b9f:
+        return art.theme.warning
+    case 0xff7fa9f5:
+        return art.theme.blue
+    case 0xffd0b3ff:
+        return art.theme.violet
+    case 0xffa39c94:
+        return art.theme.dim
+    case:
+        return c

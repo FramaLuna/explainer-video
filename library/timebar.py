@@ -2,7 +2,7 @@
 # es: Armá una barra de tiempo con intervalos (inicio, fin, color) en una escala común.
 # sample: progress 0.73
 def timebar(x,y,width,height,events,clock,limit):
-    rect(x,y,width,height,color="#233148",radius=0.08*height)
+    rect(x,y,width,height,color="panel",radius=0.08*height)
     for start,end,color in events:
         stop=min(end,clock,limit)
         if stop>start:
@@ -16,9 +16,9 @@ def draw(progress=0):
         events=[]
         for k in range(3):
             start=k*(delay+2)
-            events.append((start,start+delay,"#ff7892"))
-            events.append((start+delay,start+delay+2,"#59dfbf"))
+            events.append((start,start+delay,"alert"))
+            events.append((start+delay,start+delay+2,"secondary"))
         timebar(1,4.6-2.4*i,14,1.2,events,min(15*progress,3*(delay+2)),15)
-    for x,c,label in [(4,"#ff7892","Espera" if language=="es" else "Wait"),(10,"#59dfbf","Trabajo" if language=="es" else "Work")]:
+    for x,c,label in [(4,"alert","Espera" if language=="es" else "Wait"),(10,"secondary","Trabajo" if language=="es" else "Work")]:
         circle(x-1.6,6.85,0.25,color=c)
         text(x,6.85,label,size=56)

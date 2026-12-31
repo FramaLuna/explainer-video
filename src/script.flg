@@ -10,19 +10,6 @@ type error ScriptError:
     source_line: i64
     message: &strview
 
-BACKGROUND: u32 = 0xff121116
-PANEL: u32 = 0xff1d1b22
-BORDER: u32 = 0xff45414c
-INK: u32 = 0xfff2ece1
-DIM: u32 = 0xffa39c94
-NAME: u32 = 0xffcfc7bc
-DATA: u32 = 0xfff88a00
-CACHE: u32 = 0xff14b8a6
-BAD: u32 = 0xffe8336a
-LIGHT_BAD: u32 = 0xffff7b9f
-MEMORY: u32 = 0xff3b82f6
-THREAD: u32 = 0xffd0b3ff
-
 SANS = 0
 MONO = 1
 BOLD = 2
@@ -104,6 +91,7 @@ type Scene: # One scene in the script.
     graph: SceneGraph
     page_breaks: &list[f64] = heap([])
     warnings: &list[&strview] = heap([])
+    suggestions: &list[&strview] = heap([])
     plates: &list[(f64, i64, i64)] = heap([]) # Time, zone and source line.
     measure_only: bool
     small_type: bool
@@ -160,6 +148,7 @@ func parse_script(filename: &strview) -> Script|ScriptError|FsError:
     read_lexicon(script.lexicon, script.directory+"lexicon.txt")
     read_lexicon(script.lexicon, script.directory+"lexico.txt")
     in_paragraph := false
+    defaults := Theme{}
     marker := ""
     for k, raw_data in split(content, "\n"):
         line_text := trim_end(raw_data)
@@ -167,12 +156,16 @@ func parse_script(filename: &strview) -> Script|ScriptError|FsError:
         if line_text.len == 0 or starts_with(line_text, "//"):
             in_paragraph = in_paragraph and line_text.len > 0
             continue
-        if header:
+        if (header or script.scenes.len > 0 and script.scenes[script.scenes.len-1].paragraphs.len == 0) and line_text[0] != ' ':
             colon := find(line_text,":")
             if colon is i64:
                 key := canonical("header",trim(line_text[:colon]))
                 value := trim(line_text[colon+1:])
-                if key == "language":
+                if contains(words("background palette font title"),key):
+                    style := ptr(defaults) if header else ptr(script.scenes[script.scenes.len-1].graph.theme)
+                    try style_header(style,key,value,source_line)
+                    continue
+                if header and key == "language":
                     if seen_language or not voice_identifier(value):
                         return ScriptError{source_line,tr("Use one supported language code, e.g. language: en","Usá un solo código de idioma admitido, por ejemplo idioma: es")}
                     seen_language = true
@@ -180,7 +173,7 @@ func parse_script(filename: &strview) -> Script|ScriptError|FsError:
                     if lang.override == "":
                         lang.ui = lang.speech
                     continue
-                if key == "voice":
+                if header and key == "voice":
                     if seen_voice or value == "":
                         return ScriptError{source_line,tr("Specify one voice","Indicá una sola voz")}
                     seen_voice = true
@@ -190,6 +183,7 @@ func parse_script(filename: &strview) -> Script|ScriptError|FsError:
         if starts_with(line_text, "# "):
             subparts := split(line_text[2:], "|")
             c := Scene{directory = script.directory, first_line = source_line}
+            c.graph.theme = defaults
             c.identifier = heap(trim(subparts[0]))
             if subparts.len > 1:
                 c.title = heap(trim(subparts[1]))
@@ -294,22 +288,26 @@ func named_color(identifier: &strview) -> u32?:
             color = (color << 4) or u32(d)
         return color
     switch canonical("colors",identifier):
-    case "night":
-        return BACKGROUND
-    case "data", "orange":
-        return DATA
-    case "cache", "green":
-        return CACHE
-    case "bad", "pink":
-        return BAD
+    case "panel":
+        return art.theme.panel
+    case "black":
+        return 0xff000000
+    case "night", "paper":
+        return art.theme.paper
+    case "data", "orange", "accent":
+        return art.theme.accent
+    case "cache", "green", "secondary":
+        return art.theme.secondary
+    case "bad", "pink", "alert":
+        return art.theme.alert
     case "memory", "blue":
-        return MEMORY
+        return art.theme.blue
     case "thread", "violet":
-        return THREAD
+        return art.theme.violet
     case "ink", "white":
-        return INK
+        return art.theme.ink
     case "dim", "gray":
-        return DIM
+        return art.theme.dim
     case:
         return null
 
@@ -361,7 +359,7 @@ func animate(g: *Scene, f: i64, property_id: i64, end_value: f32, span: f64, pau
     s.* = end_value
 
 func scale_of(font_id: i64, size_hint: f32) -> f32: # Font size in pixels at 1080p.
-    capital: f32 = 1420.0 if font_id == MONO else 660.0
+    capital := art.theme.heights[font_id]
     return 0.7 * size_hint / capital
 
 func write_text(g: *Scene, content: &strview, x: f32, y: f32, size_hint: f32, color: u32, font_id: i64, align: f32 = 0.0) -> i64: # Horizontal alignment runs from 0 (left) through 0.5 (center) to 1 (right). The baseline is y.
@@ -459,25 +457,25 @@ func paint_code(g: *Scene, f: i64, line_text: &strview, columns: &listview[&strv
     n := e.figures[f].start_value
     while k < line_text.len:
         start_value := k
-        color := NAME
+        color := art.theme.code
         if line_text[k] == '#' or line_text[k] == '/' and k + 1 < line_text.len and line_text[k + 1] == '/':
             k = line_text.len
-            color = DIM
+            color = art.theme.dim
         elif line_text[k] == '"' or line_text[k] == '\'':
             c := line_text[k]
             k += 1
             while k < line_text.len and line_text[k] != c:
                 k += 1
             k = min(k + 1, line_text.len)
-            color = CACHE
+            color = art.theme.secondary
         elif is_letter(line_text[k]):
             while k < line_text.len and is_letter(line_text[k]):
                 k += 1
             word_text := line_text[start_value:k]
             if contains(KEYWORDS, " " + word_text + " "):
-                color = INK
+                color = art.theme.ink
             elif contains(columns, word_text):
-                color = DATA
+                color = art.theme.accent
         else:
             k += 1
         for j in start_value..k:
@@ -690,7 +688,7 @@ func arrange(g: *Scene, paragraph: i64, action_data: i64) -> ScriptError?: # Fro
             height_px[z] = max(height_px[z], sum_of)
     x0: f32 = 90.0
     all_items: f32 = 1740.0
-    top_y: f32 = 120.0 if g.title.len > 0 else 60.0
+    top_y: f32 = max(120.0,art.theme.title_size+72) if g.title.len > 0 else 60.0
     available := 1030.0 - top_y
     midpoint := used[LEFT] or used[CENTER] or used[RIGHT]
     half_height := max(max(height_px[LEFT], height_px[CENTER]), height_px[RIGHT])
@@ -865,8 +863,11 @@ func assemble(g: *Scene) -> ScriptError?:
     g.current = -1
     camera := put_figure(g, Camera, 960.0, 540.0, 0.0, 0.0, 0)
     starts_at(g, camera, ALPHA, 1.0)
+    style := art.theme
+    if style.title_size == 0:
+        g.title = ""
     if g.title.len > 0:
-        title := write_text(g, g.title, 57.0, 78.0, 29.0, DIM, SANS)
+        title := write_text(g,g.title,57+1806*style.title_align,52+style.title_size*0.7,style.title_size,named_color(style.title_color) ifnull style.ink,style.title_font,style.title_align)
         animate(g, title, ALPHA, 1.0, 0.4)
     g.source_line = g.first_line
     try arrange(g, 0, 0)
@@ -1030,7 +1031,7 @@ func validate(g: *Scene): # Layout diagnostics
         d.subparts = []
         free(d.check_memory)
         if d.larger < 0.03 and d.reported.len == 0:
-            drawing_warning(g,d,"unused",tr("Drawing uses less than 3% of its space; adjust view or redistribute the space","el dibujo usa menos del 3% de su lugar; ajustá vista o repartí el espacio"),d.initial)
+            append(g.suggestions,heap(tr("Check the scale of the drawing on line ","Revisá la escala del dibujo del renglón ")+e.figures[d.figure].source_line))
         check_clock(g,d)
 
 # An initial value or an animation of another parameter leaves the clock fixed.
@@ -1071,6 +1072,8 @@ priv func visible_motion(before: &listview[Pose], after: &listview[Pose]) -> boo
     dots := 0
     moving_dots := 0
     for i in 0..min(before.len,after.len):
+        if before[i].source != after[i].source:
+            continue
         a := before[i].box
         b := after[i].box
         if b.x1 < 0 or b.y1 < 0 or b.x0 > 1920 or b.y0 > 1080:
@@ -1079,6 +1082,8 @@ priv func visible_motion(before: &listview[Pose], after: &listview[Pose]) -> boo
         h := clamp(b.y1-b.y0,0,1080)
         dx := max(abs(b.x0-a.x0),abs(b.x1-a.x1))
         dy := max(abs(b.y0-a.y0),abs(b.y1-a.y1))
+        if after[i].box_shape and abs(b.x0+b.x1-a.x0-a.x1)+abs(b.y0+b.y1-a.y0-a.y1) < 4:
+            continue
         if after[i].round_shape:
             if abs(b.x0+b.x1-a.x0-a.x1)+abs(b.y0+b.y1-a.y0-a.y1) < 12:
                 continue
@@ -1176,7 +1181,14 @@ priv func check_pacing(g: *Scene):
                 for pose in e.drawings[q.category].poses:
                     append(after,pose)
             elif not q.shape is TextShape|ValueLabel:
-                append(after,Pose{box=Box{i64(m.x0),i64(m.y0),i64(m.x1),i64(m.y1)},round_shape=q.shape is Circle})
+                if q.shape is PointOn:
+                    chart := e.plots[q.plot]
+                    x := plot_x(chart,f64(s[X0]))
+                    y := plot_y(chart,elevation(e,q.ref[0],t,f64(s[X0])))
+                    m = Bounds{x-s[Y1],y-s[Y1],x+s[Y1],y+s[Y1]}
+                elif q.shape is FunctionPlot:
+                    m.x1 = m.x0 + (m.x1-m.x0)*s[PROGRESS]
+                append(after,Pose{source= -f,box=Box{i64(m.x0),i64(m.y0),i64(m.x1),i64(m.y1)},round_shape=q.shape is Circle,box_shape=q.shape is Rectangle})
             if not has_any:
                 source_line = q.source_line
             has_any = true
@@ -1236,7 +1248,7 @@ priv func check_pacing(g: *Scene):
         if no_pieces >= 7 and not blank:
             append(g.warnings, heap(tr("line ","renglón ") + source_line + tr(": blank screen around ",": pantalla vacía cerca de ") + fixed(t, 1) + tr(" s; show something with @ or combine clear with the new content"," s; mostrá algo con @ o juntá limpia con lo nuevo")))
             blank = true
-        if still > 40 and t < final_state - PARAGRAPH_GAP and not unchanged and poor < 20 and has_any:
+        if still > 40 and t < final_state - PARAGRAPH_GAP and not unchanged and has_any:
             append(g.warnings, heap(tr("line ","renglón ") + source_line + tr(": over 10 s still from ",": más de 10 s sin movimiento desde ") + fixed(t - 10.0, 1) + tr(" s; show the process running through this passage"," s; mostrá el proceso en marcha durante este pasaje")))
             unchanged = true
     g.motion /= f64(sample_count)
@@ -1250,7 +1262,7 @@ priv func check_pacing(g: *Scene):
     if plus >= 4:
         append(g.warnings, heap(tr("line ","renglón ") + initial + tr(": slideshow (",": diapositivas (") + plus + tr(" consecutive images or texts without motion); animate the same piece or zoom into a detail during narration"," imágenes o textos seguidos sin movimiento); animá la misma pieza o acercá un detalle durante la explicación")))
     if worst >= 28 and (plus < 4 or where_at != initial) and (not unchanged or narrow):
-        append(g.warnings, heap(tr("line ","renglón ") + where_at + tr(": sparse screen from ",": pantalla pobre desde ") + fixed(when_at, 1) + tr(" s (less than "," s (menos del ") + (tr("2.5%","2,5%") if narrow else "7%") + tr(" without motion for "," sin movimiento durante ") + fixed(f64(worst) / 4.0, 1) + tr(" s); use zoom or animate the mechanism"," s); usá acerca o animá el mecanismo")))
+        append(g.suggestions, heap(tr("line ","renglón ") + where_at + tr(": sparse screen from ",": pantalla pobre desde ") + fixed(when_at, 1) + tr(" s (less than "," s (menos del ") + (tr("2.5%","2,5%") if narrow else "7%") + tr(" without motion for "," sin movimiento durante ") + fixed(f64(worst) / 4.0, 1) + tr(" s); use zoom or animate the mechanism"," s); usá acerca o animá el mecanismo")))
 
 func excess(source_line: i64, word_text: &strview, opts: &strview) -> ScriptError:
     hint_text: &strview = ""
@@ -1563,7 +1575,7 @@ func group_action(g: *Scene,k: i64,t: &listview[Token]) -> f64|ScriptError:
         animate(g,0,BLEND,f32(e.focuses.len),span)
     else:
         g.current = k
-        color := named_color(t[2].content if t.len > 2 else "data") ifnull DATA
+        color := named_color(t[2].content if t.len > 2 else "data") ifnull art.theme.accent
         frame_data := put_figure(g,Rectangle,0,0,0,0,0,4,color,8)
         e.figures[frame_data].ref[0] = p.base
         e.figures[frame_data].note = identifier
@@ -1625,7 +1637,7 @@ priv func collision(g: *Scene,d: *ScriptDrawing,key: &strview,msg: &strview,t: f
         return
     prior := d.collisions[key] ifnull {t,t,a,b}
     start := prior.0 if t-prior.1 < 0.3 else t
-    if t-start >= 0.95 or t-start >= 0.45 and a == prior.2 and b == prior.3 or t <= d.initial+0.4:
+    if t-start >= 0.95 or t-start >= 0.45 and a == prior.2 and b == prior.3 or t < d.initial+0.4 and d.changeset.len > 0 and t < d.changeset[0].start_value and not d.compiled.uses_time:
         drawing_warning(g,d,key,msg,start)
     d.collisions[key] = {start,t,a,b}
 

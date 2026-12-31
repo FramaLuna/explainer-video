@@ -75,6 +75,7 @@ type Tween:
     constant_speed: bool # Constant speed.
 
 type SceneGraph:
+    theme: Theme
     drawings: &list[*ScriptDrawing] = heap([])
     focuses: &list[DrawingFocus] = heap([])
     backgrounds: &list[i64] = heap([])
@@ -246,6 +247,7 @@ type GlyphKey:
     nothing: u32
 
 type Painter: # One per worker.
+    active_graph: *SceneGraph
     drawing_memory: Arena
     drawing_brush: *Brush? = null
     canvas: *Canvas
@@ -693,7 +695,21 @@ priv func focus_camera(p: *Painter, e: *SceneGraph, t: f64): # The camera is the
     p.cy = s[Y0]
     p.k = p.base * s[SCALE_FACTOR] if s[SCALE_FACTOR] != 1.0 else p.base
 
+priv func select_style(p: *Painter,e: *SceneGraph):
+    if p.active_graph != e:
+        p.active_graph = e
+        art.theme = e.theme
+        clear(p.stored)
+        brush := p.drawing_brush
+        if brush is *Brush:
+            clear(brush.pair_count)
+        p.canvas.background = e.theme.paper
+        p.canvas.bottom = e.theme.bottom
+        clear_canvas(p.canvas)
+        commit_base(p.canvas)
+
 func begin_frame(p: *Painter, e: *SceneGraph, start_value: f64, end_value: f64, empty_base: bool = false) -> i64: # Paint static figures into the base and return the first changing figure.
+    select_style(p,e)
     l := p.canvas
     first_item := 0
     while first_item < e.figures.len and not changes(e, first_item, start_value, end_value):
@@ -718,6 +734,7 @@ func begin_frame(p: *Painter, e: *SceneGraph, start_value: f64, end_value: f64, 
     return first_item
 
 func draw_at(p: *Painter, e: *SceneGraph, first_item: i64, t: f64):
+    select_style(p,e)
     l := p.canvas
     focus_camera(p, e, t)
     restore_base(l)

@@ -21,7 +21,7 @@ def draw(progress=0): rect(0,0,900,600) ==> d.progres -> 4 | 1 | did you mean "?
 def draw():\n    with group("piece"): rect(1,1,900,600) ==> mark d.peice | 1 | available: piece
 def draw(): text(-120,0,"edge") ==> wait 1 | 0 | off screen
 def draw(): text(900,500,"shade",size=12) ==> wait 1 | 0 | small text
-def draw(): circle(1,1,1) ==> wait 1 | 0 | uses less
+def draw(): circle(1,1,1) ==> wait 1 | 0 | suggestion .*scale
 def draw(x=0): rect(0,0,1/(x-1),1) ==> d.x -> 2 for 1 linear | 1 | case.py:1: division by zero
 def draw(): rect(0,0,1200,800) ==> wait 1 | 0 | motion 0%
 def draw(): rect(time,0,1200,800) ==> wait 1 | 0 | motion 0%

@@ -207,7 +207,7 @@ check("cell avance 0", "        señala d.mitocondria1\n", "es")
 
 # The 1.0 Python corpus uses a group that only exists between the endpoints.
 legacy = sorted((FIXTURES / "python").glob("p??.py"))
-assert len(legacy) == 20
+assert len(legacy) == 21
 for path in [*legacy, FIXTURES / "python/cuarto.py"]:
     shutil.copy(path, OUT)
 for path in legacy:
@@ -322,4 +322,4 @@ for code, en, es in [
     path = program("error", "def draw():\n    " + code)
     check(path.stem, language="en", error=en)
     check(path.stem, language="es", error=es)
-print("Passed 20 legacy and 20 English programs, plus bilingual errors")
+print("Passed 21 drawing fixtures and 20 English programs, plus bilingual errors")

@@ -26,6 +26,7 @@ type Canvas:
     w: i64
     h: i64
     background: u32
+    bottom: u32
     base: &list[u32]
     surface_pixels: &list[u32]
     nv12: &list[u8]
@@ -521,7 +522,7 @@ func filled(n: i64, val: $T) -> &list[$T]:
 
 export func canvas(w: i64, h: i64, background: u32) -> *Canvas:
     color := background or 0xff000000
-    return heap(Canvas{w = w, h = h, background = color, base = filled(w * h, color), surface_pixels = filled(w * h, color), nv12 = filled(w * h * 3 / 2, u8(0)),
+    return heap(Canvas{w = w, h = h, background = color, bottom = color, base = filled(w * h, color), surface_pixels = filled(w * h, color), nv12 = filled(w * h * 3 / 2, u8(0)),
         accum = heap([]), start_value = heap([]), end_value = heap([]), point_list = heap([]), paths = heap([]), sides = heap([]), missing = Box{0, 0, w, h}})
 
 func use_rust(l: *Canvas, filename: &strview):
@@ -539,7 +540,11 @@ func pixel_color(e: *byte, k: i64) -> u32:
     return channel_byte(f64_at(e, k + 2).*) or (channel_byte(f64_at(e, k + 1).*) << 8) or (channel_byte(f64_at(e, k).*) << 16) or 0xff000000
 
 func clear_canvas(l: *Canvas): # Start a new base.
-    paint_run(ptr(l.surface_pixels[0]) as *byte, l.w * l.h, l.background, 256)
+    if l.background == l.bottom:
+        paint_run(ptr(l.surface_pixels[0]) as *byte, l.w * l.h, l.background, 256)
+    else:
+        for y in 0..l.h:
+            paint_run(ptr(l.surface_pixels[y*l.w]) as *byte,l.w,blend_colors(l.background,l.bottom,f32(y)/f32(l.h)),256)
 
 func commit_base(l: *Canvas): # Commit everything drawn so far to the base.
     _ = memcpy(ptr(l.base[0]) as *byte, ptr(l.surface_pixels[0]) as *byte, l.w * l.h * 4)

@@ -65,7 +65,7 @@ priv func free_drawing(p: *Painter):
     free(p.drawing_memory)
 
 func render_batches(w: *Job, worker_index: i64): # Workers take batches in round-robin order.
-    p := painter(w.height_px, BACKGROUND)
+    p := painter(w.height_px, art.theme.paper)
     defer free_drawing(p)
     width_px := w.height_px * 16 / 9
     k := worker_index
@@ -105,7 +105,7 @@ func abort_with_error(message: &strview) -> never:
     exit(1)
 
 func sheet(e: *SceneGraph, filename: &strview): # Screen after each action.
-    p := painter(360, BACKGROUND)
+    p := painter(360, art.theme.paper)
     defer free_drawing(p)
     n := e.moments.len
     width_px := 3 * 640
@@ -141,7 +141,7 @@ priv func frame_strip(e: *SceneGraph, start_value: f64, end_value: f64, n: i64, 
     preview_sheet(views,[],n,filename)
 
 priv func preview_sheet(views: &listview[Thumbnail],labels: &listview[&strview],columns: i64,filename: &strview):
-    p := painter(270, BACKGROUND)
+    p := painter(270, art.theme.paper)
     defer free_drawing(p)
     width_px := columns*480
     height_px := (views.len+columns-1)/columns*300
@@ -154,9 +154,9 @@ priv func preview_sheet(views: &listview[Thumbnail],labels: &listview[&strview],
         for y in 0..300:
             if y == 270:
                 clear_canvas(p.canvas)
-                _ = draw_label(p, e, labels[j] if labels.len > 0 else fixed(t, 2) + " s", 240.0, 21.0, 68.0, INK, MONO, 0.5, 1.0)
+                _ = draw_label(p, e, labels[j] if labels.len > 0 else fixed(t, 2) + " s", 240.0, 21.0, 68.0, art.theme.ink, MONO, 0.5, 1.0)
             for x in 0..480:
-                c := BORDER if x == 479 else p.canvas.surface_pixels[(y % 270) * 480 + x]
+                c := art.theme.border if x == 479 else p.canvas.surface_pixels[(y % 270) * 480 + x]
                 offset_at := ((j/columns*300+y)*width_px+j%columns*480+x) * 4
                 pixel_count[offset_at] = u8((c >> 16) and 255)
                 pixel_count[offset_at + 1] = u8((c >> 8) and 255)
@@ -192,7 +192,7 @@ func overview_sheet(script: *Script, filename: &strview): # Overflow continues o
                     add_views(ptr(views), ptr(c.graph), start_value, t - 0.02)
                     start_value = t
             add_views(ptr(views), ptr(c.graph), start_value, end_value)
-    p := painter(270, BACKGROUND)
+    p := painter(270, art.theme.paper)
     defer free_drawing(p)
     no_point := filename[:filename.len - path_extension(filename).len]
     part_id := 0
@@ -206,7 +206,7 @@ func overview_sheet(script: *Script, filename: &strview): # Overflow continues o
             for y in 0..270:
                 for x in 0..480:
                     border := x == 479 or y == 269
-                    c := BORDER if border else p.canvas.surface_pixels[y * 480 + x]
+                    c := art.theme.border if border else p.canvas.surface_pixels[y * 480 + x]
                     offset_at := ((k / 4 * 270 + y) * 1920 + k % 4 * 480 + x) * 4
                     pixel_count[offset_at] = u8((c >> 16) and 255)
                     pixel_count[offset_at + 1] = u8((c >> 8) and 255)
@@ -388,12 +388,13 @@ func main():
             print(tr("Voice: ","voz: "), how_many, tr(" sentence, "," oración, ") if how_many == 1 else tr(" sentences, "," oraciones, "), fixed(seconds, 1), tr(" s of audio in "," s de audio en "), fixed(clock() - t1, 1), " s", " ("+speech_device.name+")" if speech_device.name != "" else "")
     t2 := clock()
     fonts := load_fonts()
+    font_cache: &map[&strview,Font] = heap({})
     total_duration := 0.0
     warnings := 0
     failure_code := false
     for c in script.scenes:
         c.measure_only = check_only and cli_option("-sheets", "").len == 0 and cli_option("-sheet", "").len == 0 and not contains(lang.arguments, "-frames")
-        c.graph.fonts = fonts
+        scene_fonts(c,fonts,font_cache)
         for p in c.paragraphs:
             append(c.voices, speak(p.content, script.lexicon, voices))
         worst := assemble(c)
@@ -405,6 +406,8 @@ func main():
             print("  ", c.identifier, "  ", fixed(c.graph.span, 1), tr(" s  motion "," s  movimiento "), fixed(c.motion * 100.0, 0), tr("%  average screen coverage ","%  pantalla media "), fixed(c.occupancy * 100.0, 1), "%")
         for a in c.warnings:
             print("  ! ", c.identifier, ", ", a)
+        for tip in c.suggestions:
+            print(tr("  suggestion ","  sugerencia "),c.identifier,", ",tip)
         warnings += c.warnings.len
         total_duration += c.graph.span
     if failure_code:

@@ -46,6 +46,38 @@ One two three four {{start}}five six seven eight {{arrive}}nine ten eleven.
                 assert b"0 warnings" in result.stdout, result
 
 
+def styles(folder):
+    # The same glyph ids must use the current scene's font on review sheets.
+    import shutil
+    shutil.copy(HERE.parent / "src/fonts/CascadiaMono.ttf", folder / "Custom Font.ttf")
+    for lang, headers in [
+        ("en", ("background", "palette", "title", "font", "bold center accent")),
+        ("es", ("fondo", "paleta", "titulo", "fuente", "negrita centro acento")),
+    ]:
+        bg, palette, title, font, options = headers
+        script = folder / (lang + ".script")
+        script.write_text(f"""language: en
+{bg}: #121116
+{palette}: #ffb454 #49bca4
+{title}: 42 {options}
+# a | Example
+A first scene with a title.
+    @ text t = "Example"
+# b | Hidden
+{bg}: #fefefe #eeeedd
+{font}: sans "Custom Font.ttf"
+{title}: 0
+Second scene.
+    @ text t = "Example"
+# c
+Back to the first style.
+    @ text t = "Example"
+""", encoding="utf8")
+        subprocess.run([VIDEO, script, "-check", "-sheet", folder / (lang + ".png")],
+                       check=True, timeout=15, stdout=subprocess.DEVNULL)
+    assert (folder / "en.png").read_bytes() == (folder / "es.png").read_bytes()
+
+
 def pixels(folder):
     images = []
     for lang in ("en", "es"):
@@ -75,6 +107,7 @@ with tempfile.TemporaryDirectory() as temp:
     cues(folder)
     print("Both sets of diagnostics passed")
     if "--cases" not in sys.argv:
+        styles(folder)
         still_frame(folder)
         pixels(folder)
         print("English and Spanish sheets match byte for byte")
