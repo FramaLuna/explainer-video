@@ -14,14 +14,14 @@ La bolita va y viene en línea recta. {sube}Si levantás la vista, ahí está el
 Vamos a trabajar sobre una hoja. {uno}Hacé girar una aguja azul, como si fuera la de un reloj que anda al revés. {dos}Al lado, poné otra igual, de color rosa.
     @ dibujo g = giros vuelta 0
     @uno g.vuelta -> 1 durante 5 lineal
-    @dos g.segundo -> 1
+    @dos g.segundo -> 1 durante 1.1
 
 Las dos arrancan apuntando a la derecha. {giran}En el tiempo que la azul da una vuelta, la rosa da otra en sentido contrario. {pausa}Frená las dos acá.
     @giran g.vuelta -> 2 durante 4 lineal
     @pausa g.vuelta -> 2.15 durante 1.2
 
 {mira}Mirá cuánto subió la punta azul desde la línea del medio. La rosa bajó exactamente lo mismo. {prueba}Probá en otra posición. Son imágenes en un espejo, así que las alturas siempre se compensan.
-    @mira g.partes -> 1
+    @mira g.partes -> 1 durante 1.1
     @prueba g.vuelta -> 2.64 durante 4
 
 # suma | Una aguja viaja con la otra

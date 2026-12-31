@@ -46,6 +46,34 @@ One two three four {{start}}five six seven eight {{arrive}}nine ten eleven.
                 assert b"0 warnings" in result.stdout, result
 
 
+def continuous(folder):
+    # An unrelated cue and a paragraph gap must not stop the first track.
+    (folder / "code" / "track.py").write_text("""def draw(t=0, other=0):
+    view(0, 16, 0, 9)
+    rect(t, 3, 2, 3, color="orange")
+""", encoding="utf8")
+    script = folder / "timing.script"
+    body = """language: en
+# motion
+One two three {other}four five six seven eight nine ten.
+    @ drawing g = track fullscreen
+    @ g.t -> 7
+    @other g.other -> 1
+
+One two three {again}four five six seven eight nine ten.
+    @again g.t -> 14
+"""
+    durations = []
+    for moving in (True, False):
+        script.write_text(body if moving else re.sub(r"^    @.*?g\..*$", "", body, flags=re.M),
+                          encoding="utf8")
+        out = subprocess.check_output([VIDEO, script, "-check"], encoding="utf8", timeout=10)
+        durations.append(re.search(r"motion  ([0-9.]+) s", out)[1])
+        if moving:
+            assert int(re.search(r"motion (\d+)%", out)[1]) > 80, out
+    assert durations[0] == durations[1], durations
+
+
 def styles(folder):
     # The same glyph ids must use the current scene's font on review sheets.
     import shutil
@@ -105,6 +133,7 @@ with tempfile.TemporaryDirectory() as temp:
     cases(folder, "es", "es/cases.txt", "caso")
     cases(folder, "en", "cases.txt", "case")
     cues(folder)
+    continuous(folder)
     print("Both sets of diagnostics passed")
     if "--cases" not in sys.argv:
         styles(folder)

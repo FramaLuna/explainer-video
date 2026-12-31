@@ -950,6 +950,8 @@ func assemble(g: *Scene) -> ScriptError?:
         d.final_state = min(d.final_state,e.span)
         if d.compiled.uses_time:
             append(e.animations,Tween{d.figure,BLEND,0,1,d.initial,d.final_state,true})
+    for d in e.drawings:
+        follow_voice(e,d,min(g.t-0.5-PARAGRAPH_GAP,d.final_state))
     sort_animations(e)
     for d in e.drawings:
         try check_groups(e,d)
@@ -1257,7 +1259,7 @@ priv func check_pacing(g: *Scene):
         append(g.warnings,heap(tr("Mostly still. Run the process while speaking and show what changes","Casi toda la escena está quieta. Hacé correr el proceso mientras hablás y mostrá qué cambia")))
     for d in e.drawings:
         if clicks(d):
-            append(g.warnings,heap(tr("Repeated short steps with gaps. Play events continuously with until next linear","Pasos cortos con pausas repetidas. Animá los eventos de corrido con hasta siguiente lineal")))
+            append(g.warnings,heap(tr("Repeated short steps with gaps. Remove short durations so each change runs to the next one","Pasos cortos con pausas repetidas. Sacá las duraciones cortas para que cada cambio llegue al siguiente")))
             break
     if plus >= 4:
         append(g.warnings, heap(tr("line ","renglón ") + initial + tr(": slideshow (",": diapositivas (") + plus + tr(" consecutive images or texts without motion); animate the same piece or zoom into a detail during narration"," imágenes o textos seguidos sin movimiento); animá la misma pieza o acercá un detalle durante la explicación")))
@@ -1297,6 +1299,10 @@ type ParameterChange:
     end_value: f64
     linear: bool
     group_name: &strview = ""
+    follow: bool
+    tween: i64
+    incoming: f64 = 1
+    outgoing: f64 = 1
 
 type ScriptDrawing:
     compiled: *Program
@@ -1345,12 +1351,53 @@ priv func blend_parameter(a: *Arena, x: PyValue, y: PyValue, u: f64) -> PyValue:
         return v
     return x if u < 0.5 else y
 
+# Resolve after the voice has placed every paragraph. An open segment never
+# pushes a cue or a paragraph back, even when it crosses a long pause.
+priv func follow_voice(e: *SceneGraph,d: *ScriptDrawing,stop: f64):
+    last_change: &map[i64,i64] = heap({})
+    defer free(last_change)
+    for j in 0..d.changeset.len:
+        c := ptr(d.changeset[j])
+        if c.idx < 0:
+            continue
+        if c.follow:
+            c.end_value = max(c.start_value,stop)
+            e.animations[c.tween].t1 = c.end_value
+        i := last_change[c.idx] ifnull -1
+        last_change[c.idx] = j
+        if i >= 0 and d.changeset[i].follow:
+            prev := ptr(d.changeset[i])
+            prev.end_value = c.start_value
+            e.animations[prev.tween].t1 = c.start_value
+            c.prior_value = prev.after
+    # Match the physical velocity on both sides of each join. The harmonic
+    # mean keeps the curve monotone. Reverse direction through zero speed.
+    clear(last_change)
+    for j in 0..d.changeset.len:
+        c := ptr(d.changeset[j])
+        if not c.follow or c.linear or c.after.value_type != PyNumber or c.prior_value.value_type != PyNumber or c.end_value <= c.start_value:
+            continue
+        i := last_change[c.idx] ifnull -1
+        last_change[c.idx] = j
+        if i < 0:
+            continue
+        prev := ptr(d.changeset[i])
+        if prev.end_value != c.start_value:
+            continue
+        x := (prev.after.n-prev.prior_value.n)/(prev.end_value-prev.start_value)
+        y := (c.after.n-c.prior_value.n)/(c.end_value-c.start_value)
+        prev.outgoing = 2*y/(x+y) if x*y > 0 else 0
+        c.incoming = 2*x/(x+y) if x*y > 0 else 0
+
 priv func parameter_at(a: *Arena, d: *ScriptDrawing, k: i64, t: f64, group_name: &strview = "") -> PyValue:
     for c in reverse d.changeset:
         if c.idx == k and c.group_name == group_name and t >= c.start_value:
             if t >= c.end_value:
                 return c.after
             u := (t-c.start_value)/(c.end_value-c.start_value)
+            if c.follow and not c.linear:
+                u += u*(1-u)*((1-u)*(c.incoming-1)-u*(c.outgoing-1))
+                return blend_parameter(a,c.prior_value,c.after,u)
             return blend_parameter(a,c.prior_value,c.after,u if c.linear else ease(u))
     return d.initials[k] if k >= 0 else number_py(1.0)
 
@@ -1361,10 +1408,10 @@ priv func as_color(v: PyValue) -> PyValue:
             return PyValue{PyColor,f64(color)}
     return v
 
-priv func change_parameter(g: *Scene,d: *ScriptDrawing,k: i64,v: PyValue,span: f64,group_name: &strview = ""):
+priv func change_parameter(g: *Scene,d: *ScriptDrawing,k: i64,v: PyValue,span: f64,group_name: &strview = "",follow: bool = false):
     prior_value := parameter_at(d.compiled.mem,d,k,g.t,group_name)
     x := as_color(prior_value) if v.value_type == PyColor else prior_value
-    append(d.changeset,ParameterChange{k,x,v,g.t,g.t+span,g.linear,group_name})
+    append(d.changeset,ParameterChange{k,x,v,g.t,g.t+span,g.linear,group_name,follow,g.graph.animations.len,1,1})
     animate(g,d.figure,BLEND,f32(d.changeset.len),span,0.0,g.linear)
 
 func display_parameter(signature: &strview, name: &strview) -> &strview:
@@ -1421,7 +1468,7 @@ func assign_drawing(g: *Scene,d: *ScriptDrawing,t: &listview[Token],only: &strvi
                 for item in prev_item.obj.v:
                     if item.value_type != PyNumber:
                         return ScriptError{g.source_line,tr("Only lists of numbers can be interpolated","solo se interpolan listas de números")}
-            change_parameter(g,d,k,v,span)
+            change_parameter(g,d,k,v,span,"",g.during == 0)
     return null
 
 func create_drawing(g: *Scene,p: *Piece,direct: &strview = "") -> f64|ScriptError:

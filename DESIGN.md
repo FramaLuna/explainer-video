@@ -10,7 +10,7 @@ The `drawing s = room progress 0` action looks for `code/room.py` beside the scr
 
 `s.progress -> 24 for 4 linear` animates one parameter at constant speed. `s -> progress 3 turn 90 for 2` changes several together. Interpolate numbers and lists, blend colors and switch strings. A `meanwhile` action leaves the timeline free for other changes. Parameters called `enter` and `exit` let the author control the drawing's appearance and disappearance.
 
-On an update, `until arrival linear` ends at the same recorded word time as `@arrival`. The next spoken marker after the action starts defines `until next`, falling back to the paragraph end. Use `until end` to reach the end directly. Existing default durations still apply without a timing suffix.
+On an update, `until arrival linear` ends at the same recorded word time as `@arrival`. The next spoken marker after the action starts defines `until next`, falling back to the paragraph end. Use `until end` to reach the end directly. An untimed drawing update runs in the background until that parameter changes again or the scene narration ends. Resolve these tracks after placing the paragraphs. Numeric tracks use monotone cubic interpolation with a common velocity at each join. Explicit durations retain their previous behavior.
 
 The example in [the reference](guide/reference-en.md#custom-drawings-in-motion) calculates a light field once, then draws successive columns and rotates an arrow. Named groups expose parts of a drawing to the script. For instance, `flash s.lamp` highlights just the lamp. The [light example](examples/light/) builds on the same idea with a 3D room and a cross section.
 

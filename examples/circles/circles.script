@@ -16,14 +16,14 @@ It goes back and forth in a straight line. {raise}Look down from above and you c
 Let's draw on a sheet of paper. {first}Spin a blue hand like the hand of a clock running backward. {second}Next to it, put a pink hand of exactly the same length.
     @ drawing g = hands turns 0
     @first g.turns -> 1 for 3.2 linear
-    @second g.second -> 1
+    @second g.second -> 1 for 1.1
 
 Both hands start out pointing right. {spin}In the time it takes the blue hand to go all the way around, the pink one makes a full turn the other way. {pause}Let's stop them here.
     @spin g.turns -> 2 for 4 linear
     @pause g.turns -> 2.15 for 1.2
 
 {height}Look how far the blue tip has risen above the center line. The pink tip has dropped just as far. {test}Try another angle. The two hands are mirror images, so those vertical distances always cancel.
-    @height g.parts -> 1
+    @height g.parts -> 1 for 1.1
     @test g.turns -> 2.64 for 4
 
 # addition | One hand rides on the other

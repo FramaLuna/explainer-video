@@ -1807,7 +1807,7 @@ priv func change_to(g: *Scene, t: &listview[Token], source_line: i64) -> f64|Scr
         d := e.drawings[e.figures[p.base].category]
         split_at := find(t[0].content,".") ifnull t[0].content.len
         try assign_drawing(g,d,t[2:],t[0].content[min(split_at+1,t[0].content.len):],span)
-        return span
+        return g.during
     if g.linear:
         return excess(source_line,"linear",tr("linear when animating a drawing","lineal al animar un dibujo"))
     if p.category == "value" and e.figures[p.base].category != 0:
