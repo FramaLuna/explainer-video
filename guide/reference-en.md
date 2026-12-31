@@ -97,7 +97,7 @@ Use `one-by-one` on tables, bars or diagrams to reveal parts with `next`. Initia
 
 `x -> something` updates a piece. Try `f -> "x^3"` (curve, surface, formula, text), `p -> 2`, `a -> 0..3`, `a -> parts 40`, `band -> 0..95`, `t.2.hp -> 7`, `b -> 1 2 3`, `v -> 12`, `c -> file.py#part` or `c -> "x = 1" "y = 2"` (code). Shared symbols move between formulas, as do shared lines between code snippets.
 
-`flash x` (brief highlight) · `mark x [color]` (a persistent box that moves with another `mark`) · `paint x color` · `fade x` and its inverse `brighten x` · `underline "text"` · `focus c 2..3` (code lines) · `pulse r` (network) · `pulse d a b c` (diagram) · `rotate e 90` · `look e turn height [zoom]` · `zoom x` / `unzoom` · `follow x` · `clean x` (reset colors, mark and focus) · `remove x` · `clear` · `wait 1`
+`flash x` (brief highlight) · `mark x [color]` (a persistent box that moves with another `mark`) · `paint x color` · `fade x` and its inverse `brighten x` · `underline "text"` · `focus c 2..3` (code lines) · `pulse r` (network) · `pulse d a b c` (diagram) · `rotate e 90` · `look e turn height [zoom]` · `zoom x` / `unzoom` · `follow x` · `clean x` (reset colors, mark and focus) · `remove x` · `clear` · `wait 1` · `hold 2` (deliberate reading pause, up to four seconds, gray on the sheet)
 
 `flash mark paint fade brighten clean remove` accept parts, ranges and multiple targets, as in `paint n.1..7 t.2.hp bad`. Append `for 3` to specify duration. `meanwhile rotate e 180 for 10` runs in the background while other actions continue.
 

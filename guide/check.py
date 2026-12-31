@@ -128,8 +128,7 @@ for pair in zip(verbs, actions, strict=True):
     assert pair in names['verbs'], pair
 sections = [
     ("Explainer video", "Video explicativo"),
-    ("Five steps", "Rápido: cinco pasos"),
-    ("What makes a good video", "Qué hace bueno a un video"),
+    ("Build the world before the voice", "Primero armá lo que se va a ver"),
     ("Writing a script", "Cómo se escribe un guion"),
     ("Custom drawings in motion", "Dibujos: lo que quieras, moviéndose"),
     ("Built-in pieces with", "Las piezas hechas:"),

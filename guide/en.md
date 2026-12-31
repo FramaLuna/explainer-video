@@ -1,18 +1,14 @@
 # Explainer video
 
-Here are the two things that matter. Check what you say against the source, the code or a measurement. Make the idea happen on screen so someone watching without sound can follow it.
+## Build the world before the voice
 
-## Five steps
+Writing paragraphs first and illustrating each one is how slide decks get made. Start with a question the viewer might get wrong. Verify the answer against a source, code or a measurement.
 
-1. **Find the hard part.** What would this person predict incorrectly? Pick a concrete example that makes the surprise visible. Use their project when it helps. Verify the result and distinguish a simplified model from measured behavior. Respect the requested length. At roughly 150 words a minute, allow room to watch.
-2. **Plan before writing.** For each scene jot down what runs and what the viewer discovers. Follow a few ideas far enough to explain why. Stay with the same objects when a closer view or a second run with one change can answer the next question. Choose a look that fits. Simple solid shapes on black work well. Give the active part color and let idle parts recede. Skip the caption repeating the voice.
-3. **Try the hardest scene.** Work in `$HOME/Videos/<topic>/<topic>.script` with drawings in `code/` beside it, unless asked otherwise. Use the full path to `video` in the skill root (`video.exe` on Windows). Run `video topic.script -check`. Look at a few motion strips before rendering. For example, `video topic.script -check -frames scene 3 9 6 strip.png` shows six frames from seconds 3 to 9. Can you tell what moved, where it came from and what it changed? Revise and build out the rest.
-4. **Render** with `video topic.script topic.mp4 -sheet sheet.png`. Check the timing again with recorded speech. Review `!` warnings and `?` pronunciations. Fix actual defects. Suggestions are optional and a clean check cannot judge the explanation.
-5. **Watch the result.** Inspect `sheet.png` and any continuation sheets, then review tricky movements and listen for sync. Correct and render again as needed. Voice recordings are reused. Embed the video, link the `.mp4` and include a pasteable path on Windows. Remove temporary sheets.
-
-## What makes a good video
-
-A scene is a process the audience can watch as the voice explains it. For abstract ideas, let a program execute. Follow requests, values or money and show the time or cost accumulating. Slow down, stop for a prediction or run the same case again. A row of boxes advancing one click per sentence still feels like slides.
+1. **Build one working model before writing narration.** Use the person's data or program when possible. Simulate it. Let requests travel, values change hands and costs add up. Pick a look that makes the active part easy to follow. Work in `$HOME/Videos/<topic>/code/` unless asked otherwise. Use the full path to `video` in the skill root (`video.exe` on Windows).
+2. **Watch it silent.** Try `video code/flow.py -frames 0 6 12 strip.png t 0 6`. Can you see what happened and why? Improve the model until you can. A clock that advances one step per paragraph and waits after every gesture is still a slide show.
+3. **Run experiments on that same model.** Predict the outcome, change one thing, zoom in and replay. A longer video means more experiments. Only now write `topic.script`. Comment on what just happened and what to watch next. Skip numbered cards and captions that repeat the voice.
+4. **Check time** with `video topic.script -check -sheet sheet.png`. Each row samples one scene. Red means still, green means moving. Look at every page. Where red dominates, show the missing work. Fix frozen scenes before rendering. Suggestions are optional.
+5. **Render** with `video topic.script topic.mp4 -sheet sheet.png`. Review again with the recorded voice. Check sync, pronunciation and legibility. Correct and render again. Embed the result, link the MP4 and include a pasteable path on Windows. Remove temporary sheets.
 
 Here a slow first delivery holds up the others. Simulate once in `code/flow.py`. The clock plays the events back.
 

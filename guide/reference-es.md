@@ -97,7 +97,7 @@ El color también puede ser `"#rrggbb"`.
 
 `x -> algo` cambia una cosa: `f -> "x^3"` (curva, superficie, fórmula, texto), `p -> 2`, `a -> 0..3`, `a -> partes 40`, `franja -> 0..95`, `t.2.hp -> 7`, `b -> 1 2 3`, `v -> 12`, `c -> archivo.py#parte` o `c -> "x = 1" "y = 2"` (un código). Las fórmulas mueven los símbolos que comparten, y los códigos, los renglones.
 
-`señala x` (destello) · `marca x [color]` (un recuadro que queda, y se muda con otra `marca`) · `pinta x color` · `atenua x` y `aviva x`, que lo deshace · `subraya "texto"` · `foco c 2..3` (renglones de un código) · `pulso r` (una red) · `pulso d a b c` (un diagrama) · `gira e 90` · `mira e giro altura [zoom]` · `acerca x` / `aleja` · `sigue x` · `borra x` (saca los colores, la marca y el foco) · `saca x` · `limpia` · `espera 1`
+`señala x` (destello) · `marca x [color]` (un recuadro que queda, y se muda con otra `marca`) · `pinta x color` · `atenua x` y `aviva x`, que lo deshace · `subraya "texto"` · `foco c 2..3` (renglones de un código) · `pulso r` (una red) · `pulso d a b c` (un diagrama) · `gira e 90` · `mira e giro altura [zoom]` · `acerca x` / `aleja` · `sigue x` · `borra x` (saca los colores, la marca y el foco) · `saca x` · `limpia` · `espera 1` · `pausa 2` (pausa de lectura de hasta cuatro segundos, en gris en la hoja)
 
 `señala marca pinta atenua aviva borra saca` aceptan partes, rangos y varias cosas: `pinta n.1..7 t.2.hp mal`. Todas aceptan `durante 3` al final. `mientras gira e 180 durante 10` sigue de fondo sin frenar lo demás.
 
