@@ -1,5 +1,8 @@
 **/cache/*
 !**/cache/tex/
+!/examples/cache/code/
+!/examples/cache/*.script
+!/examples/cache/*.guion
 **/cache/tex/formulas.*
 *.mp4
 *.srt

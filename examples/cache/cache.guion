@@ -1,0 +1,21 @@
+idioma: es
+paleta: #ffb454 #45bea5 #99b8ff #ef6b80
+# espera
+Mirá la suma a la derecha. El primer número falta en la caché. {vuelve}Pedimos el cuatro, pero de la memoria vuelve una línea entera de ocho números. {suma}Ahora sí, sumamos el cuatro.
+    @ dibujo g = stream pantalla, g.tick -> 2 hasta vuelve lineal
+    @vuelve g.tick -> 6 hasta suma lineal
+    @suma g.tick -> 7 hasta fin lineal
+
+Los siete que siguen ya están acá. {borde}Cuando se termina la línea, fijate cómo vuelve a crecer la barra roja. {corre}Cada ocho sumas esperamos seis pulsos. Inventamos esos tiempos para que se vea el costo.
+    @ g.tick -> 14 hasta borde lineal
+    @borde g.tick -> 20 hasta corre lineal
+    @corre g.tick -> 56 hasta fin lineal
+
+# anticipo
+Mismos números, misma velocidad de memoria. La primera línea la esperamos igual. {antes}Esta vez, apenas empezamos la segunda suma, pedimos la próxima línea por adelantado.
+    @ dibujo g = stream ahead 1 pantalla, g.tick -> 7 hasta antes lineal
+    @antes g.tick -> 14 hasta fin lineal
+
+¿Viste que llegó antes de que hiciera falta? {viaje}Los viajes azules ocurren mientras sumamos. Terminamos en treinta y ocho pulsos en vez de cincuenta y seis. Eso funciona si acertamos a tiempo qué línea vamos a usar.
+    @ g.tick -> 17 hasta viaje lineal
+    @viaje g.tick -> 38 hasta fin lineal
