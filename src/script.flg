@@ -246,6 +246,11 @@ func actions_of(content: &strview) -> &list[&strview]: # Split simultaneous acti
     append(output_data, trim(content[start_value:]))
     return output_data
 
+# Only a trailing pair on an update is timing syntax. Keep numeric drawing
+# arguments such as "heatmap until 8" and quoted strings intact.
+priv func cue_duration(t: &listview[Token]) -> bool:
+    return t.len >= 5 and is_change(t) and not t[t.len-2].is_quoted and not t[t.len-1].is_quoted and canonical("words",t[t.len-2].content) == "until" and parse_float(t[t.len-1].content) is null
+
 priv func has_duration(t: &listview[Token]) -> bool:
     if t[t.len-2].is_quoted or canonical("words",t[t.len-2].content) != "for":
         return false
@@ -623,7 +628,7 @@ func arrange(g: *Scene, paragraph: i64, action_data: i64) -> ScriptError?: # Fro
                     t = t[1:]
                 if t.len == 0:
                     return ScriptError{a.source_line, tr("Add an action after meanwhile","después de mientras va una acción")}
-                if t.len > 2 and has_duration(t):
+                if t.len > 2 and (has_duration(t) or cue_duration(t)):
                     t = t[:t.len - 2]
                 if canonical("verbs",t[0].content) == "clear" and not is_change(t):
                     final_state = true
@@ -891,7 +896,23 @@ func assemble(g: *Scene) -> ScriptError?:
                 if g.linear:
                     t = t[:t.len-1]
                 g.during = 0.0
-                if t.len > 2 and has_duration(t):
+                if cue_duration(t):
+                    target := t[t.len-1].content
+                    word := canonical("words",target)
+                    stop := v.start_value + f64(v.audio_samples.len) / f64(HZ)
+                    if word == "next":
+                        for cue in v.markers:
+                            at := v.start_value + cue.value - LEAD_TIME
+                            if at > g.t + 0.001:
+                                stop = min(stop,at)
+                    elif word != "end":
+                        spoken := v.markers[target] ifnull return ScriptError{a.source_line,tr("This paragraph has no marker {","el p?rrafo no tiene la marca {")+target+"}"}
+                        stop = v.start_value + spoken - LEAD_TIME
+                    g.during = stop - g.t
+                    if g.during <= 0.001:
+                        return ScriptError{a.source_line,tr("Choose a later cue after until","eleg? una marca posterior para hasta")}
+                    t = t[:t.len-2]
+                elif t.len > 2 and has_duration(t):
                     g.during = parse_float(t[t.len - 1].content) ifnull return ScriptError{a.source_line, tr("Specify seconds after `for`","después de `durante` van los segundos")}
                     if g.during <= 0.0:
                         return ScriptError{a.source_line, tr("for requires positive seconds","durante necesita segundos positivos")}

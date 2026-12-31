@@ -29,6 +29,23 @@ def cases(folder, language, filename, stem):
             raise AssertionError((line, result.returncode, result.stdout))
 
 
+def cues(folder):
+    for until, following, end in [("until", "next", "end"), ("hasta", "siguiente", "fin")]:
+        script = folder / "timing.script"
+        for target, status in [("arrive", 0), ("absent", 1), ("start", 1)]:
+            script.write_text(f"""language: en
+# timing
+One two three four {{start}}five six seven eight {{arrive}}nine ten eleven.
+    @ drawing g = ship progress 0, g.progress -> 0.3 {until} {following} linear
+    @start g.progress -> 0.6 {until} {target} linear
+    @arrive g.progress -> 1 {until} {end} linear
+""", encoding="utf8")
+            result = subprocess.run([VIDEO, script, "-check"], capture_output=True, timeout=10)
+            assert result.returncode == status, result
+            if not status:
+                assert b"0 warnings" in result.stdout, result
+
+
 def pixels(folder):
     images = []
     for lang in ("en", "es"):
@@ -55,6 +72,7 @@ with tempfile.TemporaryDirectory() as temp:
     folder = Path(temp)
     cases(folder, "es", "es/cases.txt", "caso")
     cases(folder, "en", "cases.txt", "case")
+    cues(folder)
     print("Both sets of diagnostics passed")
     if "--cases" not in sys.argv:
         still_frame(folder)
